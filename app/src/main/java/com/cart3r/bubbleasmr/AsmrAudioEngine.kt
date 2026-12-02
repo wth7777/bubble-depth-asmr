@@ -20,7 +20,7 @@ class AsmrAudioEngine {
     private var phaseA = 0.0
     private var phaseB = 0.0
     private var phaseC = 0.0
-    private var filteredNoise = 0.0
+    private var filteredNoise = 0.0f
     private val random = Random(0xC4A7)
 
     fun start() {
