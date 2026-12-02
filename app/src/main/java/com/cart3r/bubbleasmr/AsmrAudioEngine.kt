@@ -86,7 +86,7 @@ class AsmrAudioEngine {
                     val hissEnvelope = (0.72f + 0.28f * sin(2.0 * PI * 0.17 * t)).toFloat()
                     hiss = filteredNoise * hissEnvelope * hissVolume * (0.72f + 0.12f * holdCount.coerceAtMost(3).toFloat())
                 } else {
-                    filteredNoise *= 0.985
+                    filteredNoise *= 0.985f
                 }
                 val nowNs = blockStartNs + i * 1_000_000_000L / sampleRate
                 val popAge = nowNs - popStartNs
