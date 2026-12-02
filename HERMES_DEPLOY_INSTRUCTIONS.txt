@@ -1,0 +1,16 @@
+BUBBLE DEPTH ASMR 1.2.0 — DEPLOY ONLY
+
+This ZIP contains the updated Android source code. The coding changes are already made. Do not rewrite, redesign, or independently modify the app.
+
+1. Extract this ZIP.
+2. Replace the contents of the existing bubble-depth-asmr GitHub repository with the contents of the Cart3rBubbleASMR folder. Preserve .github/workflows/android.yml.
+3. Commit and push to the existing repository (do not create a GitHub Pages site).
+4. Use GitHub Actions on its GitHub-hosted Ubuntu runner. Do not compile locally on the Raspberry Pi.
+5. Run the workflow named "Build Android APK" or let the push trigger it.
+6. Wait for the workflow to pass.
+7. Download the artifact named "Bubble-Depth-ASMR-debug-apk".
+8. Extract it, verify app-debug.apk exists and has nonzero size, then attach the actual APK file in Telegram for the user to install on their Android phone.
+
+Build settings: versionCode 3, versionName 1.2.0, debug APK versionName 1.2.0-debug.
+
+Report the commit, GitHub Actions run URL, APK size, and confirmation that the APK was downloaded and verified. Do not claim it was tested on a physical device; the user will perform that test.
