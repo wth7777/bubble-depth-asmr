@@ -84,7 +84,7 @@ class AsmrAudioEngine {
                     val cutoff = 0.018f + (1f - p) * 0.16f
                     filteredNoise += cutoff * (white - filteredNoise)
                     val hissEnvelope = (0.72f + 0.28f * sin(2.0 * PI * 0.17 * t)).toFloat()
-                    hiss = filteredNoise * hissEnvelope * hissVolume * (0.72f + 0.12f * holdCount.coerceAtMost(3))
+                    hiss = filteredNoise * hissEnvelope * hissVolume * (0.72f + 0.12f * holdCount.coerceAtMost(3).toFloat())
                 } else {
                     filteredNoise *= 0.985
                 }
