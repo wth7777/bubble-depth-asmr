@@ -232,7 +232,7 @@ private fun GlassButton(label: String, onClick: () -> Unit) {
 
 @Composable
 private fun AmbientChoice(mode: AmbientMode, selected: Boolean, onClick: () -> Unit) {
-    val tint = when(mode) { AmbientMode.DEEP_DRIFT -> Lavender; AmbientMode.GOLDEN_CALM -> Gold; AmbientMode.CRYSTAL_SERENITY -> Teal }
+    val tint = when(mode) { AmbientMode.DEEP_DRIFT -> Lavender; AmbientMode.QUIET_EARTH -> Teal; AmbientMode.GENTLE_TIDE -> Color(0xFF83B9C8); AmbientMode.GOLDEN_CALM -> Gold; AmbientMode.CRYSTAL_SERENITY -> Color(0xFFB6D8E8) }
     Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp))
         .background(if(selected) tint.copy(alpha=.15f) else Color(0x18000000))
         .border(1.dp, if(selected) tint.copy(alpha=.65f) else Color(0x22FFFFFF), RoundedCornerShape(16.dp))
