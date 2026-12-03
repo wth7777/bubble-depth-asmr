@@ -32,6 +32,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.platform.LocalContext
 import kotlin.math.sin
 
 private val Night = Color(0xFF091522)
@@ -74,6 +75,8 @@ class MainActivity : ComponentActivity() {
 private fun StillwaterApp(audio: AsmrAudioEngine, prefs: android.content.SharedPreferences) {
     var playing by remember { mutableStateOf(false) }
     var showSettings by remember { mutableStateOf(false) }
+    var hapticTestStatus by remember { mutableStateOf("Run a motor test to separate real vibration from speaker bass.") }
+    val context = LocalContext.current
     var selectedAmbient by remember { mutableStateOf(audio.ambientMode) }
     var ambientVolume by remember { mutableStateOf(audio.ambientVolume) }
     var airVolume by remember { mutableStateOf(audio.hissVolume) }
@@ -173,7 +176,12 @@ private fun StillwaterApp(audio: AsmrAudioEngine, prefs: android.content.SharedP
                                 .clickable { showSettings = !showSettings }.padding(10.dp))
                         }
                         AnimatedVisibility(showSettings, enter = fadeIn(), exit = fadeOut()) {
-                            Text("Stillwater remembers your sound selection and volume levels on this device.", color = Mist, fontSize = 12.sp)
+                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Text("Stillwater remembers your sound selection and volume levels on this device.", color = Mist, fontSize = 12.sp)
+                                GlassButton("TEST VIBRATION MOTOR") { hapticTestStatus = StillwaterHapticTest.run(context) }
+                                Text(hapticTestStatus, color = Mist, fontSize = 11.sp)
+                                Text("If the test is silent: Android Settings → Sound & vibration → Vibration & haptics. Check touch feedback and vibration intensity.", color = Mist.copy(alpha = .82f), fontSize = 11.sp)
+                            }
                         }
                     }
                     Text("STILLWATER  •  BREATHE  •  DRIFT", color = Mist.copy(alpha = .48f), fontSize = 9.sp, letterSpacing = 2.sp)

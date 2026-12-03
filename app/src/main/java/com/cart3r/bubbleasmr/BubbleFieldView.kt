@@ -5,6 +5,7 @@ import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
+import android.graphics.Path
 import android.graphics.RectF
 import android.os.Build
 import android.os.SystemClock
@@ -27,6 +28,32 @@ import kotlin.math.sqrt
 
 enum class BubbleColorMode { OPAL, RAINBOW_DRIFT, DARK_TOUCH_GLOW, NEON }
 
+
+/** Explicit motor test so device vibration can be separated from speaker bass. */
+object StillwaterHapticTest {
+    @Suppress("DEPRECATION")
+    fun run(context: Context): String {
+        val vibrator = if (Build.VERSION.SDK_INT >= 31) {
+            context.getSystemService(VibratorManager::class.java)?.defaultVibrator
+        } else context.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
+        if (vibrator == null || !vibrator.hasVibrator()) return "No vibration motor was reported by Android."
+        return try {
+            vibrator.cancel()
+            if (Build.VERSION.SDK_INT >= 26) {
+                vibrator.vibrate(VibrationEffect.createWaveform(
+                    longArrayOf(0L, 95L, 70L, 95L, 70L, 150L),
+                    intArrayOf(0, 230, 0, 180, 0, 230), -1
+                ))
+            } else vibrator.vibrate(410L)
+            "Motor detected. Amplitude control: ${if (Build.VERSION.SDK_INT >= 26 && vibrator.hasAmplitudeControl()) "supported" else "not supported"}. If you felt nothing, check Android vibration intensity and touch-feedback settings."
+        } catch (error: SecurityException) {
+            "Android blocked vibration: check the app's VIBRATE permission."
+        } catch (error: Throwable) {
+            "Vibration test failed: ${error.javaClass.simpleName}."
+        }
+    }
+}
+
 /** Dense layered bubble field. Each grid cell owns a stack of 21 individually colored bubbles. */
 class BubbleFieldView(context: Context, private var audio: AsmrAudioEngine) : View(context) {
     private data class Bubble(
@@ -44,7 +71,7 @@ class BubbleFieldView(context: Context, private var audio: AsmrAudioEngine) : Vi
     // sometimes unreliable getTouchMajor() report on capacitive screens.
     private data class Finger(val x: Float, val y: Float, val rx: Float, val ry: Float)
     private data class IndentMark(val x: Float, val y: Float, val rx: Float, val ry: Float, val createdNs: Long)
-    private data class WaterRipple(val x: Float, val y: Float, val createdNs: Long, val strength: Float)
+    private data class WaterRipple(val x: Float, val y: Float, val dirX: Float, val dirY: Float, val createdNs: Long, val strength: Float)
     private data class Deformation(val dx: Float, val dy: Float, val strength: Float)
     private data class WaterMotion(val dx: Float, val dy: Float)
 
@@ -62,6 +89,7 @@ class BubbleFieldView(context: Context, private var audio: AsmrAudioEngine) : Vi
     private val progressPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND }
     private val shadowPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val ripplePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND }
+    private val ripplePath = Path()
     private val backgroundPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val bubbleRect = RectF()
     private val depthColors = IntArray(21) { makeDepthColor(it) }
@@ -131,7 +159,7 @@ class BubbleFieldView(context: Context, private var audio: AsmrAudioEngine) : Vi
 
     private fun createField(w: Float, h: Float) {
         bubbles.clear(); fingers.clear(); indentMarks.clear(); waterRipples.clear()
-        nextRippleNs = System.nanoTime() + 7_000_000_000L
+        nextRippleNs = System.nanoTime() + 5_000_000_000L
         spacing = (min(w, h) / if (w > h) 22f else 21f).coerceIn(16f * density, 23f * density)
         radius = spacing * 0.43f
         val cols = (w / spacing).toInt().coerceAtLeast(1)
@@ -179,16 +207,17 @@ class BubbleFieldView(context: Context, private var audio: AsmrAudioEngine) : Vi
 
         indentMarks.removeAll { now - it.createdNs > indentDurationNs }
         scheduleWaterRipples(now)
-        waterRipples.removeAll { now - it.createdNs > 5_800_000_000L }
+        waterRipples.removeAll { now - it.createdNs > 18_000_000_000L }
         val elapsed = now / 1_000_000_000.0
-        drawWaterRipples(canvas, now)
+        val interactionChop = if (activeBubbleCount > 0) (0.22f + deepestProgress * 0.78f).coerceIn(0.22f, 1f) else 0f
         for (b in bubbles) {
             // Gentle buoyancy: slow, low-amplitude drift with neighboring bubbles
             // sharing part of the same wave so the field feels supported by water.
             val bob = sin(elapsed * 0.19 + b.phase).toFloat() * spacing * 0.035f
             val sway = cos(elapsed * 0.13 + b.phase * 1.35).toFloat() * spacing * 0.027f
-            val water = waterMotionAt(b.x, b.y, b.phase, now, elapsed)
-            val pulse = 1f + sin(elapsed * 0.31 + b.phase).toFloat() * 0.006f
+            val localChop = touchChopAt(b.x, b.y, now)
+            val water = waterMotionAt(b.x, b.y, b.phase, now, elapsed, max(interactionChop, localChop))
+            val pulse = 1f + sin(elapsed * 0.31 + b.phase).toFloat() * (0.006f + localChop * 0.012f)
             val reveal = if (b.revealStartNs == 0L) 1f else ((now - b.revealStartNs) / 520_000_000f).coerceIn(0f, 1f)
             val baseX = b.x + sway + water.dx
             val baseY = b.y + bob + water.dy
@@ -236,6 +265,7 @@ class BubbleFieldView(context: Context, private var audio: AsmrAudioEngine) : Vi
             }
         }
 
+        drawWaterRipples(canvas, now)
         audio.updateHolds(activeBubbleCount, deepestProgress)
         updateHaptics(activeBubbleCount, deepestLayer)
         postInvalidateOnAnimation()
@@ -372,34 +402,34 @@ class BubbleFieldView(context: Context, private var audio: AsmrAudioEngine) : Vi
     private fun updateHaptics(activeCount: Int, deepestLayer: Int) {
         val vibrator = vibration
         if (activeCount <= 0 || vibrator?.hasVibrator() != true) {
-            vibrator?.cancel()
             lastHapticMs = 0L
             return
         }
         val now = SystemClock.elapsedRealtime()
-        // Barely-there at the surface, gradually more distinct toward the deep-purple layers.
-        if (now - lastHapticMs >= 280L) {
+        // A short two-part tactile texture is easier to perceive than a tiny single tick.
+        // Surface remains gentle; the deepest plum layer is clearly present, never maxed out.
+        if (now - lastHapticMs >= 285L) {
             lastHapticMs = now
             val depth = deepestLayer.coerceIn(0, 20) / 20f
-            val amplitude = (28 + depth * 107f).toInt().coerceIn(28, 135)
-            val duration = (24 + depth * 20f).toLong().coerceIn(24L, 44L)
-            runCatching { pulseVibration(amplitude, duration) }
+            val amplitude = (62f + depth * 112f).toInt().coerceIn(62, 174)
+            runCatching { pulseVibration(amplitude, 46L) }
         }
     }
 
     private fun popHaptic() {
         val vibrator = vibration ?: return
         if (!vibrator.hasVibrator()) return
-        vibrator.cancel()
         lastHapticMs = SystemClock.elapsedRealtime()
         runCatching {
-            if (Build.VERSION.SDK_INT >= 26 && vibrator.hasAmplitudeControl()) {
-                vibrator.vibrate(VibrationEffect.createOneShot(52L, 190))
-            } else if (Build.VERSION.SDK_INT >= 26) {
-                vibrator.vibrate(VibrationEffect.createOneShot(42L, VibrationEffect.DEFAULT_AMPLITUDE))
+            vibrator.cancel()
+            if (Build.VERSION.SDK_INT >= 26) {
+                vibrator.vibrate(VibrationEffect.createWaveform(
+                    longArrayOf(0L, 68L, 42L, 48L),
+                    intArrayOf(0, 225, 0, 158), -1
+                ))
             } else {
                 @Suppress("DEPRECATION")
-                vibrator.vibrate(42L)
+                vibrator.vibrate(110L)
             }
         }
     }
@@ -408,55 +438,103 @@ class BubbleFieldView(context: Context, private var audio: AsmrAudioEngine) : Vi
     private fun pulseVibration(amplitude: Int, durationMs: Long) {
         val vibrator = vibration ?: return
         if (Build.VERSION.SDK_INT >= 26) {
+            val a = amplitude.coerceIn(1, 255)
             if (vibrator.hasAmplitudeControl()) {
-                vibrator.vibrate(VibrationEffect.createOneShot(durationMs, amplitude.coerceIn(1, 255)))
+                vibrator.vibrate(VibrationEffect.createWaveform(
+                    longArrayOf(0L, durationMs, 34L, 24L),
+                    intArrayOf(0, a, 0, (a * 0.62f).toInt().coerceAtLeast(1)), -1
+                ))
             } else {
-                // Short on/off pulses are a more predictable fallback on motors without amplitude control.
-                vibrator.vibrate(VibrationEffect.createOneShot(durationMs.coerceAtMost(32L), VibrationEffect.DEFAULT_AMPLITUDE))
+                vibrator.vibrate(VibrationEffect.createOneShot(durationMs.coerceAtMost(55L), VibrationEffect.DEFAULT_AMPLITUDE))
             }
-        } else vibrator.vibrate(durationMs.coerceAtMost(32L))
+        } else vibrator.vibrate(durationMs.coerceAtMost(55L))
     }
 
     private fun scheduleWaterRipples(now: Long) {
-        if (nextRippleNs == 0L) nextRippleNs = now + 7_000_000_000L
+        if (nextRippleNs == 0L) nextRippleNs = now + 5_000_000_000L
         if (now >= nextRippleNs) {
-            val margin = spacing * 2f
-            val x = margin + rippleRandom.nextFloat() * (width - margin * 2f).coerceAtLeast(1f)
-            val y = margin + rippleRandom.nextFloat() * (height - margin * 2f).coerceAtLeast(1f)
-            waterRipples += WaterRipple(x, y, now, 0.75f + rippleRandom.nextFloat() * 0.25f)
-            while (waterRipples.size > 2) waterRipples.removeAt(0)
-            nextRippleNs = now + (15L + rippleRandom.nextInt(0, 11).toLong()) * 1_000_000_000L
+            val margin = spacing * 2.5f
+            val side = rippleRandom.nextInt(5)
+            val along = rippleRandom.nextFloat() * (if (side <= 1) height else width).coerceAtLeast(1f)
+            val ripple = when (side) {
+                0 -> WaterRipple(-margin, along, 1f, (rippleRandom.nextFloat() - 0.5f) * 0.30f, now, 0.9f)
+                1 -> WaterRipple(width + margin, along, -1f, (rippleRandom.nextFloat() - 0.5f) * 0.30f, now, 0.9f)
+                2 -> WaterRipple(along, -margin, (rippleRandom.nextFloat() - 0.5f) * 0.30f, 1f, now, 0.9f)
+                3 -> WaterRipple(along, height + margin, (rippleRandom.nextFloat() - 0.5f) * 0.30f, -1f, now, 0.9f)
+                else -> WaterRipple(-margin, height + margin, 0.72f, -0.69f, now, 1f)
+            }
+            val length = sqrt(ripple.dirX * ripple.dirX + ripple.dirY * ripple.dirY).coerceAtLeast(0.001f)
+            waterRipples += ripple.copy(dirX = ripple.dirX / length, dirY = ripple.dirY / length)
+            while (waterRipples.size > 1) waterRipples.removeAt(0)
+            nextRippleNs = now + (14L + rippleRandom.nextInt(0, 10).toLong()) * 1_000_000_000L
         }
     }
 
-    private fun waterMotionAt(x: Float, y: Float, phase: Float, now: Long, elapsed: Double): WaterMotion {
-        var dx = sin(elapsed * 0.105 + phase * 1.6).toFloat() * spacing * 0.010f
-        var dy = cos(elapsed * 0.12 + phase * 1.1).toFloat() * spacing * 0.012f
+    private fun touchChopAt(x: Float, y: Float, now: Long): Float {
+        var amount = 0f
+        for (finger in fingers.values) {
+            val dx = (x - finger.x) / (spacing * 3.8f).coerceAtLeast(1f)
+            val dy = (y - finger.y) / (spacing * 3.8f).coerceAtLeast(1f)
+            amount = max(amount, exp((-(dx * dx + dy * dy) * 0.72f).toDouble()).toFloat())
+        }
+        for (mark in indentMarks) {
+            val age = (now - mark.createdNs).coerceAtLeast(0L) / 1_000_000_000f
+            val fade = (1f - age / (indentDurationNs / 1_000_000_000f)).coerceIn(0f, 1f)
+            val dx = (x - mark.x) / (spacing * 4.4f).coerceAtLeast(1f)
+            val dy = (y - mark.y) / (spacing * 4.4f).coerceAtLeast(1f)
+            amount = max(amount, exp((-(dx * dx + dy * dy) * 0.68f).toDouble()).toFloat() * fade * 0.72f)
+        }
+        return amount.coerceIn(0f, 1f)
+    }
+
+    private fun waterMotionAt(x: Float, y: Float, phase: Float, now: Long, elapsed: Double, chop: Float): WaterMotion {
+        var dx = sin(elapsed * 0.105 + phase * 1.6).toFloat() * spacing * 0.014f
+        var dy = cos(elapsed * 0.12 + phase * 1.1).toFloat() * spacing * 0.017f
+        val wobble = sin(elapsed * (1.05 + chop * 3.4) + phase * 2.3).toFloat()
+        val secondary = cos(elapsed * 1.7 + phase * 1.4).toFloat()
+        dy += wobble * spacing * (0.006f + chop * 0.075f)
+        dx += secondary * spacing * (0.004f + chop * 0.038f)
         for (ripple in waterRipples) {
             val age = (now - ripple.createdNs).coerceAtLeast(0L) / 1_000_000_000f
-            val distance = sqrt((x - ripple.x) * (x - ripple.x) + (y - ripple.y) * (y - ripple.y))
-            val waveFront = age * spacing * 1.28f
-            val normalized = (distance - waveFront) / (spacing * 1.55f)
-            val band = exp(-(normalized * normalized).toDouble()).toFloat()
-            val fade = exp(-age * 0.24f).toFloat() * ripple.strength
-            val wave = sin((distance - waveFront) / spacing * 2.1f) * band * fade
-            dy += wave * spacing * 0.052f
-            dx += wave * cos(phase) * spacing * 0.014f
+            val along = (x - ripple.x) * ripple.dirX + (y - ripple.y) * ripple.dirY
+            val travel = age * spacing * 4.0f
+            val offset = along - travel
+            val band = exp(-((offset / (spacing * 1.35f)).toDouble().let { it * it })).toFloat()
+            val fade = exp(-age * 0.10f).toFloat() * ripple.strength
+            val wave = sin(offset / spacing * 1.85f) * band * fade
+            dx += ripple.dirX * wave * spacing * (0.075f + chop * 0.025f)
+            dy += ripple.dirY * wave * spacing * (0.075f + chop * 0.025f)
         }
         return WaterMotion(dx, dy)
     }
 
     private fun drawWaterRipples(canvas: Canvas, now: Long) {
+        val halfSpan = sqrt((width * width + height * height).toFloat()) * 0.72f
         for (ripple in waterRipples) {
             val age = (now - ripple.createdNs).coerceAtLeast(0L) / 1_000_000_000f
-            val radius = age * spacing * 1.28f
-            val alpha = ((1f - age / 5.8f).coerceIn(0f, 1f) * 25f * ripple.strength).toInt()
-            if (alpha <= 0) continue
-            ripplePaint.color = Color.argb(alpha, 188, 221, 226)
-            ripplePaint.strokeWidth = (spacing * 0.025f).coerceAtLeast(0.7f)
-            canvas.drawCircle(ripple.x, ripple.y, radius, ripplePaint)
-            ripplePaint.color = Color.argb((alpha * 0.55f).toInt(), 188, 221, 226)
-            canvas.drawCircle(ripple.x, ripple.y, radius * 0.82f, ripplePaint)
+            val travel = age * spacing * 4.0f
+            val centerX = ripple.x + ripple.dirX * travel
+            val centerY = ripple.y + ripple.dirY * travel
+            val px = -ripple.dirY
+            val py = ripple.dirX
+            val fade = (1f - age / 18f).coerceIn(0f, 1f)
+            if (fade <= 0f) continue
+            // A broad, gently irregular travelling crest, with a faint trailing line.
+            for (line in 0..1) {
+                ripplePath.reset()
+                val offset = if (line == 0) 0f else -spacing * 0.72f
+                val steps = 28
+                for (step in 0..steps) {
+                    val u = -halfSpan + (2f * halfSpan * step / steps)
+                    val rippleBend = sin(u / spacing * 0.16f + age * 1.1f).toFloat() * spacing * 0.10f
+                    val x = centerX + px * u + ripple.dirX * (rippleBend + offset)
+                    val y = centerY + py * u + ripple.dirY * (rippleBend + offset)
+                    if (step == 0) ripplePath.moveTo(x, y) else ripplePath.lineTo(x, y)
+                }
+                ripplePaint.color = Color.argb(((if (line == 0) 48f else 24f) * fade).toInt(), 190, 226, 232)
+                ripplePaint.strokeWidth = if (line == 0) (spacing * 0.075f).coerceAtLeast(1.2f) else (spacing * 0.045f).coerceAtLeast(0.8f)
+                canvas.drawPath(ripplePath, ripplePaint)
+            }
         }
     }
 
