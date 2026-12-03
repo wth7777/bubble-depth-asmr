@@ -25,6 +25,8 @@ import kotlin.math.min
 import kotlin.math.sin
 import kotlin.math.sqrt
 
+enum class BubbleColorMode { OPAL, RAINBOW_DRIFT }
+
 /** Dense layered bubble field. Each grid cell owns a stack of 21 individually colored bubbles. */
 class BubbleFieldView(context: Context, private var audio: AsmrAudioEngine) : View(context) {
     private data class Bubble(
@@ -56,6 +58,7 @@ class BubbleFieldView(context: Context, private var audio: AsmrAudioEngine) : Vi
     private val backgroundPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val bubbleRect = RectF()
     private val depthColors = IntArray(21) { makeDepthColor(it) }
+    @Volatile private var colorMode: BubbleColorMode = BubbleColorMode.OPAL
     private var spacing = 0f
     private var radius = 0f
     private var lastFrameNs = 0L
@@ -78,6 +81,20 @@ class BubbleFieldView(context: Context, private var audio: AsmrAudioEngine) : Vi
     }
 
     fun setAudioEngine(engine: AsmrAudioEngine) { audio = engine }
+    fun setColorMode(mode: BubbleColorMode) {
+        if (colorMode != mode) { colorMode = mode; postInvalidateOnAnimation() }
+    }
+
+    private fun colorFor(bubble: Bubble, depth: Int): Int {
+        if (colorMode == BubbleColorMode.OPAL) return depthColors[depth.coerceIn(0, 20)]
+        // A continuous horizontal rainbow. Each successful pop advances the hue;
+        // wrapping the hue wheel naturally moves from violet back to red/warm light.
+        val horizontalHue = (bubble.x / width.coerceAtLeast(1).toFloat()).coerceIn(0f, 1f) * 360f
+        val depthStep = 360f / 20f
+        val hue = (horizontalHue + depth * depthStep) % 360f
+        val hsv = floatArrayOf(hue, 0.56f, 0.96f)
+        return Color.HSVToColor(hsv)
+    }
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         super.onSizeChanged(w, h, oldw, oldh)
@@ -156,12 +173,12 @@ class BubbleFieldView(context: Context, private var audio: AsmrAudioEngine) : Vi
                 val offsetX = spacing * (0.040f * layer) + deform.dx * (0.18f * layer)
                 val offsetY = spacing * (0.125f * layer) + deform.dy * (0.22f * layer)
                 val backR = r * (1f - layer * 0.065f)
-                drawBubble(canvas, cx + offsetX, cy + offsetY, backR, depthColors[d],
+                drawBubble(canvas, cx + offsetX, cy + offsetY, backR, colorFor(b, d),
                     ((48 - layer * 7) * reveal).toInt(), 78 - layer * 10, false)
             }
 
             // Soft opal/champagne surface tint with a translucent fill and readable glass rim.
-            drawBubble(canvas, cx, cy, r, depthColors[b.depth], (88 * reveal).toInt(), (152 * reveal).toInt(), true)
+            drawBubble(canvas, cx, cy, r, colorFor(b, b.depth), (88 * reveal).toInt(), (152 * reveal).toInt(), true)
 
             if (b.heldNanos > 0L && b.depth < 20) {
                 progressPaint.color = Color.argb(175, 255, 255, 235)

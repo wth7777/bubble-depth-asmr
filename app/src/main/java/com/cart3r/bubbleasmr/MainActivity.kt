@@ -74,6 +74,13 @@ class MainActivity : ComponentActivity() {
 private fun StillwaterApp(audio: AsmrAudioEngine, prefs: android.content.SharedPreferences) {
     var playing by remember { mutableStateOf(false) }
     var showSettings by remember { mutableStateOf(false) }
+    var selectedAmbient by remember { mutableStateOf(audio.ambientMode) }
+    var ambientVolume by remember { mutableStateOf(audio.ambientVolume) }
+    var airVolume by remember { mutableStateOf(audio.hissVolume) }
+    var popVolume by remember { mutableStateOf(audio.popVolume) }
+    var bubbleColorMode by remember {
+        mutableStateOf(if (prefs.getBoolean("rainbow_bubbles", false)) BubbleColorMode.RAINBOW_DRIFT else BubbleColorMode.OPAL)
+    }
     BackHandler(enabled = playing || showSettings) {
         if (playing) playing = false else showSettings = false
     }
@@ -85,8 +92,8 @@ private fun StillwaterApp(audio: AsmrAudioEngine, prefs: android.content.SharedP
             if (playing) {
                 AndroidView(
                     modifier = Modifier.fillMaxSize(),
-                    factory = { BubbleFieldView(it, audio) },
-                    update = { it.setAudioEngine(audio) }
+                    factory = { BubbleFieldView(it, audio).apply { setColorMode(bubbleColorMode) } },
+                    update = { it.setAudioEngine(audio); it.setColorMode(bubbleColorMode) }
                 )
                 Box(Modifier.fillMaxWidth().padding(16.dp), contentAlignment = Alignment.TopStart) {
                     GlassButton("‹  MENU") { playing = false }
@@ -109,10 +116,22 @@ private fun StillwaterApp(audio: AsmrAudioEngine, prefs: android.content.SharedP
                     GlassPanel {
                         Text("AMBIENT SOUND", color = Gold, fontSize = 11.sp, letterSpacing = 2.sp, fontWeight = FontWeight.SemiBold)
                         AmbientMode.values().forEach { mode ->
-                            AmbientChoice(mode, audio.ambientMode == mode) {
+                            AmbientChoice(mode, selectedAmbient == mode) {
+                                selectedAmbient = mode
                                 audio.ambientMode = mode
                                 prefs.edit().putInt("mode", mode.ordinal).apply()
                             }
+                        }
+                    }
+                    GlassPanel {
+                        Text("BUBBLE COLORS", color = Gold, fontSize = 11.sp, letterSpacing = 2.sp, fontWeight = FontWeight.SemiBold)
+                        ColorModeChoice("Opal Drift", "Soft champagne-to-plum layers", bubbleColorMode == BubbleColorMode.OPAL, Lavender) {
+                            bubbleColorMode = BubbleColorMode.OPAL
+                            prefs.edit().putBoolean("rainbow_bubbles", false).apply()
+                        }
+                        ColorModeChoice("Rainbow Drift", "A flowing spectrum that advances with every pop", bubbleColorMode == BubbleColorMode.RAINBOW_DRIFT, Teal) {
+                            bubbleColorMode = BubbleColorMode.RAINBOW_DRIFT
+                            prefs.edit().putBoolean("rainbow_bubbles", true).apply()
                         }
                     }
                     GlassPanel {
@@ -121,14 +140,14 @@ private fun StillwaterApp(audio: AsmrAudioEngine, prefs: android.content.SharedP
                             Spacer(Modifier.weight(1f))
                             Text("LIVE MIX", color = Teal, fontSize = 9.sp, letterSpacing = 1.sp)
                         }
-                        VolumeControl("Ambient", audio.ambientVolume, "0.58") {
-                            audio.ambientVolume = it; prefs.edit().putFloat("ambient", it).apply()
+                        VolumeControl("Ambient", ambientVolume) {
+                            ambientVolume = it; audio.ambientVolume = it; prefs.edit().putFloat("ambient", it).apply()
                         }
-                        VolumeControl("Gentle air release", audio.hissVolume, "0.20") {
-                            audio.hissVolume = it; prefs.edit().putFloat("air", it).apply()
+                        VolumeControl("Gentle air release", airVolume) {
+                            airVolume = it; audio.hissVolume = it; prefs.edit().putFloat("air", it).apply()
                         }
-                        VolumeControl("Bubble pop", audio.popVolume, "0.62") {
-                            audio.popVolume = it; prefs.edit().putFloat("pop", it).apply()
+                        VolumeControl("Bubble pop", popVolume) {
+                            popVolume = it; audio.popVolume = it; prefs.edit().putFloat("pop", it).apply()
                         }
                     }
                     GlassPanel {
@@ -216,7 +235,23 @@ private fun AmbientChoice(mode: AmbientMode, selected: Boolean, onClick: () -> U
 }
 
 @Composable
-private fun VolumeControl(label: String, value: Float, ignored: String, onChange: (Float)->Unit) {
+private fun ColorModeChoice(title: String, subtitle: String, selected: Boolean, tint: Color, onClick: () -> Unit) {
+    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp))
+        .background(if (selected) tint.copy(alpha = .15f) else Color(0x18000000))
+        .border(1.dp, if (selected) tint.copy(alpha = .65f) else Color(0x22FFFFFF), RoundedCornerShape(16.dp))
+        .clickable { onClick() }.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.size(9.dp).clip(CircleShape).background(tint))
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            Text(title, color = Pearl, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+            Text(subtitle, color = Mist.copy(alpha = .78f), fontSize = 11.sp)
+        }
+        if (selected) Text("SELECTED", color = tint, fontSize = 9.sp, letterSpacing = 1.sp)
+    }
+}
+
+@Composable
+private fun VolumeControl(label: String, value: Float, onChange: (Float)->Unit) {
     Column(verticalArrangement=Arrangement.spacedBy(2.dp)) {
         Row(verticalAlignment=Alignment.CenterVertically) {
             Text(label, color=Pearl, fontSize=12.sp)
