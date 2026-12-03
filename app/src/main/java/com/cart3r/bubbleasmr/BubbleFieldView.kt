@@ -26,6 +26,7 @@ import kotlin.math.sin
 import kotlin.math.sqrt
 
 enum class BubbleColorMode { OPAL, RAINBOW_DRIFT, DARK_TOUCH_GLOW, NEON }
+enum class BubbleSize(val radiusFactor: Float) { PEARL(0.43f), PETITE(0.34f) }
 
 
 /** Explicit motor test so device vibration can be separated from speaker bass. */
@@ -59,7 +60,7 @@ class BubbleFieldView(context: Context, private var audio: AsmrAudioEngine) : Vi
         val x: Float,
         val y: Float,
         val phase: Float,
-        val radius: Float,
+        var radius: Float,
         var depth: Int = 0,
         var heldNanos: Long = 0L,
         var revealStartNs: Long = 0L,
@@ -86,6 +87,7 @@ class BubbleFieldView(context: Context, private var audio: AsmrAudioEngine) : Vi
     private val bubbleRect = RectF()
     private val depthColors = IntArray(21) { makeDepthColor(it) }
     @Volatile private var colorMode: BubbleColorMode = BubbleColorMode.OPAL
+    @Volatile private var bubbleSize: BubbleSize = BubbleSize.PEARL
     private var spacing = 0f
     private var radius = 0f
     private var lastFrameNs = 0L
@@ -108,6 +110,13 @@ class BubbleFieldView(context: Context, private var audio: AsmrAudioEngine) : Vi
     }
 
     fun setAudioEngine(engine: AsmrAudioEngine) { audio = engine }
+    fun setBubbleSize(size: BubbleSize) {
+        if (bubbleSize == size) return
+        bubbleSize = size
+        val newRadius = spacing * size.radiusFactor
+        bubbles.forEach { it.radius = newRadius }
+        invalidate()
+    }
     fun setColorMode(mode: BubbleColorMode) {
         if (colorMode != mode) {
             colorMode = mode
@@ -152,7 +161,7 @@ class BubbleFieldView(context: Context, private var audio: AsmrAudioEngine) : Vi
     private fun createField(w: Float, h: Float) {
         bubbles.clear(); fingers.clear(); indentMarks.clear()
         spacing = (min(w, h) / if (w > h) 22f else 21f).coerceIn(16f * density, 23f * density)
-        radius = spacing * 0.43f
+        radius = spacing * bubbleSize.radiusFactor
         val cols = (w / spacing).toInt().coerceAtLeast(1)
         val rows = (h / spacing).toInt().coerceAtLeast(1)
         val startX = (w - (cols - 1) * spacing) * 0.5f
@@ -408,12 +417,12 @@ class BubbleFieldView(context: Context, private var audio: AsmrAudioEngine) : Vi
             vibrator.cancel()
             if (Build.VERSION.SDK_INT >= 26) {
                 vibrator.vibrate(VibrationEffect.createWaveform(
-                    longArrayOf(0L, 68L, 42L, 48L),
-                    intArrayOf(0, 225, 0, 158), -1
+                    longArrayOf(0L, 76L, 34L, 58L),
+                    intArrayOf(0, 255, 0, 190), -1
                 ))
             } else {
                 @Suppress("DEPRECATION")
-                vibrator.vibrate(110L)
+                vibrator.vibrate(134L)
             }
         }
     }

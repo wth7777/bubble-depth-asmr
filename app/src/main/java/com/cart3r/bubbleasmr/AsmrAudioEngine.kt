@@ -6,24 +6,18 @@ import android.media.AudioTrack
 import kotlin.math.PI
 import kotlin.math.exp
 import kotlin.math.floor
-import kotlin.math.max
-import kotlin.math.pow
 import kotlin.math.sin
 import kotlin.math.tanh
 
-/** Stable ordinals preserve saved selections from earlier Stillwater releases. */
+/** The original, gently pulsing procedural sound: evolving pads, soft note pulses and occasional glass color. */
 enum class AmbientMode(val title: String, val subtitle: String) {
-    DEEP_DRIFT("Deep Drift", "Low cello warmth and slow suspended strings"),
-    GOLDEN_CALM("Golden Calm", "Sunlit piano-like tones and warm open chords"),
-    CRYSTAL_SERENITY("Crystal Serenity", "Soft glass harmonics and spacious pentatonic notes"),
-    QUIET_EARTH("Quiet Earth", "Grounded organ tones and mellow bowed layers"),
-    GENTLE_TIDE("Gentle Tide", "Airy strings and gently unfolding harmonies")
+    DEEP_DRIFT("Deep Drift", "The original slow, evolving ambient pulse"),
+    GOLDEN_CALM("Golden Calm", "Warm harmonies with a soft piano-like pulse"),
+    CRYSTAL_SERENITY("Crystal Serenity", "Airy glass tones over a flowing ambient bed"),
+    QUIET_EARTH("Quiet Earth", "A lower, slower and more grounded variation"),
+    GENTLE_TIDE("Gentle Tide", "Open suspended chords with a soft flowing pulse")
 }
 
-/**
- * Fully procedural ambient music engine. No bundled recordings, sample playback,
- * random note triggers, or unannounced tonal events. All music is deterministic.
- */
 class AsmrAudioEngine {
     private val sampleRate = 44_100
     @Volatile private var running = false
@@ -38,7 +32,6 @@ class AsmrAudioEngine {
     private var airLow = 0.0
     private var airBand = 0.0
     private var airBlend = 0.0
-    private var noiseState = 0x13579BDF
     @Volatile private var popStartNs = Long.MIN_VALUE
 
     fun start() {
@@ -52,7 +45,7 @@ class AsmrAudioEngine {
         track = audioTrack
         running = true
         audioTrack.play()
-        thread = Thread({ renderLoop() }, "Stillwater-Procedural-Music").apply { priority = Thread.MAX_PRIORITY; start() }
+        thread = Thread({ renderLoop() }, "Stillwater-ASMR-Audio").apply { priority = Thread.MAX_PRIORITY; start() }
     }
 
     fun updateHolds(count: Int, deepestProgress: Float) {
@@ -60,123 +53,108 @@ class AsmrAudioEngine {
         holdProgress = deepestProgress.coerceIn(0f, 1f)
     }
 
-    private fun midi(midi: Double, tuning: Double): Double = tuning * 2.0.pow((midi - 69.0) / 12.0)
+    private fun smooth01(x: Double): Double {
+        val v = x.coerceIn(0.0, 1.0)
+        return v * v * (3.0 - 2.0 * v)
+    }
 
     private fun renderLoop() {
         val frames = 512
         val buffer = FloatArray(frames * 2)
+        val deepRoots = doubleArrayOf(110.0, 130.81, 146.83, 98.0)
+        val goldenRoots = doubleArrayOf(130.81, 146.83, 164.81, 110.0)
+        val crystalRoots = doubleArrayOf(146.83, 164.81, 196.0, 130.81)
+        val earthRoots = doubleArrayOf(82.41, 98.0, 110.0, 73.42)
+        val tideRoots = doubleArrayOf(123.47, 146.83, 164.81, 110.0)
+        val deepScale = doubleArrayOf(1.0, 1.1892, 1.3348, 1.4983, 1.7818, 2.0, 2.2449)
+        val warmScale = doubleArrayOf(1.0, 1.1225, 1.2599, 1.4983, 1.5874, 1.8877, 2.0)
+        val crystalScale = doubleArrayOf(1.0, 1.1892, 1.4142, 1.5874, 1.7818, 2.0, 2.3784)
+        val earthScale = doubleArrayOf(1.0, 1.1225, 1.3348, 1.4983, 1.7818, 2.0, 2.2449)
+        val tideScale = doubleArrayOf(1.0, 1.1892, 1.3348, 1.4983, 1.7818, 2.0, 2.2449)
+        val sequence = intArrayOf(0, 2, 4, 1, 3, 2, 5, 3, 0, 2, 4, 6, 3, 1, 5, 2)
         var clock = 0.0
         var currentMode = ambientMode
         var previousMode = currentMode
-        var transitionStart = -8.0
-
-        fun voice(hz: Double, t: Double, phaseOffset: Double = 0.0): Double = sin(2.0 * PI * hz * t + phaseOffset)
-        // Immutable phrase tables are allocated once, never inside the real-time sample loop.
-        val deepRoots = intArrayOf(45, 48, 43, 50)
-        val goldenRoots = intArrayOf(57, 64, 62, 55)
-        val crystalRoots = intArrayOf(60, 67, 62, 69)
-        val earthRoots = intArrayOf(40, 43, 38, 45)
-        val tideRoots = intArrayOf(53, 60, 55, 58)
-        val goldenPhrase = intArrayOf(76, 79, 81, 79, 76, 74, 79, 81)
-        val crystalPhrase = intArrayOf(72, 74, 79, 81, 84, 81, 79, 74)
-        val earthPhrase = intArrayOf(62, 65, 67, 69, 67, 65, 62, 60)
-        val tidePhrase = intArrayOf(72, 76, 79, 76, 74, 77, 81, 77)
+        var modeChangeAt = 0.0
 
         fun musicAt(t: Double, mode: AmbientMode): Double {
-            // Every arrangement uses its own chord grammar, register and phrase length.
-            val roots: IntArray
-            val chordSeconds: Double
-            val tuning: Double
-            when (mode) {
-                AmbientMode.DEEP_DRIFT -> { roots = deepRoots; chordSeconds = 28.0; tuning = 440.0 }
-                AmbientMode.GOLDEN_CALM -> { roots = goldenRoots; chordSeconds = 23.0; tuning = 432.0 }
-                AmbientMode.CRYSTAL_SERENITY -> { roots = crystalRoots; chordSeconds = 31.0; tuning = 440.0 }
-                AmbientMode.QUIET_EARTH -> { roots = earthRoots; chordSeconds = 34.0; tuning = 440.0 }
-                AmbientMode.GENTLE_TIDE -> { roots = tideRoots; chordSeconds = 26.0; tuning = 440.0 }
+            val bpm = when (mode) {
+                AmbientMode.DEEP_DRIFT -> 58.0
+                AmbientMode.GOLDEN_CALM -> 72.0
+                AmbientMode.CRYSTAL_SERENITY -> 64.0
+                AmbientMode.QUIET_EARTH -> 52.0
+                AmbientMode.GENTLE_TIDE -> 60.0
             }
-            val position = t / chordSeconds
-            val step = floor(position).toInt()
-            val idx = ((step % roots.size) + roots.size) % roots.size
-            val next = (idx + 1) % roots.size
-            val local = position - floor(position)
-            val blend = ((local - 0.72) / 0.28).coerceIn(0.0, 1.0)
-            val xfade = blend * blend * (3.0 - 2.0 * blend)
-            val rootMidi = roots[idx] * (1.0 - xfade) + roots[next] * xfade
-            val root = midi(rootMidi, tuning)
-            val slowBreath = 0.88 + 0.12 * sin(2.0 * PI * t / 19.0)
-            val slowBow = 0.91 + 0.09 * sin(2.0 * PI * t / 27.0 + 0.8)
+            val roots = when (mode) {
+                AmbientMode.DEEP_DRIFT -> deepRoots
+                AmbientMode.GOLDEN_CALM -> goldenRoots
+                AmbientMode.CRYSTAL_SERENITY -> crystalRoots
+                AmbientMode.QUIET_EARTH -> earthRoots
+                AmbientMode.GENTLE_TIDE -> tideRoots
+            }
+            val scale = when (mode) {
+                AmbientMode.DEEP_DRIFT -> deepScale
+                AmbientMode.GOLDEN_CALM -> warmScale
+                AmbientMode.CRYSTAL_SERENITY -> crystalScale
+                AmbientMode.QUIET_EARTH -> earthScale
+                AmbientMode.GENTLE_TIDE -> tideScale
+            }
+            val beatSeconds = 60.0 / bpm
+            val beatPosition = t / beatSeconds
+            val beatNumber = floor(beatPosition).toInt()
+            val bar = ((beatNumber / 4) % roots.size + roots.size) % roots.size
+            val tuning = if (mode == AmbientMode.GOLDEN_CALM) 432.0 / 440.0 else 1.0
+            val root = roots[bar] * tuning
+            val breath = 0.76 + 0.24 * sin(2.0 * PI * 0.018 * t)
+            val slowPulse = 0.84 + 0.16 * sin(2.0 * PI * 0.11 * t)
+            val eighthPosition = t / (beatSeconds * 0.5)
+            val eighthIndex = floor(eighthPosition).toInt()
+            val age = (eighthPosition - floor(eighthPosition)) * beatSeconds * 0.5
+            val step = ((eighthIndex % sequence.size) + sequence.size) % sequence.size
+            val note = root * (if (mode == AmbientMode.GOLDEN_CALM) 2.0 else if (mode == AmbientMode.QUIET_EARTH) 2.25 else 2.7) * scale[sequence[step]]
 
-            val result = when (mode) {
-                AmbientMode.DEEP_DRIFT -> {
-                    // Bowed cello/viola: fifths and minor thirds, rich but deliberately dark.
-                    val fifth = root * 1.4983
-                    val minor = root * 1.1892
-                    val cello = voice(root * 0.5, t) * 0.105 + voice(root, t, 0.16) * 0.075
-                    val viola = voice(root * 2.0, t, 0.3) * 0.060 + voice(fifth, t, -0.2) * 0.045 + voice(minor, t, 0.1) * 0.026
-                    val bowHarmonics = voice(root * 3.0, t, 0.5) * 0.018 + voice(root * 4.0, t, -0.3) * 0.009
-                    (cello * slowBreath + (viola + bowHarmonics) * slowBow) * 0.86
-                }
-                AmbientMode.GOLDEN_CALM -> {
-                    // Warm major-sixth/add-nine voicings and a slow, rounded piano-like answer.
-                    val third = root * 1.2599
-                    val fifth = root * 1.4983
-                    val sixth = root * 1.7818
-                    val ninth = root * 2.2449
-                    val pad = voice(root, t) * 0.055 + voice(third, t, 0.2) * 0.045 + voice(fifth, t, -0.15) * 0.042 + voice(sixth, t, 0.4) * 0.025
-                    val phraseStep = floor(t / 7.5).toInt()
-                    val noteAge = t - phraseStep * 7.5
-                    val note = midi(goldenPhrase[((phraseStep % goldenPhrase.size) + goldenPhrase.size) % goldenPhrase.size].toDouble(), tuning)
-                    val noteEnv = (1.0 - exp(-noteAge / 1.25)) * exp(-noteAge / 5.8)
-                    val bellSoft = voice(note, t) * 0.050 * noteEnv
-                    val ninthGlow = voice(ninth, t, 0.4) * 0.014
-                    (pad * slowBreath + bellSoft + ninthGlow) * 0.92
-                }
-                AmbientMode.CRYSTAL_SERENITY -> {
-                    // No random chime events: a slow, repeating pentatonic phrase with sine-rich glass tones.
-                    val phraseStep = floor(t / 11.0).toInt()
-                    val age = t - phraseStep * 11.0
-                    val note = midi(crystalPhrase[((phraseStep % crystalPhrase.size) + crystalPhrase.size) % crystalPhrase.size].toDouble(), tuning)
-                    val env = (1.0 - exp(-age / 2.4)) * exp(-age / 10.0)
-                    val glass = voice(note, t) * 0.040 + voice(note * 2.756, t, 0.2) * 0.008 + voice(note * 4.02, t, -0.1) * 0.003
-                    val bed = voice(root, t) * 0.040 + voice(root * 1.5, t, 0.2) * 0.026 + voice(root * 2.0, t, -0.15) * 0.018
-                    (bed * slowBreath + glass * env) * 0.90
-                }
-                AmbientMode.QUIET_EARTH -> {
-                    // Low organ-like fundamentals, warm fifths, and a measured Dorian descent/return.
-                    val fifth = root * 1.4983
-                    val octave = root * 2.0
-                    val low = voice(root * 0.5, t) * 0.115 + voice(root, t, 0.1) * 0.080
-                    val organ = voice(root, t, 0.4) * 0.050 + voice(fifth, t, -0.2) * 0.038 + voice(octave, t, 0.3) * 0.018
-                    val phraseStep = floor(t / 13.0).toInt()
-                    val age = t - phraseStep * 13.0
-                    val note = midi(earthPhrase[((phraseStep % earthPhrase.size) + earthPhrase.size) % earthPhrase.size].toDouble(), tuning)
-                    val line = voice(note, t) * 0.025 * (1.0 - exp(-age / 3.0))
-                    (low * slowBow + organ * slowBreath + line) * 0.88
-                }
-                AmbientMode.GENTLE_TIDE -> {
-                    // Suspended/add-nine string cloud, with a very slow counterline.
-                    val sus = root * 1.3348
-                    val fifth = root * 1.4983
-                    val ninth = root * 2.2449
-                    val strings = voice(root, t) * 0.052 + voice(sus, t, 0.25) * 0.045 + voice(fifth, t, -0.2) * 0.035 + voice(ninth, t, 0.4) * 0.014
-                    val phraseStep = floor(t / 15.0).toInt()
-                    val age = t - phraseStep * 15.0
-                    val note = midi(tidePhrase[((phraseStep % tidePhrase.size) + tidePhrase.size) % tidePhrase.size].toDouble(), tuning)
-                    val counterline = voice(note, t, 0.15) * 0.030 * (1.0 - exp(-age / 4.0))
-                    (strings * slowBreath + counterline) * 0.91
-                }
+            // A 32 ms eased attack removes the step-boundary discontinuity that caused the old crackle.
+            val attack = smooth01(age / 0.032)
+            val decay = when (mode) {
+                AmbientMode.CRYSTAL_SERENITY -> 4.8
+                AmbientMode.GENTLE_TIDE -> 5.5
+                else -> 7.0
             }
+            val pluckEnv = attack * exp(-age * decay)
+            val pluckLevel = when (mode) {
+                AmbientMode.DEEP_DRIFT -> 0.048
+                AmbientMode.GOLDEN_CALM -> 0.082
+                AmbientMode.CRYSTAL_SERENITY -> 0.060
+                AmbientMode.QUIET_EARTH -> 0.036
+                AmbientMode.GENTLE_TIDE -> 0.050
+            }
+            val harmonic = when (mode) {
+                AmbientMode.CRYSTAL_SERENITY -> 3.01
+                AmbientMode.GOLDEN_CALM -> 2.0
+                else -> 1.5
+            }
+            val pluck = (sin(2.0 * PI * note * t) * pluckLevel + sin(2.0 * PI * note * harmonic * t) * pluckLevel * 0.22) * pluckEnv
 
-            // Frequency palette: subtle, integrated color rather than loud isolated test tones.
-            // 174 and 285 Hz sit low in the mix; 528 Hz is only a faint overtone tint.
-            val palette = when (mode) {
-                AmbientMode.DEEP_DRIFT -> voice(174.0, t) * 0.0028 + voice(285.0, t, 0.2) * 0.0012
-                AmbientMode.GOLDEN_CALM -> voice(174.0, t) * 0.0018 + voice(432.0, t) * 0.0014
-                AmbientMode.CRYSTAL_SERENITY -> voice(528.0, t) * 0.0020 + voice(285.0, t, 0.3) * 0.0010
-                AmbientMode.QUIET_EARTH -> voice(174.0, t) * 0.0030 + voice(285.0, t, -0.2) * 0.0014
-                AmbientMode.GENTLE_TIDE -> voice(285.0, t) * 0.0016 + voice(528.0, t) * 0.0014
+            val pad = when (mode) {
+                AmbientMode.DEEP_DRIFT -> (sin(2.0 * PI * root * t) * 0.20 + sin(2.0 * PI * root * 1.25 * t + 0.2) * 0.16 + sin(2.0 * PI * root * 1.5 * t + 0.4) * 0.12) * breath
+                AmbientMode.GOLDEN_CALM -> (sin(2.0 * PI * root * 0.5 * t) * 0.17 + sin(2.0 * PI * root * 1.5 * t + 0.4) * 0.12 + sin(2.0 * PI * root * 2.0 * t + 0.8) * 0.07) * (0.8 + 0.2 * sin(2.0 * PI * 0.07 * t))
+                AmbientMode.CRYSTAL_SERENITY -> (sin(2.0 * PI * root * 1.5 * t) * 0.09 + sin(2.0 * PI * root * 2.0 * t + 0.5) * 0.06) * slowPulse
+                AmbientMode.QUIET_EARTH -> (sin(2.0 * PI * root * 0.5 * t) * 0.19 + sin(2.0 * PI * root * t + 0.2) * 0.13 + sin(2.0 * PI * root * 1.5 * t + 0.4) * 0.08) * breath
+                AmbientMode.GENTLE_TIDE -> (sin(2.0 * PI * root * t) * 0.16 + sin(2.0 * PI * root * 1.3348 * t + 0.25) * 0.12 + sin(2.0 * PI * root * 1.4983 * t - 0.2) * 0.10) * slowPulse
             }
-            return result + palette
+            val bellAllowed = mode == AmbientMode.CRYSTAL_SERENITY || mode == AmbientMode.GOLDEN_CALM || mode == AmbientMode.GENTLE_TIDE
+            val bell = if (bellAllowed && step % 4 == 1) {
+                val bellAttack = smooth01(age / 0.045)
+                sin(2.0 * PI * root * (if (mode == AmbientMode.CRYSTAL_SERENITY) 5.0 else 3.0) * scale[(step + 2) % scale.size] * t) * exp(-age * 4.5) * bellAttack * if (mode == AmbientMode.CRYSTAL_SERENITY) 0.032 else 0.014
+            } else 0.0
+            val tuningColor = when (mode) {
+                AmbientMode.DEEP_DRIFT -> sin(2.0 * PI * 174.0 * t) * 0.0030 + sin(2.0 * PI * 285.0 * t) * 0.0012
+                AmbientMode.GOLDEN_CALM -> sin(2.0 * PI * 174.0 * t) * 0.0018 + sin(2.0 * PI * 432.0 * t) * 0.0014
+                AmbientMode.CRYSTAL_SERENITY -> sin(2.0 * PI * 528.0 * t) * 0.0020 + sin(2.0 * PI * 285.0 * t) * 0.0010
+                AmbientMode.QUIET_EARTH -> sin(2.0 * PI * 174.0 * t) * 0.0030 + sin(2.0 * PI * 285.0 * t) * 0.0014
+                AmbientMode.GENTLE_TIDE -> sin(2.0 * PI * 285.0 * t) * 0.0016 + sin(2.0 * PI * 528.0 * t) * 0.0014
+            }
+            return pad + pluck + bell + tuningColor
         }
 
         while (running) {
@@ -185,41 +163,37 @@ class AsmrAudioEngine {
                 if (selected != currentMode) {
                     previousMode = currentMode
                     currentMode = selected
-                    transitionStart = clock
+                    modeChangeAt = clock
                 }
-                val fade = ((clock - transitionStart) / 6.0).coerceIn(0.0, 1.0)
-                val crossfade = fade * fade * (3.0 - 2.0 * fade)
+                val fade = smooth01((clock - modeChangeAt) / 2.5)
                 val oldMusic = musicAt(clock, previousMode)
                 val newMusic = musicAt(clock, currentMode)
-                val startup = (clock / 3.5).coerceIn(0.0, 1.0)
-                val startupEase = startup * startup * (3.0 - 2.0 * startup)
-                val music = (oldMusic * (1.0 - crossfade) + newMusic * crossfade) * ambientVolume.coerceIn(0f, 1f) * startupEase
+                val startup = smooth01(clock / 2.0)
+                val music = (oldMusic * (1.0 - fade) + newMusic * fade) * ambientVolume.coerceIn(0f, 1f) * startup
 
-                // Air release is a deliberately separate effect, only while a bubble is held.
-                // The former 470->345 Hz whistle is intentionally removed: it caused the
-                // unexplained, intrusive tone reported by the listener.
                 val target = if (holdCount > 0) 1.0 else 0.0
                 airBlend += (target - airBlend) * if (target > airBlend) 0.0018 else 0.00065
-                noiseState = noiseState * 1664525 + 1013904223
-                val white = (((noiseState ushr 8) and 0x00FFFFFF) / 8_388_607.5 - 1.0)
-                airLow += 0.035 * (white - airLow)
-                val high = white - airLow
-                airBand += 0.045 * (high - airBand)
-                val air = airBand * 0.075 * airBlend * hissVolume.coerceIn(0f, 1f)
+                // Smooth, filtered air release; no whistle or random ambient events.
+                val noise = sin(2.0 * PI * 37.0 * clock) * 0.35 + sin(2.0 * PI * 53.0 * clock + 0.7) * 0.25
+                airLow += 0.025 * (noise - airLow)
+                val high = noise - airLow
+                airBand += 0.035 * (high - airBand)
+                val air = airBand * 0.09 * airBlend * hissVolume.coerceIn(0f, 1f)
 
                 val ageNs = System.nanoTime() - popStartNs
-                val pop = if (ageNs in 0..210_000_000L) {
+                val pop = if (ageNs in 0..190_000_000L) {
                     val age = ageNs / 1_000_000_000.0
-                    val phase = 2.0 * PI * (245.0 * age - 260.0 * age * age)
-                    val env = (1.0 - exp(-age * 70.0)) * exp(-age * 18.0)
-                    sin(phase) * env * 0.085 * popVolume.coerceIn(0f, 1f)
+                    val phase = 2.0 * PI * (430.0 * age - 720.0 * age * age)
+                    val envelope = (1.0 - exp(-age * 145.0)) * exp(-age * 20.0)
+                    val body = sin(phase) * envelope * 0.20
+                    val airy = sin(2.0 * PI * 920.0 * age) * exp(-age * 43.0) * 0.020
+                    (body + airy) * popVolume.coerceIn(0f, 1f)
                 } else 0.0
 
                 val mono = tanh(music + air + pop).toFloat()
-                // Extremely narrow stereo spread; no chorus/LFO that can create unexpected whistles.
-                val width = (music * 0.018).toFloat()
-                buffer[i * 2] = (mono + width).coerceIn(-0.82f, 0.82f)
-                buffer[i * 2 + 1] = (mono - width).coerceIn(-0.82f, 0.82f)
+                val width = (music * 0.035).toFloat()
+                buffer[i * 2] = (mono + width).coerceIn(-0.88f, 0.88f)
+                buffer[i * 2 + 1] = (mono - width).coerceIn(-0.88f, 0.88f)
                 clock += 1.0 / sampleRate
             }
             if ((track?.write(buffer, 0, buffer.size, AudioTrack.WRITE_BLOCKING) ?: -1) < 0) break

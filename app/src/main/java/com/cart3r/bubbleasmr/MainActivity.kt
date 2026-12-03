@@ -81,6 +81,9 @@ private fun StillwaterApp(audio: AsmrAudioEngine, prefs: android.content.SharedP
     var ambientVolume by remember { mutableStateOf(audio.ambientVolume) }
     var airVolume by remember { mutableStateOf(audio.hissVolume) }
     var popVolume by remember { mutableStateOf(audio.popVolume) }
+    var bubbleSize by remember {
+        mutableStateOf(BubbleSize.values().getOrElse(prefs.getInt("bubble_size", 0)) { BubbleSize.PEARL })
+    }
     var bubbleColorMode by remember {
         mutableStateOf(
             prefs.getInt("bubble_color_mode", -1).let { saved ->
@@ -100,8 +103,8 @@ private fun StillwaterApp(audio: AsmrAudioEngine, prefs: android.content.SharedP
             if (playing) {
                 AndroidView(
                     modifier = Modifier.fillMaxSize(),
-                    factory = { BubbleFieldView(it, audio).apply { setColorMode(bubbleColorMode) } },
-                    update = { it.setAudioEngine(audio); it.setColorMode(bubbleColorMode) }
+                    factory = { BubbleFieldView(it, audio).apply { setColorMode(bubbleColorMode); setBubbleSize(bubbleSize) } },
+                    update = { it.setAudioEngine(audio); it.setColorMode(bubbleColorMode); it.setBubbleSize(bubbleSize) }
                 )
                 Box(Modifier.fillMaxWidth().padding(16.dp), contentAlignment = Alignment.TopStart) {
                     GlassButton("‹  MENU") { playing = false }
@@ -128,6 +131,20 @@ private fun StillwaterApp(audio: AsmrAudioEngine, prefs: android.content.SharedP
                                 selectedAmbient = mode
                                 audio.ambientMode = mode
                                 prefs.edit().putInt("mode", mode.ordinal).apply()
+                            }
+                        }
+                    }
+                    GlassPanel {
+                        Text("BUBBLE SIZE", color = Gold, fontSize = 11.sp, letterSpacing = 2.sp, fontWeight = FontWeight.SemiBold)
+                        Text("Choose the feel of your bubble garden", color = Mist.copy(alpha = .82f), fontSize = 11.sp)
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                            BubbleSizeChoice("Pearl", "Full, familiar bubbles", bubbleSize == BubbleSize.PEARL, false, Modifier.weight(1f)) {
+                                bubbleSize = BubbleSize.PEARL
+                                prefs.edit().putInt("bubble_size", BubbleSize.PEARL.ordinal).apply()
+                            }
+                            BubbleSizeChoice("Petite", "Smaller, finer bubbles", bubbleSize == BubbleSize.PETITE, true, Modifier.weight(1f)) {
+                                bubbleSize = BubbleSize.PETITE
+                                prefs.edit().putInt("bubble_size", BubbleSize.PETITE.ordinal).apply()
                             }
                         }
                     }
@@ -252,6 +269,30 @@ private fun AmbientChoice(mode: AmbientMode, selected: Boolean, onClick: () -> U
             Text(mode.subtitle, color=Mist.copy(alpha=.78f), fontSize=11.sp)
         }
         if(selected) Text("SELECTED", color=tint, fontSize=9.sp, letterSpacing=1.sp)
+    }
+}
+
+@Composable
+private fun BubbleSizeChoice(title: String, subtitle: String, selected: Boolean, petite: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    val tint = if (petite) Teal else Gold
+    Column(modifier.clip(RoundedCornerShape(18.dp))
+        .background(if (selected) tint.copy(alpha = .16f) else Color(0x18000000))
+        .border(1.dp, if (selected) tint.copy(alpha = .72f) else Color(0x22FFFFFF), RoundedCornerShape(18.dp))
+        .clickable(onClick = onClick).padding(vertical = 13.dp, horizontal = 8.dp),
+        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Box(Modifier.height(38.dp).fillMaxWidth(), contentAlignment = Alignment.Center) {
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                repeat(3) {
+                    val diameter = if (petite) 10.dp else 15.dp
+                    Box(Modifier.size(diameter).clip(CircleShape)
+                        .background(Brush.radialGradient(listOf(Color(0x66FFFFFF), tint.copy(alpha = .34f), tint.copy(alpha = .12f))))
+                        .border(1.dp, tint.copy(alpha = .72f), CircleShape))
+                }
+            }
+        }
+        Text(title, color = Pearl, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+        Text(subtitle, color = Mist.copy(alpha = .8f), fontSize = 10.sp, textAlign = TextAlign.Center)
+        Text(if (selected) "SELECTED" else "CHOOSE", color = tint, fontSize = 9.sp, letterSpacing = 1.sp)
     }
 }
 
