@@ -42,9 +42,9 @@ object StillwaterHapticTest {
             if (Build.VERSION.SDK_INT >= 26) {
                 vibrator.vibrate(VibrationEffect.createWaveform(
                     longArrayOf(0L, 95L, 70L, 95L, 70L, 150L),
-                    intArrayOf(0, 230, 0, 180, 0, 230), -1
+                    intArrayOf(0, 155, 0, 125, 0, 155), -1
                 ))
-            } else vibrator.vibrate(410L)
+            } else vibrator.vibrate(290L)
             "Motor detected. Amplitude control: ${if (Build.VERSION.SDK_INT >= 26 && vibrator.hasAmplitudeControl()) "supported" else "not supported"}. If you felt nothing, check Android vibration intensity and touch-feedback settings."
         } catch (error: SecurityException) {
             "Android blocked vibration: check the app's VIBRATE permission."
@@ -404,7 +404,7 @@ class BubbleFieldView(context: Context, private var audio: AsmrAudioEngine) : Vi
             lastHapticMs = now
             val depth = deepestLayer.coerceIn(0, 20) / 20f
             val amplitude = (58f + depth * 112f).toInt().coerceIn(58, 170)
-            runCatching { pulseVibration(amplitude, 22L) }
+            runCatching { pulseVibration(amplitude, 19L) }
         }
     }
 
@@ -417,11 +417,11 @@ class BubbleFieldView(context: Context, private var audio: AsmrAudioEngine) : Vi
             if (Build.VERSION.SDK_INT >= 26) {
                 vibrator.vibrate(VibrationEffect.createWaveform(
                     longArrayOf(0L, 24L, 10L, 18L),
-                    intArrayOf(0, 238, 0, 205), -1
+                    intArrayOf(0, 165, 0, 140), -1
                 ))
             } else {
                 @Suppress("DEPRECATION")
-                vibrator.vibrate(48L)
+                vibrator.vibrate(36L)
             }
         }
     }
@@ -433,13 +433,13 @@ class BubbleFieldView(context: Context, private var audio: AsmrAudioEngine) : Vi
             val a = amplitude.coerceIn(1, 255)
             if (vibrator.hasAmplitudeControl()) {
                 vibrator.vibrate(VibrationEffect.createWaveform(
-                    longArrayOf(0L, durationMs.coerceAtMost(24L), 9L, 13L),
-                    intArrayOf(0, a, 0, (a * 0.55f).toInt().coerceAtLeast(1)), -1
+                    longArrayOf(0L, durationMs.coerceAtMost(20L), 9L, 11L),
+                    intArrayOf(0, (a * 0.70f).toInt().coerceAtLeast(1), 0, (a * 0.38f).toInt().coerceAtLeast(1)), -1
                 ))
             } else {
-                vibrator.vibrate(VibrationEffect.createOneShot(durationMs.coerceAtMost(55L), VibrationEffect.DEFAULT_AMPLITUDE))
+                vibrator.vibrate(VibrationEffect.createOneShot(durationMs.coerceAtMost(42L), VibrationEffect.DEFAULT_AMPLITUDE))
             }
-        } else vibrator.vibrate(durationMs.coerceAtMost(55L))
+        } else vibrator.vibrate(durationMs.coerceAtMost(42L))
     }
 
     private fun obtainVibrator(): Vibrator? = if (Build.VERSION.SDK_INT >= 31) {

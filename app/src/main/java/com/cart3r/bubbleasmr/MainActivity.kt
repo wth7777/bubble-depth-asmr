@@ -20,6 +20,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import kotlinx.coroutines.flow.collect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -27,6 +28,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -141,13 +143,18 @@ private fun StillwaterApp(audio: AsmrAudioEngine, prefs: android.content.SharedP
                             Triple("432 Hz", "Warm • mellow", 2),
                             Triple("528 Hz", "Bright • gentle", 3),
                             Triple("COWBELL", "Distant • spacious", 4),
-                            Triple("WIND CHIMES", "Slow • delicate", 5)
+                            Triple("WIND CHIMES", "Slow • delicate", 5),
+                            Triple("MACHINERY", "Deep • distant rumble", 6),
+                            Triple("BONGOS", "Soothing • hand-played", 7),
+                            Triple("CHILL HI-HAT", "Soft • brushed ticks", 8),
+                            Triple("BINAURAL", "Theta drift • headphones", 9)
                         )
                         pads.chunked(2).forEach { pair ->
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                                 pair.forEach { pad ->
                                     SoundPad(pad.first, pad.second, enabledSoundMask and (1 shl pad.third) != 0,
-                                        if (pad.third < 4) listOf(Gold, Teal, Lavender, Color(0xFF9BC7D8))[pad.third] else if (pad.third == 4) Gold else Teal,
+                                        listOf(Gold, Teal, Lavender, Color(0xFF9BC7D8), Gold, Teal,
+                                            Color(0xFFB6A0D8), Color(0xFFD49B79), Color(0xFF8FBBC8), Color(0xFF9AABD9))[pad.third],
                                         Modifier.weight(1f)) {
                                         audio.playUiClick()
                                         enabledSoundMask = enabledSoundMask xor (1 shl pad.third)
@@ -203,13 +210,13 @@ private fun StillwaterApp(audio: AsmrAudioEngine, prefs: android.content.SharedP
                             Spacer(Modifier.weight(1f))
                             Text("LIVE MIX", color = Teal, fontSize = 9.sp, letterSpacing = 1.sp)
                         }
-                        VolumeControl("Sound mix", ambientVolume) {
+                        VolumeControl("Sound mix", ambientVolume, audio) {
                             ambientVolume = it; audio.ambientVolume = it; prefs.edit().putFloat("ambient", it).apply()
                         }
-                        VolumeControl("Gentle air release", airVolume) {
+                        VolumeControl("Gentle air release", airVolume, audio) {
                             airVolume = it; audio.hissVolume = it; prefs.edit().putFloat("air", it).apply()
                         }
-                        VolumeControl("Bubble pop", popVolume) {
+                        VolumeControl("Bubble pop", popVolume, audio) {
                             popVolume = it; audio.popVolume = it; prefs.edit().putFloat("pop", it).apply()
                         }
                     }
@@ -292,18 +299,30 @@ private fun SoundPad(title: String, subtitle: String, selected: Boolean, tint: C
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
     val scale by animateFloatAsState(if (pressed) 0.965f else 1f, label = "soundPadPress")
-    val surface = if (selected) tint.copy(alpha = .16f) else Color(0x1B02070D)
     Column(modifier.graphicsLayer { scaleX = scale; scaleY = scale }
-        .clip(RoundedCornerShape(17.dp)).background(surface)
-        .border(1.dp, if (selected) tint.copy(alpha = .72f) else Color(0x2AFFFFFF), RoundedCornerShape(17.dp))
+        .clip(RoundedCornerShape(17.dp))
+        .background(Color(0x1B02070D))
+        .border(1.dp, if (selected) tint.copy(alpha = .68f) else Color(0x2AFFFFFF), RoundedCornerShape(17.dp))
         .clickable(interactionSource = interaction, indication = null, onClick = onClick)
         .padding(horizontal = 9.dp, vertical = 12.dp),
         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(5.dp)) {
+        // A small pool of light stays inside this pad, like a lamp illuminating one corner.
+        Box(Modifier.fillMaxWidth().height(7.dp), contentAlignment = Alignment.Center) {
+            if (selected) Canvas(Modifier.fillMaxSize()) {
+                val radius = size.width * 0.42f
+                drawCircle(brush = Brush.radialGradient(
+                    colors = listOf(tint.copy(alpha = .34f), tint.copy(alpha = .13f), Color.Transparent),
+                    center = Offset(size.width / 2f, size.height * 0.72f), radius = radius
+                ), radius = radius, center = Offset(size.width / 2f, size.height * 0.72f))
+            }
+            Box(Modifier.width(22.dp).height(2.dp).clip(CircleShape)
+                .background(if (selected) tint.copy(alpha = .9f) else Color.Transparent))
+        }
         Text(title, color = if (selected) Pearl else Mist, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, letterSpacing = .8.sp)
         Text(subtitle, color = Mist.copy(alpha = .72f), fontSize = 9.sp, textAlign = TextAlign.Center)
         Text(if (selected) "PLAYING" else "TAP TO PLAY", color = if (selected) tint else Mist.copy(alpha = .48f), fontSize = 8.sp, letterSpacing = 1.sp)
         Box(Modifier.fillMaxWidth().height(3.dp).clip(RoundedCornerShape(3.dp))
-            .background(if (selected) Brush.horizontalGradient(listOf(Color.Transparent, tint.copy(alpha = .9f), Color.Transparent)) else Brush.horizontalGradient(listOf(Color.Transparent, Color.Transparent))))
+            .background(if (selected) Brush.horizontalGradient(listOf(Color.Transparent, tint.copy(alpha = .58f), Color.Transparent)) else Brush.horizontalGradient(listOf(Color.Transparent, Color.Transparent))))
     }
 }
 
@@ -348,14 +367,28 @@ private fun ColorModeChoice(title: String, subtitle: String, selected: Boolean, 
 }
 
 @Composable
-private fun VolumeControl(label: String, value: Float, onChange: (Float)->Unit) {
+private fun VolumeControl(label: String, value: Float, audio: AsmrAudioEngine, onChange: (Float)->Unit) {
+    val interaction = remember { MutableInteractionSource() }
+    var dragging by remember { mutableStateOf(false) }
+    LaunchedEffect(interaction) {
+        interaction.interactions.collect { event ->
+            when (event) {
+                is DragInteraction.Start -> { dragging = true; audio.startSliderPreview(value) }
+                is DragInteraction.Stop, is DragInteraction.Cancel -> { dragging = false; audio.stopSliderPreview() }
+            }
+        }
+    }
+    DisposableEffect(audio) { onDispose { audio.stopSliderPreview() } }
     Column(verticalArrangement=Arrangement.spacedBy(2.dp)) {
         Row(verticalAlignment=Alignment.CenterVertically) {
             Text(label, color=Pearl, fontSize=12.sp)
             Spacer(Modifier.weight(1f))
             Text("${(value*100).toInt()}%", color=Mist, fontSize=11.sp)
         }
-        Slider(value=value.coerceIn(0f,1f), onValueChange=onChange, colors=SliderDefaults.colors(
+        Slider(value=value.coerceIn(0f,1f), onValueChange={ next ->
+            onChange(next)
+            if (dragging) audio.updateSliderPreview(next)
+        }, interactionSource=interaction, colors=SliderDefaults.colors(
             thumbColor=Pearl, activeTrackColor=Teal, inactiveTrackColor=Color(0x447C9BA7)
         ))
     }
