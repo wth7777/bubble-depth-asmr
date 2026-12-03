@@ -32,6 +32,9 @@ class AsmrAudioEngine {
     private var airLow = 0.0
     private var airBand = 0.0
     private var airBlend = 0.0
+    // Local deterministic noise source for the air-release texture. This is not
+    // used by the ambient music path, so the two volume controls stay independent.
+    private var airNoiseState = 0x13579BDF
     @Volatile private var popStartNs = Long.MIN_VALUE
 
     fun start() {
@@ -169,16 +172,26 @@ class AsmrAudioEngine {
                 val oldMusic = musicAt(clock, previousMode)
                 val newMusic = musicAt(clock, currentMode)
                 val startup = smooth01(clock / 2.0)
-                val music = (oldMusic * (1.0 - fade) + newMusic * fade) * ambientVolume.coerceIn(0f, 1f) * startup
+                // A true zero is a hard mute for the entire music bus. Do not use
+                // a floor, compressor makeup gain, or shared master gain here.
+                val requestedMusicGain = ambientVolume.coerceIn(0f, 1f)
+                val musicGain = if (requestedMusicGain <= 0.0001f) 0.0 else requestedMusicGain.toDouble()
+                val music = if (musicGain == 0.0) 0.0 else
+                    (oldMusic * (1.0 - fade) + newMusic * fade) * musicGain * startup
 
-                val target = if (holdCount > 0) 1.0 else 0.0
-                airBlend += (target - airBlend) * if (target > airBlend) 0.0018 else 0.00065
-                // Smooth, filtered air release; no whistle or random ambient events.
-                val noise = sin(2.0 * PI * 37.0 * clock) * 0.35 + sin(2.0 * PI * 53.0 * clock + 0.7) * 0.25
-                airLow += 0.025 * (noise - airLow)
+                // Independent, band-limited noise air release. The former pair of
+                // 37/53 Hz sine waves was too low and too quiet to sound like escaping air.
+                val target = if (holdCount > 0 && hissVolume > 0.0001f) 1.0 else 0.0
+                val envelopeRate = if (target > airBlend) 0.00034 else 0.000075
+                airBlend += (target - airBlend) * envelopeRate
+                airNoiseState = airNoiseState * 1664525 + 1013904223
+                val noise = (((airNoiseState ushr 8) and 0x00FFFFFF).toDouble() / 8388607.5) - 1.0
+                airLow += 0.012 * (noise - airLow) // DC/low-frequency removal
                 val high = noise - airLow
-                airBand += 0.035 * (high - airBand)
-                val air = airBand * 0.09 * airBlend * hissVolume.coerceIn(0f, 1f)
+                airBand += 0.22 * (high - airBand) // soft upper-frequency limit
+                val requestedAirGain = hissVolume.coerceIn(0f, 1f)
+                val air = if (requestedAirGain <= 0.0001f) 0.0 else
+                    airBand * 0.22 * airBlend * requestedAirGain
 
                 val ageNs = System.nanoTime() - popStartNs
                 val pop = if (ageNs in 0..190_000_000L) {
