@@ -44,22 +44,32 @@ jobs:
         with:
           gradle-version: '8.9'
 
-      - name: Build debug APK
-        run: gradle --no-daemon clean assembleDebug
+      - name: Restore signing keystore
+        shell: bash
+        run: |
+          echo "${{ secrets.ANDROID_KEYSTORE_B64 }}" | base64 -d > /home/runner/bubble-release.keystore
+          echo "ANDROID_KEYSTORE=/home/runner/bubble-release.keystore" >> $GITHUB_ENV
+          echo "ANDROID_KEYSTORE_PASSWORD=${{ secrets.ANDROID_KEYSTORE_PASSWORD }}" >> $GITHUB_ENV
+          echo "ANDROID_KEY_ALIAS=${{ secrets.ANDROID_KEY_ALIAS }}" >> $GITHUB_ENV
+          echo "ANDROID_KEY_PASSWORD=${{ secrets.ANDROID_KEY_PASSWORD }}" >> $GITHUB_ENV
+          chmod 600 /home/runner/bubble-release.keystore
+
+      - name: Build release APK
+        run: gradle --no-daemon clean assembleRelease
 
       - name: Verify APK output
         shell: bash
         run: |
-          APK="app/build/outputs/apk/debug/app-debug.apk"
+          APK="app/build/outputs/apk/release/app-release.apk"
           test -s "$APK"
           ls -lh "$APK"
           sha256sum "$APK"
           file "$APK"
 
-      - name: Upload installable debug APK
+      - name: Upload signed release APK
         uses: actions/upload-artifact@v4
         with:
-          name: Bubble-Depth-ASMR-debug-apk
-          path: app/build/outputs/apk/debug/app-debug.apk
+          name: Bubble-Depth-ASMR-release-apk
+          path: app/build/outputs/apk/release/app-release.apk
           if-no-files-found: error
           retention-days: 30
