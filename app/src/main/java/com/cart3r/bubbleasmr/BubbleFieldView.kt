@@ -25,7 +25,7 @@ import kotlin.math.min
 import kotlin.math.sin
 import kotlin.math.sqrt
 
-enum class BubbleColorMode { OPAL, RAINBOW_DRIFT }
+enum class BubbleColorMode { OPAL, RAINBOW_DRIFT, DARK_TOUCH_GLOW, NEON }
 
 /** Dense layered bubble field. Each grid cell owns a stack of 21 individually colored bubbles. */
 class BubbleFieldView(context: Context, private var audio: AsmrAudioEngine) : View(context) {
@@ -36,7 +36,8 @@ class BubbleFieldView(context: Context, private var audio: AsmrAudioEngine) : Vi
         val radius: Float,
         var depth: Int = 0,
         var heldNanos: Long = 0L,
-        var revealStartNs: Long = 0L
+        var revealStartNs: Long = 0L,
+        var glowUntilNs: Long = 0L
     )
 
     // rx/ry describe a fingertip contact ellipse, deliberately larger than Android's
@@ -82,27 +83,43 @@ class BubbleFieldView(context: Context, private var audio: AsmrAudioEngine) : Vi
 
     fun setAudioEngine(engine: AsmrAudioEngine) { audio = engine }
     fun setColorMode(mode: BubbleColorMode) {
-        if (colorMode != mode) { colorMode = mode; postInvalidateOnAnimation() }
+        if (colorMode != mode) {
+            colorMode = mode
+            updateBackground()
+            postInvalidateOnAnimation()
+        }
     }
 
-    private fun colorFor(bubble: Bubble, depth: Int): Int {
+    private fun updateBackground() {
+        val colors = when (colorMode) {
+            BubbleColorMode.OPAL -> intArrayOf(Color.rgb(8, 7, 19), Color.rgb(25, 10, 28), Color.rgb(7, 8, 19))
+            BubbleColorMode.RAINBOW_DRIFT -> intArrayOf(Color.rgb(8, 7, 19), Color.rgb(25, 10, 28), Color.rgb(7, 8, 19))
+            BubbleColorMode.DARK_TOUCH_GLOW -> intArrayOf(Color.rgb(1, 2, 7), Color.rgb(3, 5, 14), Color.rgb(1, 2, 7))
+            BubbleColorMode.NEON -> intArrayOf(Color.rgb(2, 4, 15), Color.rgb(8, 4, 25), Color.rgb(2, 4, 15))
+        }
+        backgroundPaint.shader = android.graphics.LinearGradient(
+            0f, 0f, width.toFloat().coerceAtLeast(1f), height.toFloat().coerceAtLeast(1f),
+            colors, null, android.graphics.Shader.TileMode.CLAMP
+        )
+    }
+
+    private fun colorFor(bubble: Bubble, depth: Int, now: Long): Int {
         if (colorMode == BubbleColorMode.OPAL) return depthColors[depth.coerceIn(0, 20)]
-        // A continuous horizontal rainbow. Each successful pop advances the hue;
-        // wrapping the hue wheel naturally moves from violet back to red/warm light.
         val horizontalHue = (bubble.x / width.coerceAtLeast(1).toFloat()).coerceIn(0f, 1f) * 360f
-        val depthStep = 360f / 20f
-        val hue = (horizontalHue + depth * depthStep) % 360f
-        val hsv = floatArrayOf(hue, 0.56f, 0.96f)
-        return Color.HSVToColor(hsv)
+        val hue = (horizontalHue + depth * (360f / 20f)) % 360f
+        if (colorMode == BubbleColorMode.DARK_TOUCH_GLOW) {
+            val lit = isCovered(bubble) || now < bubble.glowUntilNs
+            if (!lit) return Color.rgb(5, 7, 15)
+            return Color.HSVToColor(floatArrayOf(hue, 0.72f, 1f))
+        }
+        val saturation = if (colorMode == BubbleColorMode.NEON) 1f else 0.56f
+        val value = if (colorMode == BubbleColorMode.NEON) 1f else 0.96f
+        return Color.HSVToColor(floatArrayOf(hue, saturation, value))
     }
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         super.onSizeChanged(w, h, oldw, oldh)
-        backgroundPaint.shader = android.graphics.LinearGradient(
-            0f, 0f, w.toFloat(), h.toFloat(),
-            intArrayOf(Color.rgb(8, 7, 19), Color.rgb(25, 10, 28), Color.rgb(7, 8, 19)),
-            null, android.graphics.Shader.TileMode.CLAMP
-        )
+        updateBackground()
         createField(w.toFloat(), h.toFloat())
     }
 
@@ -142,6 +159,7 @@ class BubbleFieldView(context: Context, private var audio: AsmrAudioEngine) : Vi
         for (i in bubbles.indices) {
             val b = bubbles[i]
             if (isCovered(b)) {
+                b.glowUntilNs = now + 1_500_000_000L
                 activeBubbleCount++
                 deepestLayer = max(deepestLayer, b.depth)
                 if (b.depth < 20) {
@@ -165,6 +183,20 @@ class BubbleFieldView(context: Context, private var audio: AsmrAudioEngine) : Vi
             val cx = baseX + deform.dx
             val cy = baseY + deform.dy
             val r = b.radius * pulse * (0.78f + 0.22f * reveal) * (1f - deform.strength * 0.20f)
+            val touchedGlow = isCovered(b) || now < b.glowUntilNs
+            val surfaceColor = colorFor(b, b.depth, now)
+
+            if ((colorMode == BubbleColorMode.NEON || (colorMode == BubbleColorMode.DARK_TOUCH_GLOW && touchedGlow)) &&
+                (colorMode == BubbleColorMode.NEON || touchedGlow)) {
+                val glowColor = if (colorMode == BubbleColorMode.NEON) surfaceColor else Color.rgb(Color.red(surfaceColor), Color.green(surfaceColor), Color.blue(surfaceColor))
+                shadowPaint.style = Paint.Style.STROKE
+                shadowPaint.color = Color.argb(if (colorMode == BubbleColorMode.NEON) 48 else 34, Color.red(glowColor), Color.green(glowColor), Color.blue(glowColor))
+                shadowPaint.strokeWidth = spacing * if (colorMode == BubbleColorMode.NEON) 0.30f else 0.22f
+                canvas.drawCircle(cx, cy, r * 1.13f, shadowPaint)
+                shadowPaint.color = Color.argb(if (colorMode == BubbleColorMode.NEON) 78 else 55, Color.red(glowColor), Color.green(glowColor), Color.blue(glowColor))
+                shadowPaint.strokeWidth = spacing * 0.10f
+                canvas.drawCircle(cx, cy, r * 1.08f, shadowPaint)
+            }
 
             // Three translucent colored layers sit behind the surface, like overlapping
             // soap-film bubbles. Their low fill alpha lets the dark background show through.
@@ -173,12 +205,15 @@ class BubbleFieldView(context: Context, private var audio: AsmrAudioEngine) : Vi
                 val offsetX = spacing * (0.040f * layer) + deform.dx * (0.18f * layer)
                 val offsetY = spacing * (0.125f * layer) + deform.dy * (0.22f * layer)
                 val backR = r * (1f - layer * 0.065f)
-                drawBubble(canvas, cx + offsetX, cy + offsetY, backR, colorFor(b, d),
+                drawBubble(canvas, cx + offsetX, cy + offsetY, backR, colorFor(b, d, now),
                     ((48 - layer * 7) * reveal).toInt(), 78 - layer * 10, false)
             }
 
             // Soft opal/champagne surface tint with a translucent fill and readable glass rim.
-            drawBubble(canvas, cx, cy, r, colorFor(b, b.depth), (88 * reveal).toInt(), (152 * reveal).toInt(), true)
+            drawBubble(canvas, cx, cy, r, surfaceColor,
+                (if (colorMode == BubbleColorMode.DARK_TOUCH_GLOW && !touchedGlow) 12f else 88f * reveal).toInt(),
+                (if (colorMode == BubbleColorMode.DARK_TOUCH_GLOW && !touchedGlow) 28 else 152 * reveal).toInt(),
+                colorMode != BubbleColorMode.DARK_TOUCH_GLOW || touchedGlow)
 
             if (b.heldNanos > 0L && b.depth < 20) {
                 progressPaint.color = Color.argb(175, 255, 255, 235)
@@ -275,6 +310,7 @@ class BubbleFieldView(context: Context, private var audio: AsmrAudioEngine) : Vi
         b.revealStartNs = now
         b.heldNanos = 0L
         audio.playPop()
+        popHaptic()
         // Do not remove the finger or require a new DOWN event. The next layer is
         // immediately eligible and will pop after another two seconds of continuous hold.
     }
@@ -331,8 +367,28 @@ class BubbleFieldView(context: Context, private var audio: AsmrAudioEngine) : Vi
         // intensity with depth. The previous implementation waited until depth 1.
         if (now - lastHapticMs >= 185L) {
             lastHapticMs = now
-            val amplitude = (42 + deepestLayer * 7).coerceIn(42, 170)
+            val amplitude = (92 + deepestLayer * 6).coerceIn(92, 205)
             runCatching { pulseVibration(amplitude) }
+        }
+    }
+
+    private fun popHaptic() {
+        val vibrator = vibration ?: return
+        if (!vibrator.hasVibrator()) return
+        lastHapticMs = SystemClock.elapsedRealtime()
+        runCatching {
+            if (Build.VERSION.SDK_INT >= 26 && vibrator.hasAmplitudeControl()) {
+                vibrator.vibrate(VibrationEffect.createWaveform(
+                    longArrayOf(0L, 42L, 34L, 28L),
+                    intArrayOf(0, 245, 0, 125),
+                    -1
+                ))
+            } else if (Build.VERSION.SDK_INT >= 26) {
+                vibrator.vibrate(VibrationEffect.createOneShot(72L, VibrationEffect.DEFAULT_AMPLITUDE))
+            } else {
+                @Suppress("DEPRECATION")
+                vibrator.vibrate(72L)
+            }
         }
     }
 

@@ -79,7 +79,12 @@ private fun StillwaterApp(audio: AsmrAudioEngine, prefs: android.content.SharedP
     var airVolume by remember { mutableStateOf(audio.hissVolume) }
     var popVolume by remember { mutableStateOf(audio.popVolume) }
     var bubbleColorMode by remember {
-        mutableStateOf(if (prefs.getBoolean("rainbow_bubbles", false)) BubbleColorMode.RAINBOW_DRIFT else BubbleColorMode.OPAL)
+        mutableStateOf(
+            prefs.getInt("bubble_color_mode", -1).let { saved ->
+                if (saved >= 0) BubbleColorMode.values().getOrElse(saved) { BubbleColorMode.OPAL }
+                else if (prefs.getBoolean("rainbow_bubbles", false)) BubbleColorMode.RAINBOW_DRIFT else BubbleColorMode.OPAL
+            }
+        )
     }
     BackHandler(enabled = playing || showSettings) {
         if (playing) playing = false else showSettings = false
@@ -125,13 +130,21 @@ private fun StillwaterApp(audio: AsmrAudioEngine, prefs: android.content.SharedP
                     }
                     GlassPanel {
                         Text("BUBBLE COLORS", color = Gold, fontSize = 11.sp, letterSpacing = 2.sp, fontWeight = FontWeight.SemiBold)
-                        ColorModeChoice("Opal Drift", "Soft champagne-to-plum layers", bubbleColorMode == BubbleColorMode.OPAL, Lavender) {
+                        ColorModeChoice("Opal Drift", "Soft champagne-to-plum glass layers", bubbleColorMode == BubbleColorMode.OPAL, Lavender) {
                             bubbleColorMode = BubbleColorMode.OPAL
-                            prefs.edit().putBoolean("rainbow_bubbles", false).apply()
+                            prefs.edit().putInt("bubble_color_mode", BubbleColorMode.OPAL.ordinal).putBoolean("rainbow_bubbles", false).apply()
                         }
                         ColorModeChoice("Rainbow Drift", "A flowing spectrum that advances with every pop", bubbleColorMode == BubbleColorMode.RAINBOW_DRIFT, Teal) {
                             bubbleColorMode = BubbleColorMode.RAINBOW_DRIFT
-                            prefs.edit().putBoolean("rainbow_bubbles", true).apply()
+                            prefs.edit().putInt("bubble_color_mode", BubbleColorMode.RAINBOW_DRIFT.ordinal).putBoolean("rainbow_bubbles", true).apply()
+                        }
+                        ColorModeChoice("Dark Touch Glow", "A near-black field; touched bubbles awaken in color", bubbleColorMode == BubbleColorMode.DARK_TOUCH_GLOW, Color(0xFF8F9DFF)) {
+                            bubbleColorMode = BubbleColorMode.DARK_TOUCH_GLOW
+                            prefs.edit().putInt("bubble_color_mode", BubbleColorMode.DARK_TOUCH_GLOW.ordinal).apply()
+                        }
+                        ColorModeChoice("Neon Drift", "Vivid luminous rainbow bubbles on midnight blue", bubbleColorMode == BubbleColorMode.NEON, Color(0xFFFF5FC8)) {
+                            bubbleColorMode = BubbleColorMode.NEON
+                            prefs.edit().putInt("bubble_color_mode", BubbleColorMode.NEON.ordinal).apply()
                         }
                     }
                     GlassPanel {
