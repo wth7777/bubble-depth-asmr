@@ -399,13 +399,12 @@ class BubbleFieldView(context: Context, private var audio: AsmrAudioEngine) : Vi
             return
         }
         val now = SystemClock.elapsedRealtime()
-        // A short two-part tactile texture is easier to perceive than a tiny single tick.
-        // Surface remains gentle; the deepest plum layer is clearly present, never maxed out.
-        if (now - lastHapticMs >= 285L) {
+        // Faster, crisp micro-pulses: light at the surface and more present at depth.
+        if (now - lastHapticMs >= 165L) {
             lastHapticMs = now
             val depth = deepestLayer.coerceIn(0, 20) / 20f
-            val amplitude = (62f + depth * 112f).toInt().coerceIn(62, 174)
-            runCatching { pulseVibration(amplitude, 46L) }
+            val amplitude = (58f + depth * 112f).toInt().coerceIn(58, 170)
+            runCatching { pulseVibration(amplitude, 22L) }
         }
     }
 
@@ -417,12 +416,12 @@ class BubbleFieldView(context: Context, private var audio: AsmrAudioEngine) : Vi
             vibrator.cancel()
             if (Build.VERSION.SDK_INT >= 26) {
                 vibrator.vibrate(VibrationEffect.createWaveform(
-                    longArrayOf(0L, 76L, 34L, 58L),
-                    intArrayOf(0, 255, 0, 190), -1
+                    longArrayOf(0L, 24L, 10L, 18L),
+                    intArrayOf(0, 238, 0, 205), -1
                 ))
             } else {
                 @Suppress("DEPRECATION")
-                vibrator.vibrate(134L)
+                vibrator.vibrate(48L)
             }
         }
     }
@@ -434,8 +433,8 @@ class BubbleFieldView(context: Context, private var audio: AsmrAudioEngine) : Vi
             val a = amplitude.coerceIn(1, 255)
             if (vibrator.hasAmplitudeControl()) {
                 vibrator.vibrate(VibrationEffect.createWaveform(
-                    longArrayOf(0L, durationMs, 34L, 24L),
-                    intArrayOf(0, a, 0, (a * 0.62f).toInt().coerceAtLeast(1)), -1
+                    longArrayOf(0L, durationMs.coerceAtMost(24L), 9L, 13L),
+                    intArrayOf(0, a, 0, (a * 0.55f).toInt().coerceAtLeast(1)), -1
                 ))
             } else {
                 vibrator.vibrate(VibrationEffect.createOneShot(durationMs.coerceAtMost(55L), VibrationEffect.DEFAULT_AMPLITUDE))

@@ -23,6 +23,10 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -55,7 +59,7 @@ class MainActivity : ComponentActivity() {
         audio.ambientVolume = prefs.getFloat("ambient", 0.58f)
         audio.hissVolume = prefs.getFloat("air", 0.20f)
         audio.popVolume = prefs.getFloat("pop", 0.62f)
-        audio.ambientMode = AmbientMode.values().getOrElse(prefs.getInt("mode", 0)) { AmbientMode.DEEP_DRIFT }
+        audio.enabledSoundMask = prefs.getInt("sound_mask", 0)
         audio.start()
         setContent { StillwaterApp(audio, prefs) }
     }
@@ -77,7 +81,7 @@ private fun StillwaterApp(audio: AsmrAudioEngine, prefs: android.content.SharedP
     var showSettings by remember { mutableStateOf(false) }
     var hapticTestStatus by remember { mutableStateOf("Run a motor test to separate real vibration from speaker bass.") }
     val context = LocalContext.current
-    var selectedAmbient by remember { mutableStateOf(audio.ambientMode) }
+    var enabledSoundMask by remember { mutableStateOf(audio.enabledSoundMask) }
     var ambientVolume by remember { mutableStateOf(audio.ambientVolume) }
     var airVolume by remember { mutableStateOf(audio.hissVolume) }
     var popVolume by remember { mutableStateOf(audio.popVolume) }
@@ -121,16 +125,36 @@ private fun StillwaterApp(audio: AsmrAudioEngine, prefs: android.content.SharedP
                     Text("B U B B L E   A S M R", color = Gold, fontSize = 12.sp, letterSpacing = 4.sp)
                     Text("A quieter place to drift away.", color = Mist, fontSize = 14.sp)
                     Spacer(Modifier.height(14.dp))
-                    PlayOrb { playing = true }
+                    PlayOrb { audio.playUiClick(); playing = true }
                     Text("ENTER THE BUBBLE GARDEN", color = Mist.copy(alpha = .78f), fontSize = 10.sp, letterSpacing = 2.sp)
                     Spacer(Modifier.height(6.dp))
                     GlassPanel {
-                        Text("AMBIENT SOUND", color = Gold, fontSize = 11.sp, letterSpacing = 2.sp, fontWeight = FontWeight.SemiBold)
-                        AmbientMode.values().forEach { mode ->
-                            AmbientChoice(mode, selectedAmbient == mode) {
-                                selectedAmbient = mode
-                                audio.ambientMode = mode
-                                prefs.edit().putInt("mode", mode.ordinal).apply()
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text("SOUND PLAYGROUND", color = Gold, fontSize = 11.sp, letterSpacing = 2.sp, fontWeight = FontWeight.SemiBold)
+                            Spacer(Modifier.weight(1f))
+                            Text("BUILD YOUR MIX", color = Teal, fontSize = 9.sp, letterSpacing = 1.sp)
+                        }
+                        Text("Tap to switch each sound on. Combine as many as you like.", color = Mist.copy(alpha = .82f), fontSize = 11.sp)
+                        val pads = listOf(
+                            Triple("174 Hz", "Low • grounding", 0),
+                            Triple("285 Hz", "Soft • airy", 1),
+                            Triple("432 Hz", "Warm • mellow", 2),
+                            Triple("528 Hz", "Bright • gentle", 3),
+                            Triple("COWBELL", "Distant • spacious", 4),
+                            Triple("WIND CHIMES", "Slow • delicate", 5)
+                        )
+                        pads.chunked(2).forEach { pair ->
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                pair.forEach { pad ->
+                                    SoundPad(pad.first, pad.second, enabledSoundMask and (1 shl pad.third) != 0,
+                                        if (pad.third < 4) listOf(Gold, Teal, Lavender, Color(0xFF9BC7D8))[pad.third] else if (pad.third == 4) Gold else Teal,
+                                        Modifier.weight(1f)) {
+                                        audio.playUiClick()
+                                        enabledSoundMask = enabledSoundMask xor (1 shl pad.third)
+                                        audio.enabledSoundMask = enabledSoundMask
+                                        prefs.edit().putInt("sound_mask", enabledSoundMask).apply()
+                                    }
+                                }
                             }
                         }
                     }
@@ -139,10 +163,12 @@ private fun StillwaterApp(audio: AsmrAudioEngine, prefs: android.content.SharedP
                         Text("Choose the feel of your bubble garden", color = Mist.copy(alpha = .82f), fontSize = 11.sp)
                         Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
                             BubbleSizeChoice("Pearl", "Full, familiar bubbles", bubbleSize == BubbleSize.PEARL, false, Modifier.weight(1f)) {
+                                audio.playUiClick()
                                 bubbleSize = BubbleSize.PEARL
                                 prefs.edit().putInt("bubble_size", BubbleSize.PEARL.ordinal).apply()
                             }
                             BubbleSizeChoice("Petite", "Smaller, finer bubbles", bubbleSize == BubbleSize.PETITE, true, Modifier.weight(1f)) {
+                                audio.playUiClick()
                                 bubbleSize = BubbleSize.PETITE
                                 prefs.edit().putInt("bubble_size", BubbleSize.PETITE.ordinal).apply()
                             }
@@ -151,18 +177,22 @@ private fun StillwaterApp(audio: AsmrAudioEngine, prefs: android.content.SharedP
                     GlassPanel {
                         Text("BUBBLE COLORS", color = Gold, fontSize = 11.sp, letterSpacing = 2.sp, fontWeight = FontWeight.SemiBold)
                         ColorModeChoice("Opal Drift", "Soft champagne-to-plum glass layers", bubbleColorMode == BubbleColorMode.OPAL, Lavender) {
+                            audio.playUiClick()
                             bubbleColorMode = BubbleColorMode.OPAL
                             prefs.edit().putInt("bubble_color_mode", BubbleColorMode.OPAL.ordinal).putBoolean("rainbow_bubbles", false).apply()
                         }
                         ColorModeChoice("Rainbow Drift", "A flowing spectrum that advances with every pop", bubbleColorMode == BubbleColorMode.RAINBOW_DRIFT, Teal) {
+                            audio.playUiClick()
                             bubbleColorMode = BubbleColorMode.RAINBOW_DRIFT
                             prefs.edit().putInt("bubble_color_mode", BubbleColorMode.RAINBOW_DRIFT.ordinal).putBoolean("rainbow_bubbles", true).apply()
                         }
                         ColorModeChoice("Dark Touch Glow", "A near-black field; touched bubbles awaken in color", bubbleColorMode == BubbleColorMode.DARK_TOUCH_GLOW, Color(0xFF8F9DFF)) {
+                            audio.playUiClick()
                             bubbleColorMode = BubbleColorMode.DARK_TOUCH_GLOW
                             prefs.edit().putInt("bubble_color_mode", BubbleColorMode.DARK_TOUCH_GLOW.ordinal).apply()
                         }
                         ColorModeChoice("Neon Drift", "Vivid luminous rainbow bubbles on midnight blue", bubbleColorMode == BubbleColorMode.NEON, Color(0xFFFF5FC8)) {
+                            audio.playUiClick()
                             bubbleColorMode = BubbleColorMode.NEON
                             prefs.edit().putInt("bubble_color_mode", BubbleColorMode.NEON.ordinal).apply()
                         }
@@ -173,7 +203,7 @@ private fun StillwaterApp(audio: AsmrAudioEngine, prefs: android.content.SharedP
                             Spacer(Modifier.weight(1f))
                             Text("LIVE MIX", color = Teal, fontSize = 9.sp, letterSpacing = 1.sp)
                         }
-                        VolumeControl("Ambient", ambientVolume) {
+                        VolumeControl("Sound mix", ambientVolume) {
                             ambientVolume = it; audio.ambientVolume = it; prefs.edit().putFloat("ambient", it).apply()
                         }
                         VolumeControl("Gentle air release", airVolume) {
@@ -202,6 +232,8 @@ private fun StillwaterApp(audio: AsmrAudioEngine, prefs: android.content.SharedP
                         }
                     }
                     Text("STILLWATER  •  BREATHE  •  DRIFT", color = Mist.copy(alpha = .48f), fontSize = 9.sp, letterSpacing = 2.sp)
+                    Text("HAPTICS TIP  •  Enable Android vibration & touch feedback to feel each pop.",
+                        color = Mist.copy(alpha = .58f), fontSize = 9.sp, textAlign = TextAlign.Center, letterSpacing = .35.sp)
                     Spacer(Modifier.height(18.dp))
                 }
             }
@@ -256,19 +288,22 @@ private fun GlassButton(label: String, onClick: () -> Unit) {
 }
 
 @Composable
-private fun AmbientChoice(mode: AmbientMode, selected: Boolean, onClick: () -> Unit) {
-    val tint = when(mode) { AmbientMode.DEEP_DRIFT -> Lavender; AmbientMode.QUIET_EARTH -> Teal; AmbientMode.GENTLE_TIDE -> Color(0xFF83B9C8); AmbientMode.GOLDEN_CALM -> Gold; AmbientMode.CRYSTAL_SERENITY -> Color(0xFFB6D8E8) }
-    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp))
-        .background(if(selected) tint.copy(alpha=.15f) else Color(0x18000000))
-        .border(1.dp, if(selected) tint.copy(alpha=.65f) else Color(0x22FFFFFF), RoundedCornerShape(16.dp))
-        .clickable(onClick=onClick).padding(12.dp), verticalAlignment=Alignment.CenterVertically) {
-        Box(Modifier.size(9.dp).clip(CircleShape).background(tint))
-        Spacer(Modifier.width(12.dp))
-        Column(Modifier.weight(1f)) {
-            Text(mode.title, color=Pearl, fontSize=14.sp, fontWeight=FontWeight.Medium)
-            Text(mode.subtitle, color=Mist.copy(alpha=.78f), fontSize=11.sp)
-        }
-        if(selected) Text("SELECTED", color=tint, fontSize=9.sp, letterSpacing=1.sp)
+private fun SoundPad(title: String, subtitle: String, selected: Boolean, tint: Color, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val scale by animateFloatAsState(if (pressed) 0.965f else 1f, label = "soundPadPress")
+    val surface = if (selected) tint.copy(alpha = .16f) else Color(0x1B02070D)
+    Column(modifier.graphicsLayer { scaleX = scale; scaleY = scale }
+        .clip(RoundedCornerShape(17.dp)).background(surface)
+        .border(1.dp, if (selected) tint.copy(alpha = .72f) else Color(0x2AFFFFFF), RoundedCornerShape(17.dp))
+        .clickable(interactionSource = interaction, indication = null, onClick = onClick)
+        .padding(horizontal = 9.dp, vertical = 12.dp),
+        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(5.dp)) {
+        Text(title, color = if (selected) Pearl else Mist, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, letterSpacing = .8.sp)
+        Text(subtitle, color = Mist.copy(alpha = .72f), fontSize = 9.sp, textAlign = TextAlign.Center)
+        Text(if (selected) "PLAYING" else "TAP TO PLAY", color = if (selected) tint else Mist.copy(alpha = .48f), fontSize = 8.sp, letterSpacing = 1.sp)
+        Box(Modifier.fillMaxWidth().height(3.dp).clip(RoundedCornerShape(3.dp))
+            .background(if (selected) Brush.horizontalGradient(listOf(Color.Transparent, tint.copy(alpha = .9f), Color.Transparent)) else Brush.horizontalGradient(listOf(Color.Transparent, Color.Transparent))))
     }
 }
 
