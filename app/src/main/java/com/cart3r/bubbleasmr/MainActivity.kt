@@ -23,10 +23,12 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -46,6 +48,23 @@ private val Mist = Color(0xFFB9D0D4)
 private val Gold = Color(0xFFD9BD83)
 private val Teal = Color(0xFF78B9B7)
 private val Lavender = Color(0xFFAAA4D2)
+
+/** A restrained pool of light centered on the top edge, shared by every tappable control. */
+private fun Modifier.topCenterIllumination(tint: Color, enabled: Boolean = true): Modifier =
+    drawBehind {
+        if (enabled) {
+            val glowRadius = size.width * 0.72f
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(tint.copy(alpha = 0.19f), tint.copy(alpha = 0.075f), Color.Transparent),
+                    center = Offset(size.width * 0.5f, 0f),
+                    radius = glowRadius
+                ),
+                radius = glowRadius,
+                center = Offset(size.width * 0.5f, 0f)
+            )
+        }
+    }
 
 class MainActivity : ComponentActivity() {
     private lateinit var audio: AsmrAudioEngine
@@ -96,6 +115,7 @@ private fun StillwaterApp(audio: AsmrAudioEngine, prefs: android.content.SharedP
             }
         )
     }
+    var waterUndercurrent by remember { mutableStateOf(prefs.getBoolean("water_undercurrent", false)) }
     BackHandler(enabled = playing || showSettings) {
         if (playing) playing = false else showSettings = false
     }
@@ -107,8 +127,10 @@ private fun StillwaterApp(audio: AsmrAudioEngine, prefs: android.content.SharedP
             if (playing) {
                 AndroidView(
                     modifier = Modifier.fillMaxSize(),
-                    factory = { BubbleFieldView(it, audio).apply { setColorMode(bubbleColorMode); setBubbleSize(bubbleSize) } },
-                    update = { it.setAudioEngine(audio); it.setColorMode(bubbleColorMode); it.setBubbleSize(bubbleSize) }
+                    factory = { BubbleFieldView(it, audio).apply {
+                        setColorMode(bubbleColorMode); setBubbleSize(bubbleSize); setWaterUndercurrent(waterUndercurrent)
+                    } },
+                    update = { it.setAudioEngine(audio); it.setColorMode(bubbleColorMode); it.setBubbleSize(bubbleSize); it.setWaterUndercurrent(waterUndercurrent) }
                 )
                 Box(Modifier.fillMaxWidth().padding(16.dp), contentAlignment = Alignment.TopStart) {
                     GlassButton("‹  MENU") { playing = false }
@@ -186,6 +208,20 @@ private fun StillwaterApp(audio: AsmrAudioEngine, prefs: android.content.SharedP
                         }
                     }
                     GlassPanel {
+                        Text("WATER FEEL", color = Gold, fontSize = 11.sp, letterSpacing = 2.sp, fontWeight = FontWeight.SemiBold)
+                        Text("A soft undercurrent that gently lifts broad patches of bubbles — no ripple rings or synchronized bouncing.", color = Mist.copy(alpha = .82f), fontSize = 11.sp)
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                            ColorModeChoice("Still Surface", "Natural gentle drift", !waterUndercurrent, Lavender) {
+                                audio.playUiClick(); waterUndercurrent = false
+                                prefs.edit().putBoolean("water_undercurrent", false).apply()
+                            }
+                            ColorModeChoice("Water Undercurrent", "Subtle, uneven lifts", waterUndercurrent, Teal) {
+                                audio.playUiClick(); waterUndercurrent = true
+                                prefs.edit().putBoolean("water_undercurrent", true).apply()
+                            }
+                        }
+                    }
+                    GlassPanel {
                         Text("BUBBLE COLORS", color = Gold, fontSize = 11.sp, letterSpacing = 2.sp, fontWeight = FontWeight.SemiBold)
                         ColorModeChoice("Opal Drift", "Soft champagne-to-plum glass layers", bubbleColorMode == BubbleColorMode.OPAL, Lavender) {
                             audio.playUiClick()
@@ -231,7 +267,7 @@ private fun StillwaterApp(audio: AsmrAudioEngine, prefs: android.content.SharedP
                                 Text("More ways to unwind will arrive here.", color = Mist, fontSize = 12.sp)
                             }
                             Text("SETTINGS", color = Pearl, fontSize = 11.sp, modifier = Modifier.clip(RoundedCornerShape(18.dp))
-                                .clickable { showSettings = !showSettings }.padding(10.dp))
+                                .topCenterIllumination(Teal).clickable { showSettings = !showSettings }.padding(10.dp))
                         }
                         AnimatedVisibility(showSettings, enter = fadeIn(), exit = fadeOut()) {
                             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -275,7 +311,7 @@ private fun MenuBackdrop() {
 
 @Composable
 private fun PlayOrb(onClick: () -> Unit) {
-    Box(Modifier.size(142.dp).clip(CircleShape).background(
+    Box(Modifier.size(142.dp).topCenterIllumination(Teal).clip(CircleShape).background(
         Brush.radialGradient(listOf(Color(0x667FC9C5), Color(0x337A9BB7), Color(0x147C7CB5), Color.Transparent))
     ).border(1.dp, Color(0x667DD0CC), CircleShape).clickable(onClick = onClick), contentAlignment = Alignment.Center) {
         Box(Modifier.size(104.dp).clip(CircleShape).background(Brush.radialGradient(listOf(Color(0x55FFFFFF), Color(0x2287BFC0), Color(0x117C8FAE)))).border(1.dp, Color(0x66FFFFFF), CircleShape), contentAlignment = Alignment.Center) {
@@ -296,7 +332,7 @@ private fun GlassPanel(content: @Composable ColumnScope.() -> Unit) {
 private fun GlassButton(label: String, onClick: () -> Unit) {
     Text(label, color = Pearl, fontSize = 12.sp, letterSpacing = 1.sp,
         modifier = Modifier.clip(RoundedCornerShape(20.dp)).background(Color(0xAA102638))
-            .border(1.dp, Color(0x667FC4C2), RoundedCornerShape(20.dp)).clickable(onClick=onClick).padding(horizontal=16.dp, vertical=11.dp))
+            .border(1.dp, Color(0x667FC4C2), RoundedCornerShape(20.dp)).topCenterIllumination(Teal).clickable(onClick=onClick).padding(horizontal=16.dp, vertical=11.dp))
 }
 
 @Composable
@@ -312,6 +348,7 @@ private fun SoundPad(title: String, subtitle: String, selected: Boolean, tint: C
     Column(modifier.graphicsLayer { scaleX = scale; scaleY = scale }
         .clip(RoundedCornerShape(17.dp)).background(surface)
         .border(1.dp, if (selected) tint.copy(alpha = .72f) else Color(0x2AFFFFFF), RoundedCornerShape(17.dp))
+        .topCenterIllumination(tint)
         .clickable(interactionSource = interaction, indication = null, onClick = onClick)
         .padding(horizontal = 9.dp, vertical = 12.dp),
         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(5.dp)) {
@@ -329,6 +366,7 @@ private fun BubbleSizeChoice(title: String, subtitle: String, selected: Boolean,
     Column(modifier.clip(RoundedCornerShape(18.dp))
         .background(if (selected) tint.copy(alpha = .16f) else Color(0x18000000))
         .border(1.dp, if (selected) tint.copy(alpha = .72f) else Color(0x22FFFFFF), RoundedCornerShape(18.dp))
+        .topCenterIllumination(tint)
         .clickable(onClick = onClick).padding(vertical = 13.dp, horizontal = 8.dp),
         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Box(Modifier.height(38.dp).fillMaxWidth(), contentAlignment = Alignment.Center) {
@@ -352,6 +390,7 @@ private fun ColorModeChoice(title: String, subtitle: String, selected: Boolean, 
     Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp))
         .background(if (selected) tint.copy(alpha = .15f) else Color(0x18000000))
         .border(1.dp, if (selected) tint.copy(alpha = .65f) else Color(0x22FFFFFF), RoundedCornerShape(16.dp))
+        .topCenterIllumination(tint)
         .clickable { onClick() }.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.size(9.dp).clip(CircleShape).background(tint))
         Spacer(Modifier.width(12.dp))
@@ -371,9 +410,9 @@ private fun VolumeControl(
     onChange: (Float) -> Unit
 ) {
     val interaction = remember { MutableInteractionSource() }
-    val touching by interaction.collectIsPressedAsState()
-    LaunchedEffect(touching, value) {
-        onPreview(if (touching) value else 0f, touching)
+    val dragging by interaction.collectIsDraggedAsState()
+    LaunchedEffect(dragging, value) {
+        onPreview(if (dragging) value else 0f, dragging)
     }
     DisposableEffect(Unit) { onDispose { onPreview(0f, false) } }
     Column(verticalArrangement=Arrangement.spacedBy(2.dp)) {

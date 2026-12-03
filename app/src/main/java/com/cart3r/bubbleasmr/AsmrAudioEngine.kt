@@ -7,6 +7,7 @@ import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.exp
 import kotlin.math.sin
+import kotlin.math.pow
 import kotlin.math.tanh
 
 /** Twelve-layer procedural sound playground with independent gates and stereo binaural output. */
@@ -33,6 +34,9 @@ class AsmrAudioEngine {
     private var airNoiseState = 0x13579BDF
     private var machineryNoiseState = 0x2468ACE1
     private var hatNoiseState = 0x10293847
+    private var moktakNoiseState = 0x5A17C3D9
+    private var moktakLow = 0.0
+    private var moktakMid = 0.0
     @Volatile private var popStartNs = Long.MIN_VALUE
     @Volatile private var uiClickStartNs = Long.MIN_VALUE
 
@@ -93,14 +97,30 @@ class AsmrAudioEngine {
                     left += sample; right += sample
                 }
 
-                // Moktak: warm hollow wooden temple-block taps, replacing the former cowbell.
+                // Moktak / washboard: two slow zipper-like wooden scrapes, up then down.
+                // Filtered noise and a moving resonant band create a continuous rasp, not bell taps.
                 val moktakTarget = if ((mask and (1 shl 4)) != 0) 1.0 else 0.0
                 gates[4] += (moktakTarget - gates[4]) * if (moktakTarget > gates[4]) 0.00016 else 0.000075
-                val moktakPhase = clock % 9.6
-                val moktakAge = minOf(moktakPhase, abs(moktakPhase - 3.2), abs(moktakPhase - 6.4))
-                val moktakEnv = if (moktakAge < 0.42) (1.0 - exp(-moktakAge * 95.0)) * exp(-moktakAge * 10.5) else 0.0
-                val moktakTone = sin(2.0 * PI * 238.0 * moktakAge) * 0.68 + sin(2.0 * PI * 492.0 * moktakAge) * 0.24 + sin(2.0 * PI * 731.0 * moktakAge) * 0.08
-                val moktak = moktakTone * moktakEnv * gates[4] * master * 0.055
+                moktakNoiseState = moktakNoiseState * 1664525 + 1013904223
+                val moktakNoise = (((moktakNoiseState ushr 8) and 0x00FFFFFF).toDouble() / 8388607.5) - 1.0
+                moktakLow += 0.018 * (moktakNoise - moktakLow)
+                moktakMid += 0.115 * ((moktakNoise - moktakLow) - moktakMid)
+                val scrapeCycle = clock % 4.8
+                val scrapeAge = when {
+                    scrapeCycle < 1.45 -> scrapeCycle
+                    scrapeCycle in 2.05..3.50 -> scrapeCycle - 2.05
+                    else -> -1.0
+                }
+                var moktak = 0.0
+                if (scrapeAge >= 0.0) {
+                    val travel = (scrapeAge / 1.45).coerceIn(0.0, 1.0)
+                    val sweep = if (scrapeCycle < 1.45) travel else 1.0 - travel
+                    val raspEnvelope = sin(PI * travel).coerceAtLeast(0.0).pow(0.62) *
+                        (0.72 + 0.28 * sin(2.0 * PI * (5.2 + 1.8 * travel) * scrapeAge))
+                    val resonant = sin(2.0 * PI * (760.0 + 920.0 * sweep) * scrapeAge) * 0.12 +
+                        sin(2.0 * PI * (1510.0 + 610.0 * sweep) * scrapeAge) * 0.055
+                    moktak = (moktakMid * 0.72 + resonant) * raspEnvelope * gates[4] * master * 0.105
+                }
                 left += moktak; right += moktak
 
                 // Slow wind chimes: five-note phrase with soft overlapping decays.
@@ -139,24 +159,23 @@ class AsmrAudioEngine {
                 val machinerySample = machinery * gates[6] * master * 0.72
                 left += machinerySample; right += machinerySample
 
-                // Soothing bongos: mellow two-drum hand-played loop, relaxed and softly syncopated.
+                // Slow chill bongos: spacious hand-played phrase, with room for each skin tone to breathe.
                 val bongoTarget = if ((mask and (1 shl 7)) != 0) 1.0 else 0.0
                 gates[7] += (bongoTarget - gates[7]) * if (bongoTarget > gates[7]) 0.00016 else 0.000075
-                val bongoPhase = clock % 0.64
-                // A slightly fuller but still relaxed hand-played pattern: low, high, low, high accent.
-                val bongoHits = doubleArrayOf(0.0, 0.17, 0.34, 0.51)
+                val bongoPhase = clock % 5.2
+                val bongoHits = doubleArrayOf(0.18, 1.42, 2.78, 4.05)
                 var bongo = 0.0
                 for (h in bongoHits.indices) {
                     val age = bongoPhase - bongoHits[h]
-                    if (age >= 0.0 && age < 0.28) {
-                        val f = if (h == 1 || h == 3) 188.0 else 132.0
-                        val body = sin(2.0 * PI * (f * age - 112.0 * age * age)) * exp(-age * 15.5)
-                        val skin = sin(2.0 * PI * 510.0 * age) * exp(-age * 43.0) * 0.14
-                        val accent = if (h == 3) 1.12 else 1.0
-                        bongo += (body * 0.76 + skin) * accent
+                    if (age >= 0.0 && age < 0.72) {
+                        val f = if (h == 1 || h == 3) 184.0 else 126.0
+                        val body = sin(2.0 * PI * (f * age - 34.0 * age * age)) * exp(-age * 7.4)
+                        val skin = sin(2.0 * PI * 475.0 * age) * exp(-age * 28.0) * 0.105
+                        val accent = when (h) { 0 -> 0.92; 3 -> 1.08; else -> 0.82 }
+                        bongo += (body * 0.72 + skin) * accent
                     }
                 }
-                val bongoSample = bongo * gates[7] * master * 0.138
+                val bongoSample = bongo * gates[7] * master * 0.112
                 left += bongoSample; right += bongoSample
 
                 // Chill hi-hat: very soft brushed-air ticks, with a long spacious offbeat.
@@ -178,22 +197,30 @@ class AsmrAudioEngine {
                 val binauralRight = sin(phases[9] * (186.0 / 180.0)) * gates[9] * master * 0.022
                 left += binauralLeft; right += binauralRight
 
-                // Steel drum: a mellow, rounded island-steel melody with soft mallet attack and a short bell-like tail.
+                // Steelpan voice: localized note modes, near-harmonic partials and a soft rubber-mallet strike.
+                // A steelpan note is not a generic chime: its shaped note area rings in several tuned modes.
                 val steelTarget = if ((mask and (1 shl 10)) != 0) 1.0 else 0.0
                 gates[10] += (steelTarget - gates[10]) * if (steelTarget > gates[10]) 0.00016 else 0.000075
-                val steelPhrase = clock % 8.0
-                val steelTimes = doubleArrayOf(0.35, 1.55, 2.35, 3.85, 5.15, 6.35)
-                val steelFreqs = doubleArrayOf(523.25, 659.25, 783.99, 659.25, 587.33, 523.25)
+                val steelPhrase = clock % 9.6
+                val steelTimes = doubleArrayOf(0.42, 1.92, 3.08, 4.62, 6.18, 7.72)
+                val steelFreqs = doubleArrayOf(392.00, 493.88, 587.33, 523.25, 440.00, 392.00)
                 var steel = 0.0
                 for (n in steelTimes.indices) {
                     val age = steelPhrase - steelTimes[n]
-                    if (age >= 0.0 && age < 1.45) {
-                        val env = (1.0 - exp(-age * 42.0)) * exp(-age * 2.6)
+                    if (age >= 0.0 && age < 2.15) {
                         val f = steelFreqs[n]
-                        steel += (sin(2.0 * PI * f * age) + 0.22 * sin(2.0 * PI * f * 2.01 * age)) * env
+                        val malletAttack = 1.0 - exp(-age * 145.0)
+                        val bodyDecay = exp(-age * 1.52)
+                        val fundamental = sin(2.0 * PI * f * age)
+                        val octaveMode = sin(2.0 * PI * f * 2.006 * age + 0.025)
+                        val twelfthMode = sin(2.0 * PI * f * 3.012 * age + 0.08)
+                        val upperMode = sin(2.0 * PI * f * 4.19 * age + 0.12)
+                        val softStrike = sin(2.0 * PI * (f * 5.35) * age) * exp(-age * 38.0)
+                        steel += (fundamental * 0.68 + octaveMode * 0.25 + twelfthMode * 0.105 +
+                            upperMode * 0.035 + softStrike * 0.025) * malletAttack * bodyDecay
                     }
                 }
-                val steelSample = steel * gates[10] * master * 0.012
+                val steelSample = steel * gates[10] * master * 0.034
                 left += steelSample; right += steelSample
 
                 // Pad synthesizer: slow, warm three-note chord with gentle beating and no rhythmic transients.
@@ -221,10 +248,12 @@ class AsmrAudioEngine {
                 // Slider preview: a soft rounded tone that follows the touched slider level and fades on release.
                 val previewTarget = if (sliderPreviewActive) 1.0 else 0.0
                 previewGate += (previewTarget - previewGate) * if (previewTarget > previewGate) 0.0018 else 0.00016
-                previewPhase += 2.0 * PI * 164.81 / sampleRate
                 val previewLevel = sliderPreviewVolume.coerceIn(0f, 1f).toDouble()
-                val shapedLevel = previewLevel * previewLevel * (0.35 + 0.65 * previewLevel)
-                val previewTone = (sin(previewPhase) + 0.22 * sin(previewPhase * 2.0 + 0.3)) * 0.052 * shapedLevel * previewGate
+                val previewFrequency = 96.0 + previewLevel * 560.0
+                previewPhase += 2.0 * PI * previewFrequency / sampleRate
+                val shapedLevel = 0.22 + 0.78 * previewLevel
+                val previewTone = (sin(previewPhase) + 0.16 * sin(previewPhase * 2.0 + 0.3)) *
+                    0.048 * shapedLevel * previewGate
                 left += previewTone; right += previewTone
 
                 // Event stamps retrigger the transient even if another pop occurs quickly.
