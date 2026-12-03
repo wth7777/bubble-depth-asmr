@@ -20,7 +20,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
-import kotlinx.coroutines.flow.collect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -28,7 +27,6 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
-import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -142,19 +140,25 @@ private fun StillwaterApp(audio: AsmrAudioEngine, prefs: android.content.SharedP
                             Triple("285 Hz", "Soft • airy", 1),
                             Triple("432 Hz", "Warm • mellow", 2),
                             Triple("528 Hz", "Bright • gentle", 3),
-                            Triple("COWBELL", "Distant • spacious", 4),
+                            Triple("MOKTAK", "Hollow • wooden", 4),
                             Triple("WIND CHIMES", "Slow • delicate", 5),
-                            Triple("MACHINERY", "Deep • distant rumble", 6),
-                            Triple("BONGOS", "Soothing • hand-played", 7),
-                            Triple("CHILL HI-HAT", "Soft • brushed ticks", 8),
-                            Triple("BINAURAL", "Theta drift • headphones", 9)
+                            Triple("HEAVY MACHINERY", "Deep • distant rumble", 6),
+                            Triple("SOOTHING BONGOS", "Warm • relaxed rhythm", 7),
+                            Triple("CHILL HI-HAT", "Airy • spacious ticks", 8),
+                            Triple("BINAURAL DRIFT", "180 / 186 Hz • headphones", 9),
+                            Triple("STEEL DRUM", "Warm • island melody", 10),
+                            Triple("PAD SYNTH", "Soft • floating chord", 11)
                         )
                         pads.chunked(2).forEach { pair ->
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                                 pair.forEach { pad ->
                                     SoundPad(pad.first, pad.second, enabledSoundMask and (1 shl pad.third) != 0,
-                                        listOf(Gold, Teal, Lavender, Color(0xFF9BC7D8), Gold, Teal,
-                                            Color(0xFFB6A0D8), Color(0xFFD49B79), Color(0xFF8FBBC8), Color(0xFF9AABD9))[pad.third],
+                                        when (pad.third) {
+                                            0 -> Gold; 1 -> Teal; 2 -> Lavender; 3 -> Color(0xFF9BC7D8)
+                                            4 -> Gold; 5 -> Teal; 6 -> Color(0xFFD18F70); 7 -> Color(0xFFD9A878)
+                                            8 -> Color(0xFF9BC7D8); 9 -> Lavender
+                                            10 -> Color(0xFF75C9C1); else -> Color(0xFF9D9BEA)
+                                        },
                                         Modifier.weight(1f)) {
                                         audio.playUiClick()
                                         enabledSoundMask = enabledSoundMask xor (1 shl pad.third)
@@ -210,13 +214,13 @@ private fun StillwaterApp(audio: AsmrAudioEngine, prefs: android.content.SharedP
                             Spacer(Modifier.weight(1f))
                             Text("LIVE MIX", color = Teal, fontSize = 9.sp, letterSpacing = 1.sp)
                         }
-                        VolumeControl("Sound mix", ambientVolume, audio) {
+                        VolumeControl("Sound mix", ambientVolume, onPreview = audio::previewSlider) {
                             ambientVolume = it; audio.ambientVolume = it; prefs.edit().putFloat("ambient", it).apply()
                         }
-                        VolumeControl("Gentle air release", airVolume, audio) {
+                        VolumeControl("Gentle air release", airVolume, onPreview = audio::previewSlider) {
                             airVolume = it; audio.hissVolume = it; prefs.edit().putFloat("air", it).apply()
                         }
-                        VolumeControl("Bubble pop", popVolume, audio) {
+                        VolumeControl("Bubble pop", popVolume, onPreview = audio::previewSlider) {
                             popVolume = it; audio.popVolume = it; prefs.edit().putFloat("pop", it).apply()
                         }
                     }
@@ -232,6 +236,7 @@ private fun StillwaterApp(audio: AsmrAudioEngine, prefs: android.content.SharedP
                         AnimatedVisibility(showSettings, enter = fadeIn(), exit = fadeOut()) {
                             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                 Text("Stillwater remembers your sound selection and volume levels on this device.", color = Mist, fontSize = 12.sp)
+                                Text("Binaural Drift is a stereo headphone effect; use headphones to hear the left/right difference.", color = Mist.copy(alpha = .78f), fontSize = 11.sp)
                                 GlassButton("TEST VIBRATION MOTOR") { hapticTestStatus = StillwaterHapticTest.run(context) }
                                 Text(hapticTestStatus, color = Mist, fontSize = 11.sp)
                                 Text("If the test is silent: Android Settings → Sound & vibration → Vibration & haptics. Check touch feedback and vibration intensity.", color = Mist.copy(alpha = .82f), fontSize = 11.sp)
@@ -299,30 +304,22 @@ private fun SoundPad(title: String, subtitle: String, selected: Boolean, tint: C
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
     val scale by animateFloatAsState(if (pressed) 0.965f else 1f, label = "soundPadPress")
+    val surface = if (selected) Brush.radialGradient(
+        colors = listOf(tint.copy(alpha = .42f), tint.copy(alpha = .18f), Color(0x1B02070D)),
+        center = Offset(0f, 0f),
+        radius = 420f
+    ) else Brush.radialGradient(listOf(Color(0x220E1B28), Color(0x1B02070D)))
     Column(modifier.graphicsLayer { scaleX = scale; scaleY = scale }
-        .clip(RoundedCornerShape(17.dp))
-        .background(Color(0x1B02070D))
-        .border(1.dp, if (selected) tint.copy(alpha = .68f) else Color(0x2AFFFFFF), RoundedCornerShape(17.dp))
+        .clip(RoundedCornerShape(17.dp)).background(surface)
+        .border(1.dp, if (selected) tint.copy(alpha = .72f) else Color(0x2AFFFFFF), RoundedCornerShape(17.dp))
         .clickable(interactionSource = interaction, indication = null, onClick = onClick)
         .padding(horizontal = 9.dp, vertical = 12.dp),
         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(5.dp)) {
-        // A small pool of light stays inside this pad, like a lamp illuminating one corner.
-        Box(Modifier.fillMaxWidth().height(7.dp), contentAlignment = Alignment.Center) {
-            if (selected) Canvas(Modifier.fillMaxSize()) {
-                val radius = size.width * 0.42f
-                drawCircle(brush = Brush.radialGradient(
-                    colors = listOf(tint.copy(alpha = .34f), tint.copy(alpha = .13f), Color.Transparent),
-                    center = Offset(size.width / 2f, size.height * 0.72f), radius = radius
-                ), radius = radius, center = Offset(size.width / 2f, size.height * 0.72f))
-            }
-            Box(Modifier.width(22.dp).height(2.dp).clip(CircleShape)
-                .background(if (selected) tint.copy(alpha = .9f) else Color.Transparent))
-        }
         Text(title, color = if (selected) Pearl else Mist, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, letterSpacing = .8.sp)
         Text(subtitle, color = Mist.copy(alpha = .72f), fontSize = 9.sp, textAlign = TextAlign.Center)
         Text(if (selected) "PLAYING" else "TAP TO PLAY", color = if (selected) tint else Mist.copy(alpha = .48f), fontSize = 8.sp, letterSpacing = 1.sp)
         Box(Modifier.fillMaxWidth().height(3.dp).clip(RoundedCornerShape(3.dp))
-            .background(if (selected) Brush.horizontalGradient(listOf(Color.Transparent, tint.copy(alpha = .58f), Color.Transparent)) else Brush.horizontalGradient(listOf(Color.Transparent, Color.Transparent))))
+            .background(if (selected) Brush.horizontalGradient(listOf(Color.Transparent, tint.copy(alpha = .9f), Color.Transparent)) else Brush.horizontalGradient(listOf(Color.Transparent, Color.Transparent))))
     }
 }
 
@@ -367,28 +364,25 @@ private fun ColorModeChoice(title: String, subtitle: String, selected: Boolean, 
 }
 
 @Composable
-private fun VolumeControl(label: String, value: Float, audio: AsmrAudioEngine, onChange: (Float)->Unit) {
+private fun VolumeControl(
+    label: String,
+    value: Float,
+    onPreview: (Float, Boolean) -> Unit,
+    onChange: (Float) -> Unit
+) {
     val interaction = remember { MutableInteractionSource() }
-    var dragging by remember { mutableStateOf(false) }
-    LaunchedEffect(interaction) {
-        interaction.interactions.collect { event ->
-            when (event) {
-                is DragInteraction.Start -> { dragging = true; audio.startSliderPreview(value) }
-                is DragInteraction.Stop, is DragInteraction.Cancel -> { dragging = false; audio.stopSliderPreview() }
-            }
-        }
+    val touching by interaction.collectIsPressedAsState()
+    LaunchedEffect(touching, value) {
+        onPreview(if (touching) value else 0f, touching)
     }
-    DisposableEffect(audio) { onDispose { audio.stopSliderPreview() } }
+    DisposableEffect(Unit) { onDispose { onPreview(0f, false) } }
     Column(verticalArrangement=Arrangement.spacedBy(2.dp)) {
         Row(verticalAlignment=Alignment.CenterVertically) {
             Text(label, color=Pearl, fontSize=12.sp)
             Spacer(Modifier.weight(1f))
             Text("${(value*100).toInt()}%", color=Mist, fontSize=11.sp)
         }
-        Slider(value=value.coerceIn(0f,1f), onValueChange={ next ->
-            onChange(next)
-            if (dragging) audio.updateSliderPreview(next)
-        }, interactionSource=interaction, colors=SliderDefaults.colors(
+        Slider(value=value.coerceIn(0f,1f), onValueChange=onChange, interactionSource=interaction, colors=SliderDefaults.colors(
             thumbColor=Pearl, activeTrackColor=Teal, inactiveTrackColor=Color(0x447C9BA7)
         ))
     }
