@@ -1,33 +1,27 @@
-# Bubble Depth ASMR — Android 1.2.0
+# Bubble Depth ASMR — Android 1.3.0
 
 Native Kotlin / Android View renderer hosted by a small Jetpack Compose activity.
 
-## Version 1.2.0 changes
+## Version 1.3.0 changes
 
-- Finger contact uses an expanded elliptical footprint, so one fingertip can activate a cluster of nearby bubbles. Multiple pointer IDs are tracked independently.
-- Every covered bubble accumulates its own active hold time. The pop threshold is five seconds.
-- A popped cell advances to the next depth while the original finger remains down. The next layer starts immediately; a continuous 20-second hold can move through four layers without lifting.
-- Each cell contains a 21-step fixed color progression: vivid yellow, gold, orange, red, magenta, violet, and near-black purple.
-- Three differently colored under-layers are drawn behind each front bubble. Touch pressure displaces the front field and fans nearby bubbles outward, making the colored layers visible as a bowl-shaped indentation. A released finger leaves a fading impression for 2.5 seconds.
-- Haptics begin after the surface layer and increase gradually with depth.
-- The pressurized-air release sound from 1.1 is retained. Ambient audio has been rewritten as a more audible original four-bar ambient electronic loop with synth pads, a repeating pluck sequence, kick, snare/clap, and closed hi-hats.
+- Bubble breakthrough time is **2 seconds per layer**. The finger remains latched after a pop, so the next layer immediately begins progressing without lifting.
+- The surface color is now a restrained pearl/champagne tint instead of vivid yellow. Deeper layers move through apricot, coral, rose, violet, blue, teal, sage, and deep plum.
+- Surface fills and three rear layers are much more translucent. Softer rims and highlights preserve the glass/soap-bubble appearance without making the field look opaque.
+- The visible indentation and slow recovery after lifting are preserved.
+- Haptics now begin on the first active touch instead of waiting until the first layer has popped. A short double pulse becomes stronger with depth; devices without amplitude control use their default vibration strength.
+- The existing pressurized-air / tire-deflation sound is preserved. The ambient loop has a wider evolving chord pad, gentler plucks, and occasional glassy bell accents while retaining its soft rhythmic pulse.
 - Ambient music and bubble effects retain separate volume controls. Long-press the top-right corner to open settings.
 
 ## Build
 
-The GitHub Actions workflow is `.github/workflows/android.yml`. It uses a GitHub-hosted Ubuntu runner, JDK 17, Android SDK 35, and Gradle 8.9. It runs `clean assembleDebug`, verifies the APK, and uploads `Bubble-Depth-ASMR-debug-apk`.
+The GitHub Actions workflow is `.github/workflows/android.yml`. Use the currently working workflow from the existing repository; do not replace a newer working SDK/signing setup with an older copy from this archive. Build on a GitHub-hosted Ubuntu runner, not on the Raspberry Pi.
 
-Local build command (optional, not needed on the Raspberry Pi):
+The install identity must remain:
 
-```bash
-gradle --no-daemon clean assembleDebug
-```
+- Package: `com.cart3r.bubbleasmr`
+- Version code: `5`
+- Version name: `1.3.0`
 
-APK output:
+The debug APK must use the same signing certificate as the currently installed 1.2.0 app or Android will reject it as an update. Preserve the existing persistent signing configuration and verify the certificate fingerprint before delivery.
 
-```text
-app/build/outputs/apk/debug/app-debug.apk
-```
-
-Package: `com.cart3r.bubbleasmr.debug`
-Version: `1.2.0-debug` (debug build)
+APK output: `app/build/outputs/apk/debug/app-debug.apk`

@@ -64,15 +64,18 @@ class AsmrAudioEngine {
                 val beatInBar = ((beatNumber % 4) + 4) % 4
                 val bar = ((beatNumber / 4) % 4 + 4) % 4
                 val root = roots[bar]
-                val breath = 0.78 + 0.22 * sin(2.0 * PI * 0.035 * t)
+                val breath = 0.72 + 0.28 * sin(2.0 * PI * 0.027 * t)
+                val slowShimmer = 0.82 + 0.18 * sin(2.0 * PI * 0.11 * t + 0.7)
 
-                // Warm chord pad with audible upper harmonics so it cannot collapse into a bass drone.
-                val padFundamental = sin(2.0 * PI * root * t) * 0.20
-                val padThird = sin(2.0 * PI * root * 1.2 * t + 0.13) * 0.17
-                val padFifth = sin(2.0 * PI * root * 1.5 * t + 0.27) * 0.16
-                val padOctave = sin(2.0 * PI * root * 2.0 * t) * 0.11
-                val padAir = sin(2.0 * PI * root * 4.0 * t + 0.4) * 0.075 + sin(2.0 * PI * root * 5.0 * t) * 0.045
-                val pad = (padFundamental + padThird + padFifth + padOctave + padAir) * 0.62 * breath
+                // Wider, slowly evolving suspended-minor pad with gentle detuning.
+                // The upper chord tones keep the sound airy instead of bass-heavy.
+                val padFundamental = sin(2.0 * PI * root * t) * 0.15
+                val padThird = sin(2.0 * PI * root * 1.2 * t + 0.13) * 0.15
+                val padFifth = sin(2.0 * PI * root * 1.498 * t + 0.27) * 0.14
+                val padSeventh = sin(2.0 * PI * root * 1.782 * t + 0.52) * 0.105
+                val padOctave = sin(2.0 * PI * root * 2.003 * t + 0.2) * 0.09
+                val padAir = sin(2.0 * PI * root * 3.997 * t + 0.4) * 0.065 + sin(2.0 * PI * root * 5.01 * t) * 0.04
+                val pad = (padFundamental + padThird + padFifth + padSeventh + padOctave + padAir) * 0.68 * breath * slowShimmer
 
                 // Soft but unmistakable kick on beats 1 and 3, with a short downward pitch sweep.
                 val kickAge = beatPhase * beatSeconds
@@ -95,8 +98,12 @@ class AsmrAudioEngine {
                 val step = ((eighthIndex % pluckSteps.size) + pluckSteps.size) % pluckSteps.size
                 val pluckNote = root * 2.0 * scale[pluckSteps[step]]
                 val pluckEnv = exp(-eighthPhase * 9.5f)
-                val pluck = (sin(2.0 * PI * pluckNote * t) + 0.28 * sin(2.0 * PI * pluckNote * 2.01 * t)) * pluckEnv * 0.11
-                val music = (pad + kick + snare + hat + pluck) * ambientVolume
+                val pluck = (sin(2.0 * PI * pluckNote * t) + 0.28 * sin(2.0 * PI * pluckNote * 2.01 * t)) * pluckEnv * 0.095
+                // Occasional glassy bell accents add a little sparkle without crowding the loop.
+                val bellGate = if (step % 4 == 2 || step % 4 == 3) exp(-eighthPhase.toDouble() * 5.2) else 0.0
+                val bellNote = root * 3.0 * scale[(pluckSteps[(step + 5) % pluckSteps.size] + 1).coerceIn(0, 6)]
+                val bell = (sin(2.0 * PI * bellNote * t) + 0.24 * sin(2.0 * PI * bellNote * 2.76 * t)) * bellGate * 0.042
+                val music = (pad + kick + snare + hat + pluck + bell) * ambientVolume
 
                 // Preserve the soft pressurized-air / tire-deflation sound from the first revision.
                 val target = if (holdCount > 0) 1f else 0f
@@ -122,7 +129,7 @@ class AsmrAudioEngine {
 
                 // Gentle stereo width on the pad; drums remain centered.
                 val center = (music + air + pop).toFloat()
-                val width = (pad * ambientVolume * 0.20).toFloat()
+                val width = ((pad + bell * 0.35) * ambientVolume * 0.28).toFloat()
                 buffer[i * 2] = (center + width).coerceIn(-0.92f, 0.92f)
                 buffer[i * 2 + 1] = (center - width).coerceIn(-0.92f, 0.92f)
                 musicClock += 1.0 / sampleRate

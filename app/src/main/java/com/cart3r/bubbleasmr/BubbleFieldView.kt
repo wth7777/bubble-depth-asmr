@@ -60,7 +60,7 @@ class BubbleFieldView(context: Context, private var audio: AsmrAudioEngine) : Vi
     private var radius = 0f
     private var lastFrameNs = 0L
     private var lastHapticMs = 0L
-    private val holdDurationNs = 5_000_000_000L
+    private val holdDurationNs = 2_000_000_000L
     private val gestureDetector = GestureDetector(context, object : GestureDetector.SimpleOnGestureListener() {
         override fun onDown(e: MotionEvent): Boolean = true
         override fun onLongPress(e: MotionEvent) {
@@ -121,7 +121,7 @@ class BubbleFieldView(context: Context, private var audio: AsmrAudioEngine) : Vi
         var deepestLayer = 0
 
         // The finger stays latched to the field. After a layer pops, the next layer
-        // inherits the same contact and immediately begins its own five-second hold.
+        // inherits the same contact and immediately begins its own two-second hold.
         for (i in bubbles.indices) {
             val b = bubbles[i]
             if (isCovered(b)) {
@@ -149,19 +149,19 @@ class BubbleFieldView(context: Context, private var audio: AsmrAudioEngine) : Vi
             val cy = baseY + deform.dy
             val r = b.radius * pulse * (0.78f + 0.22f * reveal) * (1f - deform.strength * 0.20f)
 
-            // Four real, differently colored bubbles are rendered behind every cell.
-            // Pressing shifts the front layer down and spreads neighbors, exposing these layers.
+            // Three translucent colored layers sit behind the surface, like overlapping
+            // soap-film bubbles. Their low fill alpha lets the dark background show through.
             for (layer in 3 downTo 1) {
                 val d = (b.depth + layer).coerceAtMost(20)
-                val offsetX = spacing * (0.035f * layer) + deform.dx * (0.18f * layer)
-                val offsetY = spacing * (0.115f * layer) + deform.dy * (0.22f * layer)
-                val backR = r * (1f - layer * 0.075f)
+                val offsetX = spacing * (0.040f * layer) + deform.dx * (0.18f * layer)
+                val offsetY = spacing * (0.125f * layer) + deform.dy * (0.22f * layer)
+                val backR = r * (1f - layer * 0.065f)
                 drawBubble(canvas, cx + offsetX, cy + offsetY, backR, depthColors[d],
-                    ((118 - layer * 13) * reveal).toInt(), 150 - layer * 9, false)
+                    ((48 - layer * 7) * reveal).toInt(), 78 - layer * 10, false)
             }
 
-            // Surface bubble: saturated tint and a bright rim keep yellow from washing to grey.
-            drawBubble(canvas, cx, cy, r, depthColors[b.depth], (188 * reveal).toInt(), (244 * reveal).toInt(), true)
+            // Soft opal/champagne surface tint with a translucent fill and readable glass rim.
+            drawBubble(canvas, cx, cy, r, depthColors[b.depth], (88 * reveal).toInt(), (152 * reveal).toInt(), true)
 
             if (b.heldNanos > 0L && b.depth < 20) {
                 progressPaint.color = Color.argb(175, 255, 255, 235)
@@ -184,11 +184,11 @@ class BubbleFieldView(context: Context, private var audio: AsmrAudioEngine) : Vi
         edgePaint.strokeWidth = (spacing * 0.052f).coerceAtLeast(1f)
         canvas.drawCircle(cx, cy, r, edgePaint)
         if (shine) {
-            shinePaint.color = Color.argb(155, 255, 250, 225)
+            shinePaint.color = Color.argb(112, 255, 250, 235)
             shinePaint.strokeWidth = (spacing * 0.065f).coerceAtLeast(1f)
             bubbleRect.set(cx - r * 0.72f, cy - r * 0.72f, cx + r * 0.72f, cy + r * 0.72f)
             canvas.drawArc(bubbleRect, 205f, 66f, false, shinePaint)
-            fillPaint.color = Color.argb(165, 255, 255, 245)
+            fillPaint.color = Color.argb(118, 255, 255, 250)
             canvas.drawCircle(cx - r * 0.40f, cy - r * 0.43f, r * 0.075f, fillPaint)
         }
     }
@@ -238,15 +238,16 @@ class BubbleFieldView(context: Context, private var audio: AsmrAudioEngine) : Vi
     }
 
     private fun makeDepthColor(depth: Int): Int {
-        // Explicit palette with high saturation and value. Surface yellow is deliberately vivid.
+        // Soft opal palette: a restrained champagne surface transitions through
+        // apricot, coral, rose, violet, blue, teal and finally deep plum.
         val colors = intArrayOf(
-            Color.rgb(255, 226, 35), Color.rgb(255, 195, 28), Color.rgb(255, 157, 22),
-            Color.rgb(255, 116, 18), Color.rgb(250, 78, 22), Color.rgb(239, 45, 35),
-            Color.rgb(220, 30, 65), Color.rgb(203, 25, 100), Color.rgb(183, 24, 133),
-            Color.rgb(158, 24, 158), Color.rgb(135, 25, 174), Color.rgb(112, 24, 179),
-            Color.rgb(91, 22, 164), Color.rgb(72, 19, 139), Color.rgb(57, 17, 111),
-            Color.rgb(43, 14, 84), Color.rgb(34, 12, 66), Color.rgb(26, 10, 51),
-            Color.rgb(20, 8, 39), Color.rgb(15, 7, 29), Color.rgb(10, 5, 20)
+            Color.rgb(231, 211, 151), Color.rgb(238, 185, 133), Color.rgb(231, 147, 128),
+            Color.rgb(215, 119, 145), Color.rgb(194, 105, 164), Color.rgb(166, 101, 184),
+            Color.rgb(135, 100, 190), Color.rgb(109, 104, 184), Color.rgb(91, 116, 174),
+            Color.rgb(77, 133, 160), Color.rgb(69, 145, 139), Color.rgb(76, 151, 117),
+            Color.rgb(108, 151, 98), Color.rgb(139, 143, 86), Color.rgb(147, 118, 80),
+            Color.rgb(132, 89, 91), Color.rgb(111, 68, 105), Color.rgb(86, 51, 102),
+            Color.rgb(61, 38, 83), Color.rgb(38, 25, 60), Color.rgb(18, 13, 31)
         )
         return colors[depth.coerceIn(0, 20)]
     }
@@ -258,7 +259,7 @@ class BubbleFieldView(context: Context, private var audio: AsmrAudioEngine) : Vi
         b.heldNanos = 0L
         audio.playPop()
         // Do not remove the finger or require a new DOWN event. The next layer is
-        // immediately eligible and will pop after another five seconds of continuous hold.
+        // immediately eligible and will pop after another two seconds of continuous hold.
     }
 
     private fun fingerContact(event: MotionEvent, index: Int): Finger {
@@ -303,19 +304,36 @@ class BubbleFieldView(context: Context, private var audio: AsmrAudioEngine) : Vi
     }
 
     private fun updateHaptics(activeCount: Int, deepestLayer: Int) {
-        if (activeCount <= 0 || deepestLayer <= 0) { vibration?.cancel(); return }
+        if (activeCount <= 0 || vibration?.hasVibrator() != true) {
+            vibration?.cancel()
+            lastHapticMs = 0L
+            return
+        }
         val now = SystemClock.elapsedRealtime()
-        if (now - lastHapticMs >= 235L) {
+        // Start with a perceptible soft pulse on the very first touch, then build
+        // intensity with depth. The previous implementation waited until depth 1.
+        if (now - lastHapticMs >= 185L) {
             lastHapticMs = now
-            val amplitude = (12 + deepestLayer * 2).coerceIn(12, 62)
+            val amplitude = (42 + deepestLayer * 7).coerceIn(42, 170)
             runCatching { pulseVibration(amplitude) }
         }
     }
 
     @Suppress("DEPRECATION")
     private fun pulseVibration(amplitude: Int) {
-        if (Build.VERSION.SDK_INT >= 26) vibration?.vibrate(VibrationEffect.createOneShot(105L, amplitude))
-        else vibration?.vibrate(105L)
+        if (Build.VERSION.SDK_INT >= 26) {
+            val vibrator = vibration ?: return
+            if (vibrator.hasAmplitudeControl()) {
+                val soft = (amplitude * 0.52f).toInt().coerceAtLeast(24)
+                vibrator.vibrate(VibrationEffect.createWaveform(
+                    longArrayOf(0L, 42L, 38L, 28L),
+                    intArrayOf(0, amplitude.coerceIn(1, 255), 0, soft.coerceIn(1, 255)),
+                    -1
+                ))
+            } else {
+                vibrator.vibrate(VibrationEffect.createOneShot(62L, VibrationEffect.DEFAULT_AMPLITUDE))
+            }
+        } else vibration?.vibrate(62L)
     }
 
     @Suppress("DEPRECATION")

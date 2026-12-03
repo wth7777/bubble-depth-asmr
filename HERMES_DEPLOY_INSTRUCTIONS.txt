@@ -1,16 +1,16 @@
-BUBBLE DEPTH ASMR 1.2.0 — DEPLOY ONLY
+BUBBLE DEPTH ASMR 1.3.0 — DEPLOYMENT
 
-This ZIP contains the updated Android source code. The coding changes are already made. Do not rewrite, redesign, or independently modify the app.
+The Kotlin changes in this ZIP are already implemented. Do not redesign or independently rewrite them.
 
-1. Extract this ZIP.
-2. Replace the contents of the existing bubble-depth-asmr GitHub repository with the contents of the Cart3rBubbleASMR folder. Preserve .github/workflows/android.yml.
-3. Commit and push to the existing repository (do not create a GitHub Pages site).
-4. Use GitHub Actions on its GitHub-hosted Ubuntu runner. Do not compile locally on the Raspberry Pi.
-5. Run the workflow named "Build Android APK" or let the push trigger it.
-6. Wait for the workflow to pass.
-7. Download the artifact named "Bubble-Depth-ASMR-debug-apk".
-8. Extract it, verify app-debug.apk exists and has nonzero size, then attach the actual APK file in Telegram for the user to install on their Android phone.
+1. Update the existing repository: wth7777/bubble-depth-asmr. Do not create a new repository or GitHub Pages site.
+2. Replace the app source files and Gradle build file with this project.
+3. IMPORTANT: Preserve the repository's currently working GitHub Actions workflow and its Android SDK setup. The workflow in this ZIP may be older than the working workflow in the repository; do not overwrite the working workflow.
+4. IMPORTANT: Preserve the exact signing configuration/keystore used for the APK the user successfully installed as the 1.2.0 update. Do not generate a new signing key. Compare certificate SHA-256 fingerprints before building. If the persistent signing key is held in GitHub Actions secrets, keep using those same secrets.
+5. Keep applicationId exactly com.cart3r.bubbleasmr. There must be NO applicationIdSuffix ".debug" and NO versionNameSuffix.
+6. Build the debug APK on a GitHub-hosted Ubuntu runner (never compile locally on the Raspberry Pi).
+7. Confirm the APK package is com.cart3r.bubbleasmr, versionCode 5, versionName 1.3.0. Verify its signing certificate matches the previously installed app before delivering it.
+8. Upload the APK artifact and attach the actual APK in Telegram.
 
-Build settings: versionCode 3, versionName 1.2.0, debug APK versionName 1.2.0-debug.
+Version 1.3.0 changes: 2-second continuous hold per layer; softer pearl/champagne-to-prism palette; more translucent bubble fills and rear layers; haptics from first touch with intensity increasing by depth; richer evolving ambient pad with glassy bell accents. Existing air-release/tire-deflation sound and visible indentation behavior are preserved.
 
-Report the commit, GitHub Actions run URL, APK size, and confirmation that the APK was downloaded and verified. Do not claim it was tested on a physical device; the user will perform that test.
+Report the commit, Actions run URL, APK SHA-256, package/version, signing certificate SHA-256, and confirmation that the signing certificate matches the installed 1.2.0 app. Do not claim physical-device testing; the user will test it.
