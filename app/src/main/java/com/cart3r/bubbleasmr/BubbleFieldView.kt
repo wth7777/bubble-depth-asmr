@@ -455,7 +455,7 @@ class BubbleFieldView(context: Context, private var audio: AsmrAudioEngine) : Vi
         if (now >= nextRippleNs) {
             val margin = spacing * 2.5f
             val side = rippleRandom.nextInt(5)
-            val along = rippleRandom.nextFloat() * (if (side <= 1) height else width).coerceAtLeast(1f)
+            val along = rippleRandom.nextFloat() * (if (side <= 1) height else width).coerceAtLeast(1).toFloat()
             val ripple = when (side) {
                 0 -> WaterRipple(-margin, along, 1f, (rippleRandom.nextFloat() - 0.5f) * 0.30f, now, 0.9f)
                 1 -> WaterRipple(width + margin, along, -1f, (rippleRandom.nextFloat() - 0.5f) * 0.30f, now, 0.9f)
