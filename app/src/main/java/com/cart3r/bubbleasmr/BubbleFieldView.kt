@@ -221,8 +221,8 @@ class BubbleFieldView(context: Context, private var audio: AsmrAudioEngine) : Vi
             // Three wide, slowly drifting humps mimic a blanket resting over an inverted bowl.
             // Their centers and strengths vary independently, so neighboring bubbles do not move in sync.
             val waterLift = if (waterUndercurrentEnabled) {
-                val nx = b.x / width.coerceAtLeast(1f)
-                val ny = b.y / height.coerceAtLeast(1f)
+                val nx = b.x / width.coerceAtLeast(1).toFloat()
+                val ny = b.y / height.coerceAtLeast(1).toFloat()
                 var lift = 0f
                 for (wave in 0..2) {
                     val phase = wave * 2.17f
