@@ -1,58 +1,230 @@
 package com.cart3r.bubbleasmr
 
-import android.app.Activity
 import android.os.Bundle
 import android.view.View
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.runtime.Composable
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import kotlin.math.sin
+
+private val Night = Color(0xFF091522)
+private val Deep = Color(0xFF102638)
+private val Pearl = Color(0xFFF4E8D2)
+private val Mist = Color(0xFFB9D0D4)
+private val Gold = Color(0xFFD9BD83)
+private val Teal = Color(0xFF78B9B7)
+private val Lavender = Color(0xFFAAA4D2)
 
 class MainActivity : ComponentActivity() {
     private lateinit var audio: AsmrAudioEngine
+    private val prefs by lazy { getSharedPreferences("stillwater_preferences", MODE_PRIVATE) }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         hideSystemUi()
-        audio = AsmrAudioEngine().also { it.start() }
-        setContent { BubbleScreen(audio) }
-    }
-
-    @Composable
-    private fun BubbleScreen(engine: AsmrAudioEngine) {
-        Box(Modifier.fillMaxSize()) {
-            AndroidView(
-                modifier = Modifier.fillMaxSize(),
-                factory = { context -> BubbleFieldView(context, engine) },
-                update = { it.setAudioEngine(engine) }
-            )
-        }
+        audio = AsmrAudioEngine()
+        audio.ambientVolume = prefs.getFloat("ambient", 0.58f)
+        audio.hissVolume = prefs.getFloat("air", 0.20f)
+        audio.popVolume = prefs.getFloat("pop", 0.62f)
+        audio.ambientMode = AmbientMode.values().getOrElse(prefs.getInt("mode", 0)) { AmbientMode.DEEP_DRIFT }
+        audio.start()
+        setContent { StillwaterApp(audio, prefs) }
     }
 
     private fun hideSystemUi() {
         @Suppress("DEPRECATION")
-        window.decorView.systemUiVisibility = (
-            View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY or
-                View.SYSTEM_UI_FLAG_FULLSCREEN or
-                View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or
-                View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or
-                View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION or
-                View.SYSTEM_UI_FLAG_LAYOUT_STABLE
-            )
+        window.decorView.systemUiVisibility = (View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY or
+            View.SYSTEM_UI_FLAG_FULLSCREEN or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or
+            View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION or
+            View.SYSTEM_UI_FLAG_LAYOUT_STABLE)
     }
+    override fun onWindowFocusChanged(hasFocus: Boolean) { super.onWindowFocusChanged(hasFocus); if (hasFocus) hideSystemUi() }
+    override fun onDestroy() { if (::audio.isInitialized) audio.close(); super.onDestroy() }
+}
 
-    override fun onWindowFocusChanged(hasFocus: Boolean) {
-        super.onWindowFocusChanged(hasFocus)
-        if (hasFocus) hideSystemUi()
+@Composable
+private fun StillwaterApp(audio: AsmrAudioEngine, prefs: android.content.SharedPreferences) {
+    var playing by remember { mutableStateOf(false) }
+    var showSettings by remember { mutableStateOf(false) }
+    BackHandler(enabled = playing || showSettings) {
+        if (playing) playing = false else showSettings = false
     }
+    MaterialTheme(colorScheme = darkColorScheme(
+        primary = Gold, secondary = Teal, background = Night, surface = Color(0xFF172B3B),
+        onPrimary = Night, onBackground = Pearl, onSurface = Pearl
+    )) {
+        Box(Modifier.fillMaxSize().background(Night)) {
+            if (playing) {
+                AndroidView(
+                    modifier = Modifier.fillMaxSize(),
+                    factory = { BubbleFieldView(it, audio) },
+                    update = { it.setAudioEngine(audio) }
+                )
+                Box(Modifier.fillMaxWidth().padding(16.dp), contentAlignment = Alignment.TopStart) {
+                    GlassButton("‹  MENU") { playing = false }
+                }
+            } else {
+                MenuBackdrop()
+                Column(
+                    Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp, vertical = 28.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(16.dp)
+                ) {
+                    Spacer(Modifier.height(12.dp))
+                    Text("STILLWATER", color = Pearl, fontSize = 31.sp, fontWeight = FontWeight.Light, letterSpacing = 7.sp)
+                    Text("B U B B L E   A S M R", color = Gold, fontSize = 12.sp, letterSpacing = 4.sp)
+                    Text("A quieter place to drift away.", color = Mist, fontSize = 14.sp)
+                    Spacer(Modifier.height(14.dp))
+                    PlayOrb { playing = true }
+                    Text("ENTER THE BUBBLE GARDEN", color = Mist.copy(alpha = .78f), fontSize = 10.sp, letterSpacing = 2.sp)
+                    Spacer(Modifier.height(6.dp))
+                    GlassPanel {
+                        Text("AMBIENT SOUND", color = Gold, fontSize = 11.sp, letterSpacing = 2.sp, fontWeight = FontWeight.SemiBold)
+                        AmbientMode.values().forEach { mode ->
+                            AmbientChoice(mode, audio.ambientMode == mode) {
+                                audio.ambientMode = mode
+                                prefs.edit().putInt("mode", mode.ordinal).apply()
+                            }
+                        }
+                    }
+                    GlassPanel {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text("SOUND CONTROLS", color = Gold, fontSize = 11.sp, letterSpacing = 2.sp, fontWeight = FontWeight.SemiBold)
+                            Spacer(Modifier.weight(1f))
+                            Text("LIVE MIX", color = Teal, fontSize = 9.sp, letterSpacing = 1.sp)
+                        }
+                        VolumeControl("Ambient", audio.ambientVolume, "0.58") {
+                            audio.ambientVolume = it; prefs.edit().putFloat("ambient", it).apply()
+                        }
+                        VolumeControl("Gentle air release", audio.hissVolume, "0.20") {
+                            audio.hissVolume = it; prefs.edit().putFloat("air", it).apply()
+                        }
+                        VolumeControl("Bubble pop", audio.popVolume, "0.62") {
+                            audio.popVolume = it; prefs.edit().putFloat("pop", it).apply()
+                        }
+                    }
+                    GlassPanel {
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text("YOUR SPACE", color = Gold, fontSize = 11.sp, letterSpacing = 2.sp)
+                                Text("More ways to unwind will arrive here.", color = Mist, fontSize = 12.sp)
+                            }
+                            Text("SETTINGS", color = Pearl, fontSize = 11.sp, modifier = Modifier.clip(RoundedCornerShape(18.dp))
+                                .clickable { showSettings = !showSettings }.padding(10.dp))
+                        }
+                        AnimatedVisibility(showSettings, enter = fadeIn(), exit = fadeOut()) {
+                            Text("Stillwater remembers your sound selection and volume levels on this device.", color = Mist, fontSize = 12.sp)
+                        }
+                    }
+                    Text("STILLWATER  •  BREATHE  •  DRIFT", color = Mist.copy(alpha = .48f), fontSize = 9.sp, letterSpacing = 2.sp)
+                    Spacer(Modifier.height(18.dp))
+                }
+            }
+        }
+    }
+}
 
-    override fun onDestroy() {
-        if (::audio.isInitialized) audio.close()
-        super.onDestroy()
+@Composable
+private fun MenuBackdrop() {
+    Canvas(Modifier.fillMaxSize()) {
+        drawRect(brush = Brush.verticalGradient(listOf(Color(0xFF07121F), Color(0xFF102638), Color(0xFF0A1827))))
+        val bubbles = listOf(
+            Triple(.12f,.16f,.055f), Triple(.82f,.13f,.035f), Triple(.9f,.42f,.07f),
+            Triple(.18f,.64f,.09f), Triple(.72f,.78f,.045f), Triple(.42f,.38f,.025f),
+            Triple(.52f,.9f,.07f), Triple(.04f,.88f,.035f)
+        )
+        bubbles.forEachIndexed { i, b ->
+            val x = size.width*b.first + sin(i.toDouble()+1.0).toFloat()*8f
+            val y = size.height*b.second
+            val r = size.minDimension*b.third
+            drawCircle(Color(0x267AC4C5), r, Offset(x,y), style=Stroke(1.4f))
+            drawCircle(Color(0x1CFFFFFF), r*.72f, Offset(x-r*.16f,y-r*.2f), style=Stroke(1f))
+            drawCircle(Color(0x55FFFFFF), r*.09f, Offset(x-r*.28f,y-r*.34f))
+        }
+    }
+}
+
+@Composable
+private fun PlayOrb(onClick: () -> Unit) {
+    Box(Modifier.size(142.dp).clip(CircleShape).background(
+        Brush.radialGradient(listOf(Color(0x667FC9C5), Color(0x337A9BB7), Color(0x147C7CB5), Color.Transparent))
+    ).border(1.dp, Color(0x667DD0CC), CircleShape).clickable(onClick = onClick), contentAlignment = Alignment.Center) {
+        Box(Modifier.size(104.dp).clip(CircleShape).background(Brush.radialGradient(listOf(Color(0x55FFFFFF), Color(0x2287BFC0), Color(0x117C8FAE)))).border(1.dp, Color(0x66FFFFFF), CircleShape), contentAlignment = Alignment.Center) {
+            Text("DRIFT", color = Pearl, fontSize = 14.sp, letterSpacing = 3.sp, fontWeight = FontWeight.Light)
+        }
+    }
+}
+
+@Composable
+private fun GlassPanel(content: @Composable ColumnScope.() -> Unit) {
+    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp))
+        .background(Brush.linearGradient(listOf(Color(0x553A6273), Color(0x33283F56), Color(0x222D405B))))
+        .border(1.dp, Color(0x447FC4C2), RoundedCornerShape(24.dp)).padding(18.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp), content = content)
+}
+
+@Composable
+private fun GlassButton(label: String, onClick: () -> Unit) {
+    Text(label, color = Pearl, fontSize = 12.sp, letterSpacing = 1.sp,
+        modifier = Modifier.clip(RoundedCornerShape(20.dp)).background(Color(0xAA102638))
+            .border(1.dp, Color(0x667FC4C2), RoundedCornerShape(20.dp)).clickable(onClick=onClick).padding(horizontal=16.dp, vertical=11.dp))
+}
+
+@Composable
+private fun AmbientChoice(mode: AmbientMode, selected: Boolean, onClick: () -> Unit) {
+    val tint = when(mode) { AmbientMode.DEEP_DRIFT -> Lavender; AmbientMode.GOLDEN_CALM -> Gold; AmbientMode.CRYSTAL_SERENITY -> Teal }
+    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp))
+        .background(if(selected) tint.copy(alpha=.15f) else Color(0x18000000))
+        .border(1.dp, if(selected) tint.copy(alpha=.65f) else Color(0x22FFFFFF), RoundedCornerShape(16.dp))
+        .clickable(onClick=onClick).padding(12.dp), verticalAlignment=Alignment.CenterVertically) {
+        Box(Modifier.size(9.dp).clip(CircleShape).background(tint))
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            Text(mode.title, color=Pearl, fontSize=14.sp, fontWeight=FontWeight.Medium)
+            Text(mode.subtitle, color=Mist.copy(alpha=.78f), fontSize=11.sp)
+        }
+        if(selected) Text("SELECTED", color=tint, fontSize=9.sp, letterSpacing=1.sp)
+    }
+}
+
+@Composable
+private fun VolumeControl(label: String, value: Float, ignored: String, onChange: (Float)->Unit) {
+    Column(verticalArrangement=Arrangement.spacedBy(2.dp)) {
+        Row(verticalAlignment=Alignment.CenterVertically) {
+            Text(label, color=Pearl, fontSize=12.sp)
+            Spacer(Modifier.weight(1f))
+            Text("${(value*100).toInt()}%", color=Mist, fontSize=11.sp)
+        }
+        Slider(value=value.coerceIn(0f,1f), onValueChange=onChange, colors=SliderDefaults.colors(
+            thumbColor=Pearl, activeTrackColor=Teal, inactiveTrackColor=Color(0x447C9BA7)
+        ))
     }
 }

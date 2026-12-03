@@ -2,7 +2,7 @@
     <uses-permission android:name="android.permission.VIBRATE" />
     <application
         android:allowBackup="false"
-        android:label="Bubble Depth ASMR"
+        android:label="Stillwater Bubble ASMR"
         android:theme="@style/AppTheme"
         android:supportsRtl="true">
         <activity

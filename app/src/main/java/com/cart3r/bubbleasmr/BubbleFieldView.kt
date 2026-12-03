@@ -241,7 +241,7 @@ class BubbleFieldView(context: Context, private var audio: AsmrAudioEngine) : Vi
         // Soft opal palette: a restrained champagne surface transitions through
         // apricot, coral, rose, violet, blue, teal and finally deep plum.
         val colors = intArrayOf(
-            Color.rgb(231, 211, 151), Color.rgb(238, 185, 133), Color.rgb(231, 147, 128),
+            Color.rgb(239, 213, 126), Color.rgb(238, 185, 133), Color.rgb(231, 147, 128),
             Color.rgb(215, 119, 145), Color.rgb(194, 105, 164), Color.rgb(166, 101, 184),
             Color.rgb(135, 100, 190), Color.rgb(109, 104, 184), Color.rgb(91, 116, 174),
             Color.rgb(77, 133, 160), Color.rgb(69, 145, 139), Color.rgb(76, 151, 117),
