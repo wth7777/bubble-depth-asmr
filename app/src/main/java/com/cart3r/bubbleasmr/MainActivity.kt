@@ -53,10 +53,10 @@ private val Lavender = Color(0xFFAAA4D2)
 private fun Modifier.topCenterIllumination(tint: Color, enabled: Boolean = true): Modifier =
     drawBehind {
         if (enabled) {
-            val glowRadius = size.width * 0.72f
+            val glowRadius = size.width * 0.34f
             drawCircle(
                 brush = Brush.radialGradient(
-                    colors = listOf(tint.copy(alpha = 0.19f), tint.copy(alpha = 0.075f), Color.Transparent),
+                    colors = listOf(tint.copy(alpha = 0.27f), tint.copy(alpha = 0.10f), Color.Transparent),
                     center = Offset(size.width * 0.5f, 0f),
                     radius = glowRadius
                 ),
@@ -162,7 +162,7 @@ private fun StillwaterApp(audio: AsmrAudioEngine, prefs: android.content.SharedP
                             Triple("285 Hz", "Soft • airy", 1),
                             Triple("432 Hz", "Warm • mellow", 2),
                             Triple("528 Hz", "Bright • gentle", 3),
-                            Triple("MOKTAK", "Hollow • wooden", 4),
+                            Triple("GIDGET", "Textured • rhythmic scrape", 4),
                             Triple("WIND CHIMES", "Slow • delicate", 5),
                             Triple("HEAVY MACHINERY", "Deep • distant rumble", 6),
                             Triple("SOOTHING BONGOS", "Warm • relaxed rhythm", 7),
@@ -208,16 +208,30 @@ private fun StillwaterApp(audio: AsmrAudioEngine, prefs: android.content.SharedP
                         }
                     }
                     GlassPanel {
-                        Text("WATER FEEL", color = Gold, fontSize = 11.sp, letterSpacing = 2.sp, fontWeight = FontWeight.SemiBold)
-                        Text("A soft undercurrent that gently lifts broad patches of bubbles — no ripple rings or synchronized bouncing.", color = Mist.copy(alpha = .82f), fontSize = 11.sp)
-                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
-                            ColorModeChoice("Still Surface", "Natural gentle drift", !waterUndercurrent, Lavender) {
-                                audio.playUiClick(); waterUndercurrent = false
-                                prefs.edit().putBoolean("water_undercurrent", false).apply()
+                        Row(
+                            Modifier.fillMaxWidth().heightIn(min = 42.dp)
+                                .clip(RoundedCornerShape(13.dp))
+                                .background(if (waterUndercurrent) Teal.copy(alpha = .13f) else Color(0x16000000))
+                                .border(1.dp, if (waterUndercurrent) Teal.copy(alpha = .62f) else Color(0x22FFFFFF), RoundedCornerShape(13.dp))
+                                .topCenterIllumination(Teal)
+                                .clickable {
+                                    audio.playUiClick()
+                                    waterUndercurrent = !waterUndercurrent
+                                    prefs.edit().putBoolean("water_undercurrent", waterUndercurrent).apply()
+                                }
+                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text("WATER UNDERCURRENT", color = Pearl, fontSize = 11.sp, letterSpacing = 1.1.sp, fontWeight = FontWeight.SemiBold)
+                                Text(if (waterUndercurrent) "Broad, gentle movement is on" else "Still surface · tap to enable", color = Mist.copy(alpha = .76f), fontSize = 10.sp)
                             }
-                            ColorModeChoice("Water Undercurrent", "Subtle, uneven lifts", waterUndercurrent, Teal) {
-                                audio.playUiClick(); waterUndercurrent = true
-                                prefs.edit().putBoolean("water_undercurrent", true).apply()
+                            Box(Modifier.size(34.dp).clip(CircleShape)
+                                .background(if (waterUndercurrent) Teal.copy(alpha = .25f) else Color(0x22000000))
+                                .border(1.dp, if (waterUndercurrent) Teal else Mist.copy(alpha = .35f), CircleShape),
+                                contentAlignment = Alignment.Center) {
+                                Box(Modifier.size(12.dp).clip(CircleShape)
+                                    .background(if (waterUndercurrent) Teal else Mist.copy(alpha = .35f)))
                             }
                         }
                     }

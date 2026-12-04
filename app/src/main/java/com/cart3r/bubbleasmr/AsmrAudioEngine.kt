@@ -20,7 +20,7 @@ class AsmrAudioEngine {
     @Volatile var ambientVolume = 0.58f
     @Volatile var hissVolume = 0.20f
     @Volatile var popVolume = 0.72f
-    /** Bits 0..11: 174, 285, 432, 528, moktak, chimes, machinery, bongos, hi-hat, binaural, steel drum, pad synth. */
+    /** Bits 0..11: 174, 285, 432, 528, Gidget, chimes, machinery, bongos, hi-hat, binaural, steel drum, pad synth. */
     @Volatile var enabledSoundMask: Int = 0
     /** Set only while a volume slider is actively touched; zero immediately on release. */
     @Volatile var sliderPreviewVolume = 0f
@@ -34,9 +34,10 @@ class AsmrAudioEngine {
     private var airNoiseState = 0x13579BDF
     private var machineryNoiseState = 0x2468ACE1
     private var hatNoiseState = 0x10293847
-    private var moktakNoiseState = 0x5A17C3D9
-    private var moktakLow = 0.0
-    private var moktakMid = 0.0
+    private var gidgetNoiseState = 0x5A17C3D9
+    private var gidgetLow = 0.0
+    private var gidgetMid = 0.0
+    private var popNoiseState = 0x4B1D2A39
     @Volatile private var popStartNs = Long.MIN_VALUE
     @Volatile private var uiClickStartNs = Long.MIN_VALUE
 
@@ -97,21 +98,21 @@ class AsmrAudioEngine {
                     left += sample; right += sample
                 }
 
-                // Moktak / washboard: two slow zipper-like wooden scrapes, up then down.
+                // Gidget: two slow zipper-like textured scrapes, up then down.
                 // Filtered noise and a moving resonant band create a continuous rasp, not bell taps.
-                val moktakTarget = if ((mask and (1 shl 4)) != 0) 1.0 else 0.0
-                gates[4] += (moktakTarget - gates[4]) * if (moktakTarget > gates[4]) 0.00016 else 0.000075
-                moktakNoiseState = moktakNoiseState * 1664525 + 1013904223
-                val moktakNoise = (((moktakNoiseState ushr 8) and 0x00FFFFFF).toDouble() / 8388607.5) - 1.0
-                moktakLow += 0.018 * (moktakNoise - moktakLow)
-                moktakMid += 0.115 * ((moktakNoise - moktakLow) - moktakMid)
+                val gidgetTarget = if ((mask and (1 shl 4)) != 0) 1.0 else 0.0
+                gates[4] += (gidgetTarget - gates[4]) * if (gidgetTarget > gates[4]) 0.00016 else 0.000075
+                gidgetNoiseState = gidgetNoiseState * 1664525 + 1013904223
+                val gidgetNoise = (((gidgetNoiseState ushr 8) and 0x00FFFFFF).toDouble() / 8388607.5) - 1.0
+                gidgetLow += 0.018 * (gidgetNoise - gidgetLow)
+                gidgetMid += 0.115 * ((gidgetNoise - gidgetLow) - gidgetMid)
                 val scrapeCycle = clock % 4.8
                 val scrapeAge = when {
                     scrapeCycle < 1.45 -> scrapeCycle
                     scrapeCycle in 2.05..3.50 -> scrapeCycle - 2.05
                     else -> -1.0
                 }
-                var moktak = 0.0
+                var gidget = 0.0
                 if (scrapeAge >= 0.0) {
                     val travel = (scrapeAge / 1.45).coerceIn(0.0, 1.0)
                     val sweep = if (scrapeCycle < 1.45) travel else 1.0 - travel
@@ -119,9 +120,9 @@ class AsmrAudioEngine {
                         (0.72 + 0.28 * sin(2.0 * PI * (5.2 + 1.8 * travel) * scrapeAge))
                     val resonant = sin(2.0 * PI * (760.0 + 920.0 * sweep) * scrapeAge) * 0.12 +
                         sin(2.0 * PI * (1510.0 + 610.0 * sweep) * scrapeAge) * 0.055
-                    moktak = (moktakMid * 0.72 + resonant) * raspEnvelope * gates[4] * master * 0.105
+                    gidget = (gidgetMid * 0.72 + resonant) * raspEnvelope * gates[4] * master * 0.105
                 }
-                left += moktak; right += moktak
+                left += gidget; right += gidget
 
                 // Slow wind chimes: five-note phrase with soft overlapping decays.
                 val chimeTarget = if ((mask and (1 shl 5)) != 0) 1.0 else 0.0
@@ -260,13 +261,19 @@ class AsmrAudioEngine {
                 val popEvent = popStartNs
                 if (popEvent != seenPop) { seenPop = popEvent; popAt = clock }
                 val popAge = clock - popAt
-                if (popAge in 0.0..0.22) {
-                    val bodyEnv = (1.0 - exp(-popAge * 210.0)) * exp(-popAge * 25.0)
-                    val bodyPhase = 2.0 * PI * (510.0 * popAge - 620.0 * popAge * popAge)
-                    val snap = sin(bodyPhase) * bodyEnv * 0.19
-                    val airyEnv = exp(-popAge * 38.0)
-                    val airy = (sin(2.0 * PI * 1180.0 * popAge) * 0.018 + sin(2.0 * PI * 1760.0 * popAge) * 0.007) * airyEnv
-                    val pop = (snap + airy) * popVolume.coerceIn(0f, 1f)
+                if (popAge in 0.0..0.115) {
+                    // Short, dry bubble snap: a tiny broadband crack followed by a soft low body.
+                    // Avoids the narrow, whistling high-frequency tail of the previous pop.
+                    popNoiseState = popNoiseState xor (popNoiseState shl 13)
+                    popNoiseState = popNoiseState xor (popNoiseState ushr 17)
+                    popNoiseState = popNoiseState xor (popNoiseState shl 5)
+                    val noise = ((popNoiseState ushr 8) and 0x00FFFFFF).toDouble() / 8388607.5 - 1.0
+                    val crackEnvelope = exp(-popAge * 155.0)
+                    val crack = noise * crackEnvelope * if (popAge < 0.028) 0.105 else 0.0
+                    val bodyEnvelope = (1.0 - exp(-popAge * 420.0)) * exp(-popAge * 38.0)
+                    val bodyPhase = 2.0 * PI * (285.0 * popAge - 250.0 * popAge * popAge)
+                    val body = sin(bodyPhase) * bodyEnvelope * 0.17
+                    val pop = (crack + body) * popVolume.coerceIn(0f, 1f)
                     left += pop; right += pop
                 }
 
