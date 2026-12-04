@@ -7,6 +7,8 @@ import android.graphics.Paint
 import android.graphics.Rect
 import android.view.MotionEvent
 import android.view.View
+import android.view.HapticFeedbackConstants
+import android.os.SystemClock
 import kotlin.math.abs
 import kotlin.math.exp
 import kotlin.math.max
@@ -27,6 +29,10 @@ class SandDriftView(context: Context) : View(context) {
     private val pixels = IntArray(gridW * gridH)
     private val texture = FloatArray(gridW * gridH)
     private val seep = FloatArray(gridW * gridH)
+    // Persistent excavation memory ensures the exposed bottom layer stays dark even
+    // after the height field locally smooths or settles toward a flatter profile.
+    private val excavation = FloatArray(gridW * gridH)
+    private var lastHapticAt = 0L
     private val bitmap = Bitmap.createBitmap(gridW, gridH, Bitmap.Config.ARGB_8888)
     private val bitmapPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
         // The higher-resolution field keeps bilinear scaling crisp without a soft-focus look.
@@ -45,7 +51,7 @@ class SandDriftView(context: Context) : View(context) {
         isClickable = false
         isFocusable = false
         isFocusableInTouchMode = false
-        isHapticFeedbackEnabled = false
+        isHapticFeedbackEnabled = true
         background = null
         foreground = null
         setWillNotDraw(false)
@@ -73,6 +79,7 @@ class SandDriftView(context: Context) : View(context) {
             }
         }
         seep.fill(0f)
+        excavation.fill(0f)
         lastByPointer.clear()
         previousPinchDistance = Float.NaN
         stopSandSound()
@@ -116,15 +123,16 @@ class SandDriftView(context: Context) : View(context) {
                 val slope = sqrt(dx * dx + dy * dy)
                 val laplacian = left + right + up + down - 4f * h
                 val light = (.94f - dx * .66f - dy * .78f).coerceIn(.48f, 1.32f)
-                val damp = ((-.012f - h) / .23f).coerceIn(0f, 1f)
+                val depthMemory = excavation[i].coerceIn(0f, 1f)
+                val damp = max(((-.006f - h) / .16f).coerceIn(0f, 1f), (depthMemory * 1.35f).coerceIn(0f, 1f))
                 val cavity = (laplacian * -6.2f).coerceIn(0f, .42f)
                 val ridge = (h / .20f).coerceIn(0f, 1f)
                 val grain = texture[i] + ((x * 17 + y * 31) % 11) * .0011f
 
                 // Deeper sculpted layers shift to rich wet umber, not pale dry sand.
-                val baseR = 207f - damp * 83f + ridge * 7f + grain * 86f
-                val baseG = 169f - damp * 101f + ridge * 5f + grain * 68f
-                val baseB = 113f - damp * 82f + ridge * 3f + grain * 46f
+                val baseR = 207f - damp * 105f + ridge * 7f + grain * 72f
+                val baseG = 169f - damp * 119f + ridge * 5f + grain * 58f
+                val baseB = 113f - damp * 91f + ridge * 3f + grain * 42f
                 val ao = (1f - cavity).coerceIn(.54f, 1f)
                 val edgeShade = (1f - (slope * .052f).coerceIn(0f, .20f))
                 var r = baseR * light * ao * edgeShade
@@ -133,13 +141,13 @@ class SandDriftView(context: Context) : View(context) {
 
                 // Water slowly seeps into the deepest compacted pockets. A restrained
                 // blue-green tint and narrow highlight make it read as damp sheen, not paint.
-                val targetSeep = ((-.19f - h) / .34f).coerceIn(0f, 1f)
-                seep[i] = (seep[i] + (targetSeep - seep[i]) * .035f).coerceIn(0f, 1f)
+                val targetSeep = max(((-.13f - h) / .30f).coerceIn(0f, 1f), ((depthMemory - .18f) / .42f).coerceIn(0f, 1f))
+                seep[i] = (seep[i] + (targetSeep - seep[i]) * .022f).coerceIn(0f, 1f)
                 val wet = seep[i]
-                val waterSheen = (wet * (0.10f + (1f - slope.coerceIn(0f, 1f)) * .12f)).coerceIn(0f, .22f)
-                r = r * (1f - wet * .22f) + 74f * waterSheen
-                g = g * (1f - wet * .12f) + 139f * waterSheen
-                b = b * (1f - wet * .03f) + 166f * waterSheen
+                val waterSheen = (wet * (0.12f + (1f - slope.coerceIn(0f, 1f)) * .16f)).coerceIn(0f, .28f)
+                r = r * (1f - wet * .34f) + 54f * waterSheen
+                g = g * (1f - wet * .20f) + 125f * waterSheen
+                b = b * (1f - wet * .08f) + 158f * waterSheen
                 pixels[i] = (0xFF shl 24) or (r.toInt().coerceIn(0, 255) shl 16) or
                     (g.toInt().coerceIn(0, 255) shl 8) or b.toInt().coerceIn(0, 255)
             }
@@ -194,6 +202,7 @@ class SandDriftView(context: Context) : View(context) {
                 if (event.pointerCount >= 2) applyMultiTouchShape(event)
                 val intensity = (.18f + totalTravel / max(1f, event.pointerCount * 8f)).coerceIn(.18f, .72f)
                 updateSandSound(intensity)
+                if (totalTravel > .45f) giveSiftingHaptic()
                 needsRender = true
                 invalidate()
                 return true
@@ -307,6 +316,8 @@ class SandDriftView(context: Context) : View(context) {
             val i = y * gridW + x
             val delta = (-strength * .58f * core + strength * .42f * ring + strength * .72f * trailing) * force
             heights[i] = (heights[i] + delta).coerceIn(-.82f, .66f)
+            if (delta < 0f) excavation[i] = (excavation[i] + (-delta * .72f)).coerceIn(0f, 1f)
+            else if (delta > 0f) excavation[i] = (excavation[i] - delta * .10f).coerceAtLeast(0f)
         }
         needsRender = true
     }
@@ -324,9 +335,20 @@ class SandDriftView(context: Context) : View(context) {
             val center = exp((-d2 / (2f * radius * radius)).toDouble()).toFloat()
             val outer = exp(-((sqrt(d2) - radius * 1.55f).let { it * it } / (2f * 12f * 12f)).toDouble()).toFloat()
             val i = y * gridW + x
-            heights[i] = (heights[i] + amount * (center - outer * .55f)).coerceIn(-.82f, .66f)
+            val delta = amount * (center - outer * .55f)
+            heights[i] = (heights[i] + delta).coerceIn(-.82f, .66f)
+            if (delta < 0f) excavation[i] = (excavation[i] + (-delta * .55f)).coerceIn(0f, 1f)
         }
         needsRender = true
+    }
+
+    private fun giveSiftingHaptic() {
+        val now = SystemClock.uptimeMillis()
+        if (now - lastHapticAt >= 85L) {
+            lastHapticAt = now
+            // Uses the system haptic channel; no VIBRATE permission or custom motor pulse.
+            performHapticFeedback(HapticFeedbackConstants.TEXT_HANDLE_MOVE)
+        }
     }
 
     private fun updateSandSound(intensity: Float) {

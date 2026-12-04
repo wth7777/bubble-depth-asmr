@@ -119,8 +119,7 @@ private fun StillwaterApp(audio: AsmrAudioEngine, prefs: android.content.SharedP
     var waterUndercurrent by remember { mutableStateOf(prefs.getBoolean("water_undercurrent", false)) }
     var selectedDrift by remember { mutableStateOf("bubble") }
     var sandView by remember { mutableStateOf<SandDriftView?>(null) }
-    var sandSoundEnabled by remember { mutableStateOf(prefs.getBoolean("sand_sound_enabled", true)) }
-    var sandSoundVolume by remember { mutableStateOf(prefs.getFloat("sand_sound_volume", 0.32f)) }
+    var sandSiftVolume by remember { mutableStateOf(prefs.getFloat("sand_sift_volume", 0.72f)) }
     val healingVolumes = remember { mutableStateListOf(*(0..3).map { prefs.getFloat("healing_volume_$it", 0.72f) }.toTypedArray()) }
     val oggVolumes = remember { mutableStateListOf(*(0..3).map { prefs.getFloat("ogg_volume_$it", 0.72f) }.toTypedArray()) }
     val oggEnabled = remember { mutableStateListOf(*(0..3).map { prefs.getBoolean("ogg_enabled_$it", false) }.toTypedArray()) }
@@ -142,34 +141,38 @@ private fun StillwaterApp(audio: AsmrAudioEngine, prefs: android.content.SharedP
                     modifier = Modifier.fillMaxSize(),
                     factory = { context -> SandDriftView(context).also { view ->
                         sandView = view
-                        view.setSandSoundEnabled(sandSoundEnabled)
-                        view.setSandSoundVolume(sandSoundVolume * ambientVolume.coerceIn(0f, 1f))
+                        view.setSandSoundVolume(sandSiftVolume * ambientVolume.coerceIn(0f, 1f))
                     } },
                     update = { view ->
                         if (sandView !== view) sandView = view
-                        view.setSandSoundEnabled(sandSoundEnabled)
-                        view.setSandSoundVolume(sandSoundVolume * ambientVolume.coerceIn(0f, 1f))
+                        view.setSandSoundVolume(sandSiftVolume * ambientVolume.coerceIn(0f, 1f))
                     }
                 )
                 Box(Modifier.fillMaxWidth().padding(16.dp), contentAlignment = Alignment.TopStart) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        GlassButton("‹  MENU") { playing = false; sandView = null }
-                        GlassButton("SMOOTH SAND") { sandView?.resetSurface() }
-                        GlassButton(if (sandSoundEnabled) "SAND SOUND: ON" else "SAND SOUND: OFF") {
-                            audio.playUiClick()
-                            sandSoundEnabled = !sandSoundEnabled
-                            sandView?.setSandSoundEnabled(sandSoundEnabled)
-                            prefs.edit().putBoolean("sand_sound_enabled", sandSoundEnabled).apply()
+                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            GlassButton("‹  MENU") { playing = false; sandView?.setSandSoundEnabled(false); sandView = null }
+                            GlassButton("SMOOTH SAND") { sandView?.resetSurface() }
                         }
-                    }
-                    VolumeControl("Sand Sound Volume", sandSoundVolume, onPreview = { level, touching ->
-                        sandSoundVolume = level
-                        sandView?.setSandSoundEnabled(true)
-                        sandView?.setSandSoundVolume(level * ambientVolume.coerceIn(0f, 1f))
-                    }) { level ->
-                        sandSoundVolume = level
-                        sandView?.setSandSoundVolume(level * ambientVolume.coerceIn(0f, 1f))
-                        prefs.edit().putFloat("sand_sound_volume", level).apply()
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text("SAND SIFT", color = Pearl, fontSize = 12.sp)
+                            Spacer(Modifier.weight(1f))
+                            Slider(
+                                value = sandSiftVolume.coerceIn(0f, 1f),
+                                onValueChange = {
+                                    sandSiftVolume = it
+                                    sandView?.setSandSoundVolume(sandSiftVolume * ambientVolume.coerceIn(0f, 1f))
+                                    prefs.edit().putFloat("sand_sift_volume", sandSiftVolume).apply()
+                                },
+                                modifier = Modifier.weight(1f),
+                                colors = SliderDefaults.colors(
+                                    thumbColor = Pearl,
+                                    activeTrackColor = Teal,
+                                    inactiveTrackColor = Color(0x447C9BA7)
+                                )
+                            )
+                            Text("${(sandSiftVolume * 100).roundToInt()}%", color = Mist, fontSize = 11.sp)
+                        }
                     }
                 }
             } else if (playing) {

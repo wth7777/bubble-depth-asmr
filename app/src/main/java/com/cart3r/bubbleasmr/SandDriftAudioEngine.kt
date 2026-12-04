@@ -17,7 +17,7 @@ internal class SandDriftAudioEngine {
     private val sampleCount = sampleRate * 4
     private var track: AudioTrack? = null
     private var animator: ValueAnimator? = null
-    private var volume = .62f
+    private var volume = .88f
     private var target = 0f
     private var released = false
 
@@ -35,10 +35,12 @@ internal class SandDriftAudioEngine {
             mid += (white - mid) * .055
             high += (white - high) * .34
             // Airy broadband bed with soft granular swishes, not sharp crackle.
-            val airy = (high - mid) * .78 + (mid - low) * .26 + low * .12
-            val slowSwish = (0.72 + 0.28 * sin(2.0 * PI * i / sampleRate * .19))
-            val grain = if (random.nextFloat() > .9972f) random.nextFloat() * .10 - .05 else 0.0
-            val value = (airy * .30 + grain) * slowSwish
+            // A broad, soft high-frequency hiss with a little lower-body sand movement.
+            // Avoid sparse crackles: the sound should read as continuous sifting.
+            val airy = (high - mid) * .92 + (mid - low) * .20 + low * .08
+            val slowSwish = (0.78 + 0.22 * sin(2.0 * PI * i / sampleRate * .16))
+            val grain = if (random.nextFloat() > .9990f) random.nextFloat() * .035 - .0175 else 0.0
+            val value = (airy * .48 + grain) * slowSwish
             samples[i] = (value.coerceIn(-.8, .8) * Short.MAX_VALUE).toInt().toShort()
         }
         val minBytes = AudioTrack.getMinBufferSize(
@@ -92,7 +94,7 @@ internal class SandDriftAudioEngine {
         val player = track ?: return
         animator?.cancel()
         animator = null
-        target = intensity.coerceIn(.16f, 1f)
+        target = intensity.coerceIn(.42f, 1f)
         if (player.playState != AudioTrack.PLAYSTATE_PLAYING) {
             player.playbackHeadPosition = 0
             player.play()
@@ -103,7 +105,7 @@ internal class SandDriftAudioEngine {
     @Synchronized
     private fun applyVolume(intensity: Float) {
         // The view's volume is already multiplied by the app's master Sound Mix.
-        val gain = (volume * intensity * .72f).coerceIn(0f, .62f)
+        val gain = (volume * intensity * .94f).coerceIn(0f, .82f)
         track?.setVolume(gain)
     }
 
@@ -111,14 +113,14 @@ internal class SandDriftAudioEngine {
     fun fadeOut() {
         val player = track ?: return
         animator?.cancel()
-        val start = (volume * target * .72f).coerceIn(0f, .62f)
+        val start = (volume * target * .94f).coerceIn(0f, .82f)
         target = 0f
         animator = ValueAnimator.ofFloat(start, 0f).apply {
             duration = 240L
             interpolator = DecelerateInterpolator()
             addUpdateListener { value ->
                 synchronized(this@SandDriftAudioEngine) {
-                    track?.setVolume((value.animatedValue as Float).coerceIn(0f, .62f))
+                    track?.setVolume((value.animatedValue as Float).coerceIn(0f, .82f))
                 }
             }
             addListener(object : AnimatorListenerAdapter() {
