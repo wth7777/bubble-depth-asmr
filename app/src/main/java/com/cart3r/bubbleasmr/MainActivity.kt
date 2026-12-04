@@ -116,6 +116,9 @@ private fun StillwaterApp(audio: AsmrAudioEngine, prefs: android.content.SharedP
         )
     }
     var waterUndercurrent by remember { mutableStateOf(prefs.getBoolean("water_undercurrent", false)) }
+    var showNewSoundLevels by remember { mutableStateOf(false) }
+    var newSoundLevels by remember { mutableStateOf((12..17).map { prefs.getFloat("sound_volume_$it", 0.78f) }) }
+    LaunchedEffect(Unit) { newSoundLevels.forEachIndexed { index, level -> audio.setSoundLayerVolume(index + 12, level) } }
     BackHandler(enabled = playing || showSettings) {
         if (playing) playing = false else showSettings = false
     }
@@ -169,7 +172,13 @@ private fun StillwaterApp(audio: AsmrAudioEngine, prefs: android.content.SharedP
                             Triple("CHILL HI-HAT", "Airy • spacious ticks", 8),
                             Triple("BINAURAL DRIFT", "180 / 186 Hz • headphones", 9),
                             Triple("STEEL DRUM", "Warm • island melody", 10),
-                            Triple("PAD SYNTH", "Soft • floating chord", 11)
+                            Triple("PAD SYNTH", "Soft • floating chord", 11),
+                            Triple("WINDOW RAIN", "Fine drops • gentle glass taps", 12),
+                            Triple("BAMBOO BREEZE", "Leafy rustle • hollow ticks", 13),
+                            Triple("PAPER DRIFT", "Slow page turns • soft brushing", 14),
+                            Triple("VELVET KEYS", "Muted • rounded key taps", 15),
+                            Triple("SUGAR CRINKLE", "Fine wrapper crackle • soft pauses", 16),
+                            Triple("VELVET WHISPERS", "Breathy • wordless stereo air", 17)
                         )
                         pads.chunked(2).forEach { pair ->
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -179,13 +188,36 @@ private fun StillwaterApp(audio: AsmrAudioEngine, prefs: android.content.SharedP
                                             0 -> Gold; 1 -> Teal; 2 -> Lavender; 3 -> Color(0xFF9BC7D8)
                                             4 -> Gold; 5 -> Teal; 6 -> Color(0xFFD18F70); 7 -> Color(0xFFD9A878)
                                             8 -> Color(0xFF9BC7D8); 9 -> Lavender
-                                            10 -> Color(0xFF75C9C1); else -> Color(0xFF9D9BEA)
+                                            10 -> Color(0xFF75C9C1); 11 -> Color(0xFF9D9BEA)
+                                            12 -> Color(0xFF8FB9D2); 13 -> Color(0xFF91C5A8)
+                                            14 -> Color(0xFFD6B99A); 15 -> Color(0xFFB8B5D8)
+                                            16 -> Color(0xFFD5A7B5); else -> Color(0xFF9AB6C8)
                                         },
                                         Modifier.weight(1f)) {
                                         audio.playUiClick()
                                         enabledSoundMask = enabledSoundMask xor (1 shl pad.third)
                                         audio.enabledSoundMask = enabledSoundMask
                                         prefs.edit().putInt("sound_mask", enabledSoundMask).apply()
+                                    }
+                                }
+                            }
+                        }
+                        Text(
+                            if (showNewSoundLevels) "HIDE NEW SOUND LEVELS  ▴" else "FINE-TUNE THE SIX NEW SOUNDS  ▾",
+                            color = Teal, fontSize = 9.sp, letterSpacing = 1.1.sp,
+                            modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
+                                .topCenterIllumination(Teal).clickable { showNewSoundLevels = !showNewSoundLevels }
+                                .padding(vertical = 9.dp), textAlign = TextAlign.Center
+                        )
+                        AnimatedVisibility(showNewSoundLevels, enter = fadeIn(), exit = fadeOut()) {
+                            Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                                val newSoundNames = listOf("Window Rain", "Bamboo Breeze", "Paper Drift", "Velvet Keys", "Sugar Crinkle", "Velvet Whispers")
+                                newSoundNames.forEachIndexed { index, name ->
+                                    VolumeControl(name, newSoundLevels[index], onPreview = audio::previewSlider) { level ->
+                                        val updated = newSoundLevels.toMutableList().also { it[index] = level }
+                                        newSoundLevels = updated
+                                        audio.setSoundLayerVolume(index + 12, level)
+                                        prefs.edit().putFloat("sound_volume_${index + 12}", level).apply()
                                     }
                                 }
                             }

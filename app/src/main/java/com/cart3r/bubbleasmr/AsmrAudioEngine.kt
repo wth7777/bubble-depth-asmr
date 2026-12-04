@@ -10,18 +10,27 @@ import kotlin.math.sin
 import kotlin.math.pow
 import kotlin.math.tanh
 
-/** Twelve-layer procedural sound playground with independent gates and stereo binaural output. */
+/** Eighteen-layer procedural sound playground with independent gates and stereo binaural output. */
 class AsmrAudioEngine {
     private val sampleRate = 44_100
     @Volatile private var running = false
     @Volatile private var holdCount = 0
     @Volatile var holdProgress = 0f
-    /** Master level for all twelve sound-playground pads. */
+    /** Master level for all eighteen sound-playground pads. */
     @Volatile var ambientVolume = 0.58f
     @Volatile var hissVolume = 0.20f
     @Volatile var popVolume = 0.72f
-    /** Bits 0..11: 174, 285, 432, 528, Gidget, chimes, machinery, bongos, hi-hat, binaural, steel drum, pad synth. */
+    /** Bits 0..17: original twelve pads plus Window Rain, Bamboo Breeze, Paper Drift, Velvet Keys, Sugar Crinkle, Velvet Whispers. */
     @Volatile var enabledSoundMask: Int = 0
+    @Volatile private var soundLayerVolumes = FloatArray(18) { 1f }
+    fun soundLayerVolume(index: Int): Float = soundLayerVolumes.getOrElse(index) { 1f }
+    fun setSoundLayerVolume(index: Int, value: Float) {
+        if (index in 0..17) {
+            val updated = soundLayerVolumes.copyOf()
+            updated[index] = value.coerceIn(0f, 1f)
+            soundLayerVolumes = updated
+        }
+    }
     /** Set only while a volume slider is actively touched; zero immediately on release. */
     @Volatile var sliderPreviewVolume = 0f
     @Volatile var sliderPreviewActive = false
@@ -65,8 +74,8 @@ class AsmrAudioEngine {
         val buffer = FloatArray(frames * 2)
         val frequencies = doubleArrayOf(174.0, 285.0, 432.0, 528.0)
         val padGain = doubleArrayOf(0.050, 0.036, 0.030, 0.022)
-        val gates = DoubleArray(12)
-        val phases = DoubleArray(12)
+        val gates = DoubleArray(18)
+        val phases = DoubleArray(18)
         var clock = 0.0
         var seenPop = Long.MIN_VALUE
         var popAt = -10.0
@@ -76,6 +85,16 @@ class AsmrAudioEngine {
         var machineryLow = 0.0
         var machineryBand = 0.0
         var previewPhase = 0.0
+        var rainNoiseState = 0x31415926
+        var bambooNoiseState = 0x27182818
+        var paperNoiseState = 0x5A5A1234
+        var keyNoiseState = 0x6C8E9CF5
+        var sugarNoiseState = 0x1234ABCD
+        var whisperNoiseState = 0x0F1E2D3C
+        var bambooLow = 0.0
+        var paperLow = 0.0
+        var sugarLow = 0.0
+        var whisperLow = 0.0
 
         while (running) {
             for (i in 0 until frames) {
@@ -234,6 +253,75 @@ class AsmrAudioEngine {
                 val padMotion = 0.78 + 0.22 * sin(2.0 * PI * 0.035 * clock)
                 val synthPad = (padA * 0.48 + padB * 0.34 + padC * 0.18) * padMotion * gates[11] * master * 0.026
                 left += synthPad; right += synthPad
+
+                // Window Rain: tiny, irregular glass droplets with soft high, rounded resonances.
+                val rainTarget = if ((mask and (1 shl 12)) != 0) 1.0 else 0.0
+                gates[12] += (rainTarget - gates[12]) * if (rainTarget > gates[12]) 0.00016 else 0.000075
+                rainNoiseState = rainNoiseState * 1664525 + 1013904223
+                val rainJitter = ((rainNoiseState ushr 8) and 0x00FFFFFF).toDouble() / 16777215.0
+                val rainCycle = (clock + rainJitter * 0.31) % (0.31 + rainJitter * 0.39)
+                val rainAge = rainCycle
+                val rainTone = (sin(2.0 * PI * (1760.0 + rainJitter * 1080.0) * rainAge) * 0.62 +
+                    sin(2.0 * PI * (2840.0 + rainJitter * 760.0) * rainAge) * 0.20) * exp(-rainAge * 24.0)
+                val rainSample = rainTone * gates[12] * master * 0.010
+                left += rainSample * soundLayerVolumes[12]; right += rainSample * soundLayerVolumes[12]
+
+                // Bamboo Breeze: softly filtered leaf-noise with occasional hollow bamboo ticks.
+                val bambooTarget = if ((mask and (1 shl 13)) != 0) 1.0 else 0.0
+                gates[13] += (bambooTarget - gates[13]) * if (bambooTarget > gates[13]) 0.00012 else 0.00006
+                bambooNoiseState = bambooNoiseState * 1664525 + 1013904223
+                val bambooNoise = (((bambooNoiseState ushr 8) and 0x00FFFFFF).toDouble() / 8388607.5) - 1.0
+                bambooLow += 0.006 * (bambooNoise - bambooLow)
+                val bambooBreath = 0.55 + 0.45 * sin(2.0 * PI * 0.075 * clock + 0.8)
+                val bambooTickAge = (clock + 0.7) % 3.7
+                val bambooTick = if (bambooTickAge < 0.16) sin(2.0 * PI * 390.0 * bambooTickAge) * exp(-bambooTickAge * 25.0) else 0.0
+                val bambooSample = ((bambooNoise - bambooLow) * 0.035 * bambooBreath + bambooTick * 0.018) * gates[13] * master
+                left += bambooSample * 0.96; right += bambooSample
+
+                // Paper Drift: slow, brushed page movement; a broad airy swell rather than a sharp rustle.
+                val paperTarget = if ((mask and (1 shl 14)) != 0) 1.0 else 0.0
+                gates[14] += (paperTarget - gates[14]) * if (paperTarget > gates[14]) 0.00010 else 0.000055
+                paperNoiseState = paperNoiseState * 1664525 + 1013904223
+                val paperNoise = (((paperNoiseState ushr 8) and 0x00FFFFFF).toDouble() / 8388607.5) - 1.0
+                paperLow += 0.022 * (paperNoise - paperLow)
+                val paperCycle = clock % 6.4
+                val paperEnv = if (paperCycle < 2.5) sin(PI * paperCycle / 2.5).coerceAtLeast(0.0).pow(1.4) else 0.0
+                val paperSample = (paperNoise - paperLow) * paperEnv * gates[14] * master * 0.020
+                left += paperSample * soundLayerVolumes[14]; right += paperSample * soundLayerVolumes[14]
+
+                // Velvet Keys: sparse, felt-muted key taps with no bright mechanical clack.
+                val keysTarget = if ((mask and (1 shl 15)) != 0) 1.0 else 0.0
+                gates[15] += (keysTarget - gates[15]) * if (keysTarget > gates[15]) 0.00016 else 0.000075
+                keyNoiseState = keyNoiseState * 1664525 + 1013904223
+                val keyJitter = ((keyNoiseState ushr 8) and 0x00FFFFFF).toDouble() / 16777215.0
+                val keyCycle = (clock + keyJitter * 0.22) % 1.83
+                val keyAge = keyCycle
+                val keyTone = (sin(2.0 * PI * (520.0 + keyJitter * 210.0) * keyAge) * 0.65 +
+                    sin(2.0 * PI * (880.0 + keyJitter * 180.0) * keyAge) * 0.18) * exp(-keyAge * 31.0)
+                val keySample = keyTone * gates[15] * master * 0.008
+                left += keySample * soundLayerVolumes[15]; right += keySample * soundLayerVolumes[15]
+
+                // Sugar Crinkle: fine, controlled wrapper crackle in short, separated clusters.
+                val sugarTarget = if ((mask and (1 shl 16)) != 0) 1.0 else 0.0
+                gates[16] += (sugarTarget - gates[16]) * if (sugarTarget > gates[16]) 0.00013 else 0.000065
+                sugarNoiseState = sugarNoiseState * 1664525 + 1013904223
+                val sugarNoise = (((sugarNoiseState ushr 8) and 0x00FFFFFF).toDouble() / 8388607.5) - 1.0
+                sugarLow += 0.12 * (sugarNoise - sugarLow)
+                val sugarCycle = clock % 4.9
+                val sugarBurst = if (sugarCycle < 1.25) (0.5 + 0.5 * sin(2.0 * PI * 3.1 * sugarCycle)).coerceAtLeast(0.0) else 0.0
+                val sugarSample = (sugarNoise - sugarLow) * sugarBurst * gates[16] * master * 0.010
+                left += sugarSample * soundLayerVolumes[16]; right += sugarSample * soundLayerVolumes[16]
+
+                // Velvet Whispers: wordless breath-like air, filtered low and drifting gently across stereo.
+                val whisperTarget = if ((mask and (1 shl 17)) != 0) 1.0 else 0.0
+                gates[17] += (whisperTarget - gates[17]) * if (whisperTarget > gates[17]) 0.000075 else 0.00004
+                whisperNoiseState = whisperNoiseState * 1664525 + 1013904223
+                val whisperNoise = (((whisperNoiseState ushr 8) and 0x00FFFFFF).toDouble() / 8388607.5) - 1.0
+                whisperLow += 0.018 * (whisperNoise - whisperLow)
+                val whisperBreath = (0.55 + 0.45 * sin(2.0 * PI * 0.11 * clock)).coerceAtLeast(0.0)
+                val whisperSample = (whisperNoise - whisperLow) * whisperBreath * gates[17] * master * 0.016
+                val whisperPan = 0.5 + 0.34 * sin(2.0 * PI * 0.035 * clock)
+                left += whisperSample * (1.0 - whisperPan) * soundLayerVolumes[17]; right += whisperSample * whisperPan * soundLayerVolumes[17]
 
                 // Independent air-release, audible only while a finger is holding a bubble.
                 val airTarget = if (holdCount > 0 && hissVolume > 0.0001f) 1.0 else 0.0

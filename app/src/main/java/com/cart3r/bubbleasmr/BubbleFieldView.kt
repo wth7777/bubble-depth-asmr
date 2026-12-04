@@ -234,10 +234,10 @@ class BubbleFieldView(context: Context, private var audio: AsmrAudioEngine) : Vi
                     val unevenBreath = 0.62f + 0.38f * sin((elapsed * (0.31 + wave * 0.045) + phase).toDouble()).toFloat()
                     lift += broadHump * unevenBreath * (0.075f + wave * 0.012f)
                 }
-                lift.coerceIn(0f, 0.19f) * spacing
+                lift.coerceIn(0f, 0.52f) * spacing
             } else 0f
             val pulse = 1f + sin(elapsed * 0.48 + b.phase).toFloat() * 0.012f +
-                if (waterUndercurrentEnabled) waterLift / spacing * 0.012f else 0f
+                if (waterUndercurrentEnabled) waterLift / spacing * 0.055f else 0f
             val reveal = if (b.revealStartNs == 0L) 1f else ((now - b.revealStartNs) / 520_000_000f).coerceIn(0f, 1f)
             val baseX = b.x + sway
             val baseY = b.y + bob
