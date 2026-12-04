@@ -171,7 +171,7 @@ private fun StillwaterApp(audio: AsmrAudioEngine, prefs: android.content.SharedP
                                     inactiveTrackColor = Color(0x447C9BA7)
                                 )
                             )
-                            Text("${(sandSiftVolume * 100).roundToInt()}%", color = Mist, fontSize = 11.sp)
+                            Text("${(sandSiftVolume * 100).toInt()}%", color = Mist, fontSize = 11.sp)
                         }
                     }
                 }
