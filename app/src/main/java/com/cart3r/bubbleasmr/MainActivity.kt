@@ -435,7 +435,7 @@ private fun DriftModeChoice(label: String, selected: Boolean, tint: Color, modif
         Text(label, color = if (selected) Pearl else Mist, fontSize = 11.sp, letterSpacing = .8.sp, fontWeight = FontWeight.SemiBold)
         Text(if (selected) "● SELECTED" else "TAP TO SELECT", color = if (selected) tint else Mist.copy(alpha = .55f), fontSize = 9.sp, letterSpacing = 1.sp)
         Box(Modifier.fillMaxWidth().height(3.dp).clip(RoundedCornerShape(3.dp))
-            .background(if (selected) Brush.horizontalGradient(listOf(Color.Transparent, tint, Color.Transparent)) else Brush.solid(Color.Transparent)))
+            .background(if (selected) tint.copy(alpha = .08f) else Color.Transparent))
     }
 }
 
