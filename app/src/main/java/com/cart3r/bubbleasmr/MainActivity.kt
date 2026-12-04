@@ -195,18 +195,24 @@ private fun StillwaterApp(audio: AsmrAudioEngine, prefs: android.content.SharedP
                     Text("B U B B L E   A S M R", color = Gold, fontSize = 12.sp, letterSpacing = 4.sp)
                     Text("A quieter place to drift away.", color = Mist, fontSize = 14.sp)
                     Spacer(Modifier.height(14.dp))
-                    PlayOrb { audio.playUiClick(); playing = true; selectedDrift = "bubble" }
-                    Text("ENTER THE BUBBLE GARDEN", color = Mist.copy(alpha = .78f), fontSize = 10.sp, letterSpacing = 2.sp)
+                    PlayOrb { audio.playUiClick(); playing = true }
+                    Text("ENTER THE SELECTED DRIFT", color = Mist.copy(alpha = .78f), fontSize = 10.sp, letterSpacing = 2.sp)
                     Spacer(Modifier.height(6.dp))
                     GlassPanel {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text("DRIFT MODE", color = Gold, fontSize = 11.sp, letterSpacing = 2.sp, fontWeight = FontWeight.SemiBold)
                             Spacer(Modifier.weight(1f))
-                            Text("CHOOSE A SURFACE", color = Teal, fontSize = 9.sp, letterSpacing = 1.sp)
+                            Text("SELECT AN EXPERIENCE", color = Teal, fontSize = 9.sp, letterSpacing = 1.sp)
                         }
                         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            GlassButton("BUBBLE DRIFT") { selectedDrift = "bubble"; playing = true }
-                            GlassButton("SAND DRIFT") { selectedDrift = "sand"; playing = true }
+                            GlassButton("BUBBLE DRIFT") {
+                                audio.playUiClick()
+                                selectedDrift = "bubble"
+                            }
+                            GlassButton("SAND DRIFT") {
+                                audio.playUiClick()
+                                selectedDrift = "sand"
+                            }
                         }
                     }
                     GlassPanel {

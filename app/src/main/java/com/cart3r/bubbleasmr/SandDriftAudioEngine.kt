@@ -1,22 +1,23 @@
 package com.cart3r.bubbleasmr
 
-import android.media.AudioFormat
-import android.media.AudioManager
-import android.media.AudioTrack
+import android.animation.Animator
+import android.animation.AnimatorListenerAdapter
 import android.animation.ValueAnimator
+import android.media.AudioAttributes
+import android.media.AudioFormat
+import android.media.AudioTrack
 import android.view.animation.DecelerateInterpolator
 import kotlin.math.PI
-import kotlin.math.exp
 import kotlin.math.sin
 import kotlin.random.Random
 
-/** Procedural, touch-responsive soft damp-sand movement sound. No external asset required. */
+/** Soft, airy sand-sifting sound. Independent of Bubble Drift's audio pipeline. */
 internal class SandDriftAudioEngine {
-    private val sampleRate = 22050
-    private val sampleCount = sampleRate * 3
+    private val sampleRate = 24000
+    private val sampleCount = sampleRate * 4
     private var track: AudioTrack? = null
     private var animator: ValueAnimator? = null
-    private var volume = .32f
+    private var volume = .62f
     private var target = 0f
     private var released = false
 
@@ -24,41 +25,57 @@ internal class SandDriftAudioEngine {
     private fun ensureTrack() {
         if (track != null || released) return
         val samples = ShortArray(sampleCount)
-        val random = Random(0x5A4D)
+        val random = Random(0x51F71)
         var low = 0.0
         var mid = 0.0
+        var high = 0.0
         for (i in samples.indices) {
             val white = random.nextDouble(-1.0, 1.0)
-            low += (white - low) * .018
-            mid += (white - mid) * .115
-            val grains = if (random.nextFloat() > .9965f) random.nextFloat() * .42 - .21 else 0.0
-            val slow = sin(2.0 * PI * i / sampleRate * .37) * .055
-            var value = low * .72 + (mid - low) * .32 + grains + slow
-            // Crossfade loop ends to avoid a click when the three-second texture repeats.
-            val edge = minOf(i, samples.lastIndex - i)
-            val fade = (edge / 700.0).coerceIn(0.0, 1.0)
-            value *= fade
-            samples[i] = (value.coerceIn(-.95, .95) * Short.MAX_VALUE).toInt().toShort()
+            low += (white - low) * .006
+            mid += (white - mid) * .055
+            high += (white - high) * .34
+            // Airy broadband bed with soft granular swishes, not sharp crackle.
+            val airy = (high - mid) * .78 + (mid - low) * .26 + low * .12
+            val slowSwish = (0.72 + 0.28 * sin(2.0 * PI * i / sampleRate * .19))
+            val grain = if (random.nextFloat() > .9972f) random.nextFloat() * .10 - .05 else 0.0
+            val value = (airy * .30 + grain) * slowSwish
+            samples[i] = (value.coerceIn(-.8, .8) * Short.MAX_VALUE).toInt().toShort()
         }
-        val bytes = sampleCount * 2
-        val created = AudioTrack(
-            AudioManager.STREAM_MUSIC,
-            sampleRate,
-            AudioFormat.CHANNEL_OUT_MONO,
-            AudioFormat.ENCODING_PCM_16BIT,
-            bytes,
-            AudioTrack.MODE_STATIC
-        )
+        val minBytes = AudioTrack.getMinBufferSize(
+            sampleRate, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT
+        ).coerceAtLeast(sampleCount * 2)
+        val created = AudioTrack.Builder()
+            .setAudioAttributes(
+                AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_GAME)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                    .build()
+            )
+            .setAudioFormat(
+                AudioFormat.Builder()
+                    .setSampleRate(sampleRate)
+                    .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+                    .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                    .build()
+            )
+            .setBufferSizeInBytes(minBytes)
+            .setTransferMode(AudioTrack.MODE_STATIC)
+            .build()
         if (created.state != AudioTrack.STATE_INITIALIZED) {
             created.release()
             return
         }
         val written = created.write(samples, 0, samples.size)
-        if (written <= 0 || created.setLoopPoints(0, samples.size, -1) != AudioTrack.SUCCESS) {
+        if (written != samples.size) {
             created.release()
             return
         }
-        created.setStereoVolume(0f, 0f)
+        val loopResult = created.setLoopPoints(0, samples.size, -1)
+        if (loopResult != AudioTrack.SUCCESS) {
+            created.release()
+            return
+        }
+        created.setVolume(0f)
         track = created
     }
 
@@ -73,8 +90,9 @@ internal class SandDriftAudioEngine {
         if (released) return
         ensureTrack()
         val player = track ?: return
-        animator?.cancel(); animator = null
-        target = intensity.coerceIn(.08f, .85f)
+        animator?.cancel()
+        animator = null
+        target = intensity.coerceIn(.16f, 1f)
         if (player.playState != AudioTrack.PLAYSTATE_PLAYING) {
             player.playbackHeadPosition = 0
             player.play()
@@ -84,30 +102,30 @@ internal class SandDriftAudioEngine {
 
     @Synchronized
     private fun applyVolume(intensity: Float) {
-        val gain = (volume * intensity * .42f).coerceIn(0f, .34f)
-        track?.setStereoVolume(gain, gain)
+        // The view's volume is already multiplied by the app's master Sound Mix.
+        val gain = (volume * intensity * .72f).coerceIn(0f, .62f)
+        track?.setVolume(gain)
     }
 
     @Synchronized
     fun fadeOut() {
         val player = track ?: return
         animator?.cancel()
-        val start = (volume * target * .42f).coerceIn(0f, .34f)
+        val start = (volume * target * .72f).coerceIn(0f, .62f)
         target = 0f
         animator = ValueAnimator.ofFloat(start, 0f).apply {
-            duration = 190L
+            duration = 240L
             interpolator = DecelerateInterpolator()
             addUpdateListener { value ->
                 synchronized(this@SandDriftAudioEngine) {
-                    val gain = (value.animatedValue as Float).coerceIn(0f, .34f)
-                    track?.setStereoVolume(gain, gain)
+                    track?.setVolume((value.animatedValue as Float).coerceIn(0f, .62f))
                 }
             }
-            addListener(object : android.animation.AnimatorListenerAdapter() {
-                override fun onAnimationEnd(animation: android.animation.Animator) {
+            addListener(object : AnimatorListenerAdapter() {
+                override fun onAnimationEnd(animation: Animator) {
                     synchronized(this@SandDriftAudioEngine) {
                         if (target == 0f) {
-                            try { track?.pause(); track?.flush() } catch (_: IllegalStateException) { }
+                            try { player.pause(); player.flush() } catch (_: IllegalStateException) { }
                         }
                         animator = null
                     }
@@ -119,16 +137,18 @@ internal class SandDriftAudioEngine {
 
     @Synchronized
     fun stopImmediately() {
-        animator?.cancel(); animator = null
+        animator?.cancel()
+        animator = null
         target = 0f
-        try { track?.setStereoVolume(0f, 0f); track?.pause(); track?.flush() } catch (_: IllegalStateException) { }
+        try { track?.setVolume(0f); track?.pause(); track?.flush() } catch (_: IllegalStateException) { }
     }
 
     @Synchronized
     fun release() {
         if (released) return
         released = true
-        animator?.cancel(); animator = null
+        animator?.cancel()
+        animator = null
         try { track?.pause(); track?.release() } catch (_: IllegalStateException) { }
         track = null
     }
