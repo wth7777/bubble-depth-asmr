@@ -154,25 +154,6 @@ private fun StillwaterApp(audio: AsmrAudioEngine, prefs: android.content.SharedP
                             GlassButton("‹  MENU") { playing = false; sandView?.setSandSoundEnabled(false); sandView = null }
                             GlassButton("SMOOTH SAND") { sandView?.resetSurface() }
                         }
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text("SAND SIFT", color = Pearl, fontSize = 12.sp)
-                            Spacer(Modifier.weight(1f))
-                            Slider(
-                                value = sandSiftVolume.coerceIn(0f, 1f),
-                                onValueChange = {
-                                    sandSiftVolume = it
-                                    sandView?.setSandSoundVolume(sandSiftVolume * ambientVolume.coerceIn(0f, 1f))
-                                    prefs.edit().putFloat("sand_sift_volume", sandSiftVolume).apply()
-                                },
-                                modifier = Modifier.weight(1f),
-                                colors = SliderDefaults.colors(
-                                    thumbColor = Pearl,
-                                    activeTrackColor = Teal,
-                                    inactiveTrackColor = Color(0x447C9BA7)
-                                )
-                            )
-                            Text("${(sandSiftVolume * 100).toInt()}%", color = Mist, fontSize = 11.sp)
-                        }
                     }
                 }
             } else if (playing) {
@@ -208,11 +189,11 @@ private fun StillwaterApp(audio: AsmrAudioEngine, prefs: android.content.SharedP
                             Text("SELECT AN EXPERIENCE", color = Teal, fontSize = 9.sp, letterSpacing = 1.sp)
                         }
                         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            GlassButton("BUBBLE DRIFT") {
+                            DriftModeChoice("BUBBLE DRIFT", selectedDrift == "bubble", Gold, Modifier.weight(1f)) {
                                 audio.playUiClick()
                                 selectedDrift = "bubble"
                             }
-                            GlassButton("SAND DRIFT") {
+                            DriftModeChoice("SAND DRIFT", selectedDrift == "sand", Teal, Modifier.weight(1f)) {
                                 audio.playUiClick()
                                 selectedDrift = "sand"
                             }
@@ -348,6 +329,11 @@ private fun StillwaterApp(audio: AsmrAudioEngine, prefs: android.content.SharedP
                         VolumeControl("Sound mix", ambientVolume, onPreview = audio::previewSlider) {
                             ambientVolume = it; audio.ambientVolume = it; prefs.edit().putFloat("ambient", it).apply()
                         }
+                        VolumeControl("Sand sift", sandSiftVolume, onPreview = audio::previewSlider) {
+                            sandSiftVolume = it
+                            sandView?.setSandSoundVolume(sandSiftVolume * ambientVolume.coerceIn(0f, 1f))
+                            prefs.edit().putFloat("sand_sift_volume", it).apply()
+                        }
                         VolumeControl("Gentle air release", airVolume, onPreview = audio::previewSlider) {
                             airVolume = it; audio.hissVolume = it; prefs.edit().putFloat("air", it).apply()
                         }
@@ -428,6 +414,29 @@ private fun GlassButton(label: String, onClick: () -> Unit) {
     Text(label, color = Pearl, fontSize = 12.sp, letterSpacing = 1.sp,
         modifier = Modifier.clip(RoundedCornerShape(20.dp)).background(Color(0xAA102638))
             .border(1.dp, Color(0x667FC4C2), RoundedCornerShape(20.dp)).topCenterIllumination(Teal).clickable(onClick=onClick).padding(horizontal=16.dp, vertical=11.dp))
+}
+
+@Composable
+private fun DriftModeChoice(label: String, selected: Boolean, tint: Color, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val scale by animateFloatAsState(if (pressed) .97f else 1f, label = "driftModePress")
+    Column(
+        modifier.graphicsLayer { scaleX = scale; scaleY = scale }
+            .clip(RoundedCornerShape(18.dp))
+            .background(if (selected) tint.copy(alpha = .22f) else Color(0xAA102638))
+            .border(1.5.dp, if (selected) tint.copy(alpha = .95f) else Color(0x557FC4C2), RoundedCornerShape(18.dp))
+            .topCenterIllumination(tint, enabled = selected)
+            .clickable(interactionSource = interaction, indication = null, onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 13.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(5.dp)
+    ) {
+        Text(label, color = if (selected) Pearl else Mist, fontSize = 11.sp, letterSpacing = .8.sp, fontWeight = FontWeight.SemiBold)
+        Text(if (selected) "● SELECTED" else "TAP TO SELECT", color = if (selected) tint else Mist.copy(alpha = .55f), fontSize = 9.sp, letterSpacing = 1.sp)
+        Box(Modifier.fillMaxWidth().height(3.dp).clip(RoundedCornerShape(3.dp))
+            .background(if (selected) Brush.horizontalGradient(listOf(Color.Transparent, tint, Color.Transparent)) else Color.Transparent))
+    }
 }
 
 @Composable
