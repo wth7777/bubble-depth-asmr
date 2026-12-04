@@ -3,6 +3,8 @@ package com.cart3r.bubbleasmr
 import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioTrack
+import android.media.SoundPool
+import android.content.Context
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.exp
@@ -11,17 +13,91 @@ import kotlin.math.pow
 import kotlin.math.tanh
 
 /** Eighteen-layer procedural sound playground with independent gates and stereo binaural output. */
-class AsmrAudioEngine {
+class AsmrAudioEngine(context: Context) {
+    private val soundPool: SoundPool
+    private val oggSoundIds = IntArray(4)
+    private val oggStreamIds = IntArray(4)
+    private val oggLoaded = BooleanArray(4)
+    private val oggEnabled = BooleanArray(4)
+    private val oggVolumes = FloatArray(4) { 0.72f }
+    private val oggLock = Any()
+    private val healingVolumes = FloatArray(4) { 0.72f }
+
+    init {
+        val attrs = AudioAttributes.Builder()
+            .setUsage(AudioAttributes.USAGE_MEDIA)
+            .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+            .build()
+        soundPool = SoundPool.Builder().setAudioAttributes(attrs).setMaxStreams(4).build()
+        val rawIds = intArrayOf(R.raw.poolside, R.raw.summer_love, R.raw.sparkles, R.raw.air_pass)
+        soundPool.setOnLoadCompleteListener { _, sampleId, status ->
+            if (status == 0) synchronized(oggLock) {
+                val index = oggSoundIds.indexOf(sampleId)
+                if (index >= 0) {
+                    oggLoaded[index] = true
+                    if (oggEnabled[index]) startOggLocked(index)
+                }
+            }
+        }
+        rawIds.forEachIndexed { index, resourceId -> oggSoundIds[index] = soundPool.load(context.applicationContext, resourceId, 1) }
+    }
+
+    fun setHealingVolume(index: Int, value: Float) {
+        if (index in 0..3) healingVolumes[index] = value.coerceIn(0f, 1f)
+    }
+
+    fun setOggVolume(index: Int, value: Float) {
+        if (index !in 0..3) return
+        synchronized(oggLock) {
+            oggVolumes[index] = value.coerceIn(0f, 1f)
+            val stream = oggStreamIds[index]
+            if (stream != 0) { val mixed = oggVolumes[index] * ambientVolume.coerceIn(0f, 1f); soundPool.setVolume(stream, mixed, mixed) }
+        }
+    }
+
+    fun setOggEnabled(index: Int, enabled: Boolean) {
+        if (index !in 0..3) return
+        synchronized(oggLock) {
+            oggEnabled[index] = enabled
+            if (enabled) {
+                if (oggLoaded[index]) startOggLocked(index)
+            } else {
+                val stream = oggStreamIds[index]
+                if (stream != 0) soundPool.stop(stream)
+                oggStreamIds[index] = 0
+            }
+        }
+    }
+
+    private fun startOggLocked(index: Int) {
+        val oldStream = oggStreamIds[index]
+        if (oldStream != 0) soundPool.stop(oldStream)
+        val mixed = oggVolumes[index] * ambientVolume.coerceIn(0f, 1f)
+        oggStreamIds[index] = soundPool.play(oggSoundIds[index], mixed, mixed, 1, -1, 1f)
+    }
+
     private val sampleRate = 44_100
     @Volatile private var running = false
     @Volatile private var holdCount = 0
     @Volatile var holdProgress = 0f
     /** Master level for all eighteen sound-playground pads. */
     @Volatile var ambientVolume = 0.58f
+        set(value) {
+            field = value.coerceIn(0f, 1f)
+            synchronized(oggLock) {
+                oggStreamIds.forEachIndexed { index, stream ->
+                    if (stream != 0) {
+                        val mixed = oggVolumes[index] * field
+                        soundPool.setVolume(stream, mixed, mixed)
+                    }
+                }
+            }
+        }
     @Volatile var hissVolume = 0.20f
     @Volatile var popVolume = 0.72f
     /** Bits 0..17: original twelve pads plus Window Rain, Bamboo Breeze, Paper Drift, Velvet Keys, Sugar Crinkle, Velvet Whispers. */
     @Volatile var enabledSoundMask: Int = 0
+        set(value) { field = value and 0x0F }
     @Volatile private var soundLayerVolumes = FloatArray(18) { 1f }
     fun soundLayerVolume(index: Int): Float = soundLayerVolumes.getOrElse(index) { 1f }
     fun setSoundLayerVolume(index: Int, value: Float) {
@@ -113,7 +189,7 @@ class AsmrAudioEngine {
                     phases[index] += 2.0 * PI * f * drift / sampleRate
                     val fundamental = sin(phases[index])
                     val overtone = sin(phases[index] * (if (index == 3) 2.003 else 1.5) + 0.35) * 0.20
-                    val sample = (fundamental + overtone) * padGain[index] * wobble * gates[index] * master
+                    val sample = (fundamental + overtone) * padGain[index] * wobble * gates[index] * master * healingVolumes[index]
                     left += sample; right += sample
                 }
 
@@ -400,5 +476,7 @@ class AsmrAudioEngine {
         thread = null
         track?.runCatching { pause(); flush(); release() }
         track = null
+        synchronized(oggLock) { oggStreamIds.forEach { if (it != 0) soundPool.stop(it) } }
+        soundPool.release()
     }
 }

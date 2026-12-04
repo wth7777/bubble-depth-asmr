@@ -74,11 +74,12 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         hideSystemUi()
-        audio = AsmrAudioEngine()
+        audio = AsmrAudioEngine(this)
         audio.ambientVolume = prefs.getFloat("ambient", 0.58f)
         audio.hissVolume = prefs.getFloat("air", 0.20f)
         audio.popVolume = prefs.getFloat("pop", 0.62f)
-        audio.enabledSoundMask = prefs.getInt("sound_mask", 0)
+        audio.enabledSoundMask = prefs.getInt("sound_mask", 0) and 0x0F
+        prefs.edit().putInt("sound_mask", audio.enabledSoundMask).apply()
         audio.start()
         setContent { StillwaterApp(audio, prefs) }
     }
@@ -116,9 +117,14 @@ private fun StillwaterApp(audio: AsmrAudioEngine, prefs: android.content.SharedP
         )
     }
     var waterUndercurrent by remember { mutableStateOf(prefs.getBoolean("water_undercurrent", false)) }
-    var showNewSoundLevels by remember { mutableStateOf(false) }
-    var newSoundLevels by remember { mutableStateOf((12..17).map { prefs.getFloat("sound_volume_$it", 0.78f) }) }
-    LaunchedEffect(Unit) { newSoundLevels.forEachIndexed { index, level -> audio.setSoundLayerVolume(index + 12, level) } }
+    val healingVolumes = remember { mutableStateListOf(*(0..3).map { prefs.getFloat("healing_volume_$it", 0.72f) }.toTypedArray()) }
+    val oggVolumes = remember { mutableStateListOf(*(0..3).map { prefs.getFloat("ogg_volume_$it", 0.72f) }.toTypedArray()) }
+    val oggEnabled = remember { mutableStateListOf(*(0..3).map { prefs.getBoolean("ogg_enabled_$it", false) }.toTypedArray()) }
+    LaunchedEffect(Unit) {
+        healingVolumes.forEachIndexed { index, level -> audio.setHealingVolume(index, level) }
+        oggVolumes.forEachIndexed { index, level -> audio.setOggVolume(index, level) }
+        oggEnabled.forEachIndexed { index, enabled -> audio.setOggEnabled(index, enabled) }
+    }
     BackHandler(enabled = playing || showSettings) {
         if (playing) playing = false else showSettings = false
     }
@@ -160,68 +166,52 @@ private fun StillwaterApp(audio: AsmrAudioEngine, prefs: android.content.SharedP
                             Text("BUILD YOUR MIX", color = Teal, fontSize = 9.sp, letterSpacing = 1.sp)
                         }
                         Text("Tap to switch each sound on. Combine as many as you like.", color = Mist.copy(alpha = .82f), fontSize = 11.sp)
-                        val pads = listOf(
+                        val healingPads = listOf(
                             Triple("174 Hz", "Low • grounding", 0),
                             Triple("285 Hz", "Soft • airy", 1),
                             Triple("432 Hz", "Warm • mellow", 2),
-                            Triple("528 Hz", "Bright • gentle", 3),
-                            Triple("GIDGET", "Textured • rhythmic scrape", 4),
-                            Triple("WIND CHIMES", "Slow • delicate", 5),
-                            Triple("HEAVY MACHINERY", "Deep • distant rumble", 6),
-                            Triple("SOOTHING BONGOS", "Warm • relaxed rhythm", 7),
-                            Triple("CHILL HI-HAT", "Airy • spacious ticks", 8),
-                            Triple("BINAURAL DRIFT", "180 / 186 Hz • headphones", 9),
-                            Triple("STEEL DRUM", "Warm • island melody", 10),
-                            Triple("PAD SYNTH", "Soft • floating chord", 11),
-                            Triple("WINDOW RAIN", "Fine drops • gentle glass taps", 12),
-                            Triple("BAMBOO BREEZE", "Leafy rustle • hollow ticks", 13),
-                            Triple("PAPER DRIFT", "Slow page turns • soft brushing", 14),
-                            Triple("VELVET KEYS", "Muted • rounded key taps", 15),
-                            Triple("SUGAR CRINKLE", "Fine wrapper crackle • soft pauses", 16),
-                            Triple("VELVET WHISPERS", "Breathy • wordless stereo air", 17)
+                            Triple("528 Hz", "Bright • gentle", 3)
                         )
-                        pads.chunked(2).forEach { pair ->
-                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                pair.forEach { pad ->
-                                    SoundPad(pad.first, pad.second, enabledSoundMask and (1 shl pad.third) != 0,
-                                        when (pad.third) {
-                                            0 -> Gold; 1 -> Teal; 2 -> Lavender; 3 -> Color(0xFF9BC7D8)
-                                            4 -> Gold; 5 -> Teal; 6 -> Color(0xFFD18F70); 7 -> Color(0xFFD9A878)
-                                            8 -> Color(0xFF9BC7D8); 9 -> Lavender
-                                            10 -> Color(0xFF75C9C1); 11 -> Color(0xFF9D9BEA)
-                                            12 -> Color(0xFF8FB9D2); 13 -> Color(0xFF91C5A8)
-                                            14 -> Color(0xFFD6B99A); 15 -> Color(0xFFB8B5D8)
-                                            16 -> Color(0xFFD5A7B5); else -> Color(0xFF9AB6C8)
-                                        },
-                                        Modifier.weight(1f)) {
-                                        audio.playUiClick()
-                                        enabledSoundMask = enabledSoundMask xor (1 shl pad.third)
-                                        audio.enabledSoundMask = enabledSoundMask
-                                        prefs.edit().putInt("sound_mask", enabledSoundMask).apply()
-                                    }
+                        Text("HEALING FREQUENCIES", color = Teal, fontSize = 9.sp, letterSpacing = 1.4.sp)
+                        healingPads.forEach { pad ->
+                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                SoundPad(pad.first, pad.second, enabledSoundMask and (1 shl pad.third) != 0,
+                                    listOf(Gold, Teal, Lavender, Color(0xFF9BC7D8))[pad.third], Modifier.fillMaxWidth()) {
+                                    audio.playUiClick()
+                                    enabledSoundMask = enabledSoundMask xor (1 shl pad.third)
+                                    audio.enabledSoundMask = enabledSoundMask
+                                    prefs.edit().putInt("sound_mask", enabledSoundMask).apply()
+                                }
+                                VolumeControl("${pad.first} volume", healingVolumes[pad.third], onPreview = audio::previewSlider) { level ->
+                                    healingVolumes[pad.third] = level
+                                    audio.setHealingVolume(pad.third, level)
+                                    prefs.edit().putFloat("healing_volume_${pad.third}", level).apply()
                                 }
                             }
                         }
-                        Text(
-                            if (showNewSoundLevels) "HIDE NEW SOUND LEVELS  ▴" else "FINE-TUNE THE SIX NEW SOUNDS  ▾",
-                            color = Teal, fontSize = 9.sp, letterSpacing = 1.1.sp,
-                            modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
-                                .topCenterIllumination(Teal).clickable { showNewSoundLevels = !showNewSoundLevels }
-                                .padding(vertical = 9.dp), textAlign = TextAlign.Center
-                        )
-                        AnimatedVisibility(showNewSoundLevels, enter = fadeIn(), exit = fadeOut()) {
-                            Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                                val newSoundNames = listOf("Window Rain", "Bamboo Breeze", "Paper Drift", "Velvet Keys", "Sugar Crinkle", "Velvet Whispers")
-                                newSoundNames.forEachIndexed { index, name ->
-                                    VolumeControl(name, newSoundLevels[index], onPreview = audio::previewSlider) { level ->
-                                        val updated = newSoundLevels.toMutableList().also { it[index] = level }
-                                        newSoundLevels = updated
-                                        audio.setSoundLayerVolume(index + 12, level)
-                                        prefs.edit().putFloat("sound_volume_${index + 12}", level).apply()
-                                    }
+                        Spacer(Modifier.height(4.dp))
+                        Text("YOUR SOUND LOOPS", color = Teal, fontSize = 9.sp, letterSpacing = 1.4.sp)
+                        val oggNames = listOf("Poolside", "Summer Love", "Sparkles", "Air Pass")
+                        val oggSubtitles = listOf("Relaxed poolside ambience", "Warm summer atmosphere", "Soft sparkling textures", "Airy passing movement")
+                        oggNames.forEachIndexed { index, name ->
+                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                SoundPad(name.uppercase(), oggSubtitles[index], oggEnabled[index],
+                                    listOf(Color(0xFF8FB9D2), Color(0xFFD6B99A), Color(0xFFD5A7B5), Color(0xFF9AB6C8))[index], Modifier.fillMaxWidth()) {
+                                    audio.playUiClick()
+                                    val next = !oggEnabled[index]
+                                    oggEnabled[index] = next
+                                    audio.setOggEnabled(index, next)
+                                    prefs.edit().putBoolean("ogg_enabled_$index", next).apply()
+                                }
+                                VolumeControl("$name volume", oggVolumes[index], onPreview = audio::previewSlider) { level ->
+                                    oggVolumes[index] = level
+                                    audio.setOggVolume(index, level)
+                                    prefs.edit().putFloat("ogg_volume_$index", level).apply()
                                 }
                             }
                         }
+                        Text("Each sound has its own on/off control and saved volume.", color = Mist.copy(alpha = .72f), fontSize = 10.sp)
+
                     }
                     GlassPanel {
                         Text("BUBBLE SIZE", color = Gold, fontSize = 11.sp, letterSpacing = 2.sp, fontWeight = FontWeight.SemiBold)
