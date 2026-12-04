@@ -117,6 +117,8 @@ private fun StillwaterApp(audio: AsmrAudioEngine, prefs: android.content.SharedP
         )
     }
     var waterUndercurrent by remember { mutableStateOf(prefs.getBoolean("water_undercurrent", false)) }
+    var selectedDrift by remember { mutableStateOf("bubble") }
+    var sandView by remember { mutableStateOf<SandDriftView?>(null) }
     val healingVolumes = remember { mutableStateListOf(*(0..3).map { prefs.getFloat("healing_volume_$it", 0.72f) }.toTypedArray()) }
     val oggVolumes = remember { mutableStateListOf(*(0..3).map { prefs.getFloat("ogg_volume_$it", 0.72f) }.toTypedArray()) }
     val oggEnabled = remember { mutableStateListOf(*(0..3).map { prefs.getBoolean("ogg_enabled_$it", false) }.toTypedArray()) }
@@ -133,7 +135,19 @@ private fun StillwaterApp(audio: AsmrAudioEngine, prefs: android.content.SharedP
         onPrimary = Night, onBackground = Pearl, onSurface = Pearl
     )) {
         Box(Modifier.fillMaxSize().background(Night)) {
-            if (playing) {
+            if (playing && selectedDrift == "sand") {
+                AndroidView(
+                    modifier = Modifier.fillMaxSize(),
+                    factory = { context -> SandDriftView(context).also { sandView = it } },
+                    update = { view -> if (sandView !== view) sandView = view }
+                )
+                Box(Modifier.fillMaxWidth().padding(16.dp), contentAlignment = Alignment.TopStart) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        GlassButton("‹  MENU") { playing = false; sandView = null }
+                        GlassButton("SMOOTH SAND") { sandView?.resetSurface() }
+                    }
+                }
+            } else if (playing) {
                 AndroidView(
                     modifier = Modifier.fillMaxSize(),
                     factory = { BubbleFieldView(it, audio).apply {
@@ -156,9 +170,20 @@ private fun StillwaterApp(audio: AsmrAudioEngine, prefs: android.content.SharedP
                     Text("B U B B L E   A S M R", color = Gold, fontSize = 12.sp, letterSpacing = 4.sp)
                     Text("A quieter place to drift away.", color = Mist, fontSize = 14.sp)
                     Spacer(Modifier.height(14.dp))
-                    PlayOrb { audio.playUiClick(); playing = true }
+                    PlayOrb { audio.playUiClick(); playing = true; selectedDrift = "bubble" }
                     Text("ENTER THE BUBBLE GARDEN", color = Mist.copy(alpha = .78f), fontSize = 10.sp, letterSpacing = 2.sp)
                     Spacer(Modifier.height(6.dp))
+                    GlassPanel {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text("DRIFT MODE", color = Gold, fontSize = 11.sp, letterSpacing = 2.sp, fontWeight = FontWeight.SemiBold)
+                            Spacer(Modifier.weight(1f))
+                            Text("CHOOSE A SURFACE", color = Teal, fontSize = 9.sp, letterSpacing = 1.sp)
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            GlassButton("BUBBLE DRIFT") { selectedDrift = "bubble"; playing = true }
+                            GlassButton("SAND DRIFT") { selectedDrift = "sand"; playing = true }
+                        }
+                    }
                     GlassPanel {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text("SOUND PLAYGROUND", color = Gold, fontSize = 11.sp, letterSpacing = 2.sp, fontWeight = FontWeight.SemiBold)
