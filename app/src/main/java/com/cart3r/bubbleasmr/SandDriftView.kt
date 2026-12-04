@@ -12,52 +12,73 @@ import kotlin.math.exp
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sqrt
-import java.util.Random
 
 /**
- * Stillwater Sand Drift — soft-clay beach surface.
- *
- * A low-resolution deformable height field is shaded into a bitmap and enlarged by the GPU.
- * Finger input continuously displaces the surface; the center sinks while a soft berm is
- * displaced around the contact. Two-finger input shapes the shared area between the fingers.
- * This is intentionally self-contained and does not touch BubbleFieldView or audio state.
+ * Stillwater Sand Drift — multi-pointer soft-clay sculpting surface.
+ * Each active pointer owns an independent sculpting trail. A shared multi-finger
+ * gesture additionally gathers/spreads the material around the fingers' centroid.
  */
 class SandDriftView(context: Context) : View(context) {
-    private val gridW = 180
-    private val gridH = 300
+    private data class Point(var x: Float, var y: Float)
+
+    private val gridW = 192
+    private val gridH = 320
     private val heights = FloatArray(gridW * gridH)
     private val pixels = IntArray(gridW * gridH)
     private val texture = FloatArray(gridW * gridH)
     private val bitmap = Bitmap.createBitmap(gridW, gridH, Bitmap.Config.ARGB_8888)
     private val bitmapPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
     private val dst = Rect()
-    private val random = Random(74118L)
-    private var lastCx = Float.NaN
-    private var lastCy = Float.NaN
-    private var lastDistance = 0f
-    private var activePointers = 0
+    private val lastByPointer = HashMap<Int, Point>()
+
+    private var previousPinchDistance = Float.NaN
+    private var previousCenter = Point(Float.NaN, Float.NaN)
     private var needsRender = true
+    private var sandSoundEnabled = true
+    private val sandAudio = SandDriftAudioEngine()
 
     init {
-        isClickable = true
-        isFocusable = true
-        for (i in texture.indices) texture[i] = (random.nextFloat() - .5f) * .10f
+        // No pressed/focus drawable: the surface must not display a touch rectangle or ripple.
+        isClickable = false
+        isFocusable = false
+        isFocusableInTouchMode = false
+        isHapticFeedbackEnabled = false
+        background = null
+        foreground = null
+        setWillNotDraw(false)
+        seedTexture()
         resetSurface()
     }
 
-    /** Return the sand to a smooth, lightly rippled beach. */
+    private fun seedTexture() {
+        var seed = 0x51A7D12
+        for (i in texture.indices) {
+            seed = seed * 1664525 + 1013904223
+            texture[i] = (((seed ushr 8) and 0xFFFF) / 65535f - .5f) * .075f
+        }
+    }
+
+    /** Reset to a softly rippled, untouched beach. */
     fun resetSurface() {
         for (y in 0 until gridH) {
+            val v = y.toFloat() / (gridH - 1)
             for (x in 0 until gridW) {
-                val u = x.toFloat() / gridW
-                val v = y.toFloat() / gridH
-                val broad = kotlin.math.sin(v * 10.0 + u * 2.1).toFloat() * .012f
-                val fine = kotlin.math.sin(u * 21.0 + v * 8.0).toFloat() * .004f
+                val u = x.toFloat() / (gridW - 1)
+                val broad = kotlin.math.sin(v * 8.5 + u * 1.7).toFloat() * .010f
+                val fine = kotlin.math.sin(u * 19.0 + v * 7.0).toFloat() * .003f
                 heights[y * gridW + x] = broad + fine
             }
         }
         needsRender = true
         invalidate()
+    }
+
+    /** Crabs can connect this to the app's master sound mix. */
+    fun setSandSoundVolume(volume: Float) = sandAudio.setVolume(volume)
+
+    fun setSandSoundEnabled(enabled: Boolean) {
+        sandSoundEnabled = enabled
+        if (!enabled) sandAudio.stopImmediately()
     }
 
     override fun onDraw(canvas: Canvas) {
@@ -69,7 +90,8 @@ class SandDriftView(context: Context) : View(context) {
     }
 
     private fun renderSurface() {
-        // Warm, fine-grained sand with a low grazing light from the upper-left.
+        // A lower height exposes darker, damp compacted sand. Concave areas receive
+        // extra ambient occlusion, while raised lips catch a warm grazing highlight.
         for (y in 0 until gridH) {
             val ym = max(0, y - 1)
             val yp = min(gridH - 1, y + 1)
@@ -78,17 +100,29 @@ class SandDriftView(context: Context) : View(context) {
                 val xp = min(gridW - 1, x + 1)
                 val i = y * gridW + x
                 val h = heights[i]
-                val dx = (heights[y * gridW + xp] - heights[y * gridW + xm]) * 8.0f
-                val dy = (heights[yp * gridW + x] - heights[ym * gridW + x]) * 8.0f
-                val light = (0.90f - dx * .78f - dy * .48f + h * .12f).coerceIn(.52f, 1.28f)
-                val grain = texture[i] + ((x * 17 + y * 31) % 7) * .002f
-                val damp = (0.5f + h * 2.4f).coerceIn(0f, 1f)
-                val r0 = 203f - damp * 17f + grain * 90f
-                val g0 = 166f - damp * 25f + grain * 75f
-                val b0 = 111f - damp * 21f + grain * 48f
-                val r = (r0 * light).toInt().coerceIn(0, 255)
-                val g = (g0 * light).toInt().coerceIn(0, 255)
-                val b = (b0 * light).toInt().coerceIn(0, 255)
+                val left = heights[y * gridW + xm]
+                val right = heights[y * gridW + xp]
+                val up = heights[ym * gridW + x]
+                val down = heights[yp * gridW + x]
+                val dx = (right - left) * 10.5f
+                val dy = (down - up) * 10.5f
+                val slope = sqrt(dx * dx + dy * dy)
+                val laplacian = left + right + up + down - 4f * h
+                val light = (.94f - dx * .66f - dy * .78f).coerceIn(.48f, 1.32f)
+                val damp = ((-.018f - h) / .19f).coerceIn(0f, 1f)
+                val cavity = (laplacian * -5.5f).coerceIn(0f, .34f)
+                val ridge = (h / .20f).coerceIn(0f, 1f)
+                val grain = texture[i] + ((x * 17 + y * 31) % 11) * .0011f
+
+                // Dry top is honey-gold; compressed lower sand is visibly deeper brown.
+                val baseR = 211f - damp * 62f + ridge * 5f + grain * 78f
+                val baseG = 174f - damp * 82f + ridge * 4f + grain * 63f
+                val baseB = 119f - damp * 72f + ridge * 2f + grain * 42f
+                val ao = (1f - cavity).coerceIn(.62f, 1f)
+                val edgeShade = (1f - (slope * .055f).coerceIn(0f, .18f))
+                val r = (baseR * light * ao * edgeShade).toInt().coerceIn(0, 255)
+                val g = (baseG * light * ao * edgeShade).toInt().coerceIn(0, 255)
+                val b = (baseB * light * ao * edgeShade).toInt().coerceIn(0, 255)
                 pixels[i] = (0xFF shl 24) or (r shl 16) or (g shl 8) or b
             }
         }
@@ -99,103 +133,198 @@ class SandDriftView(context: Context) : View(context) {
     override fun onTouchEvent(event: MotionEvent): Boolean {
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> {
-                activePointers = event.pointerCount
-                if (event.pointerCount == 1) {
-                    lastCx = event.getX(0) / width.coerceAtLeast(1) * gridW
-                    lastCy = event.getY(0) / height.coerceAtLeast(1) * gridH
-                    sculpt(lastCx, lastCy, 0f, 0f, .075f)
-                } else if (event.pointerCount >= 2) {
-                    val cx = (event.getX(0) + event.getX(1)) * .5f / width.coerceAtLeast(1) * gridW
-                    val cy = (event.getY(0) + event.getY(1)) * .5f / height.coerceAtLeast(1) * gridH
-                    lastCx = cx; lastCy = cy
-                    lastDistance = pointerDistance(event)
-                    sculpt(cx, cy, 0f, 0f, .045f)
-                }
+                val index = event.actionIndex
+                val id = event.getPointerId(index)
+                val p = toGrid(event.getX(index), event.getY(index))
+                lastByPointer[id] = Point(p.x, p.y)
+                sculptPress(p.x, p.y, event.getPressure(index).coerceIn(.35f, 1.2f))
+                resetPinchBaseline(event)
+                updateSandSound(.22f)
                 invalidate()
                 return true
             }
+
             MotionEvent.ACTION_MOVE -> {
-                if (event.pointerCount >= 2) {
-                    val cx = (event.getX(0) + event.getX(1)) * .5f / width.coerceAtLeast(1) * gridW
-                    val cy = (event.getY(0) + event.getY(1)) * .5f / height.coerceAtLeast(1) * gridH
-                    val distance = pointerDistance(event)
-                    val delta = (lastDistance - distance) / min(width, height).coerceAtLeast(1) * 2.2f
-                    // Pinch inward gathers sand into a rounded raised form; spread outward presses it down.
-                    sculpt(cx, cy, 0f, 0f, (delta * .65f).coerceIn(-.055f, .055f))
-                    if (!lastCx.isNaN()) sculpt(cx, cy, cx - lastCx, cy - lastCy, .018f)
-                    lastCx = cx; lastCy = cy; lastDistance = distance
-                } else if (event.pointerCount == 1) {
-                    val x = event.getX(0) / width.coerceAtLeast(1) * gridW
-                    val y = event.getY(0) / height.coerceAtLeast(1) * gridH
-                    val dx = if (lastCx.isNaN()) 0f else x - lastCx
-                    val dy = if (lastCy.isNaN()) 0f else y - lastCy
-                    val travel = sqrt(dx * dx + dy * dy)
-                    val steps = max(1, (travel / 2.2f).toInt())
+                var totalTravel = 0f
+                // Crucial: process EVERY pointer ID, not just index 0 / index 1.
+                for (index in 0 until event.pointerCount) {
+                    val id = event.getPointerId(index)
+                    val current = toGrid(event.getX(index), event.getY(index))
+                    val previous = lastByPointer[id]
+                    if (previous == null) {
+                        lastByPointer[id] = Point(current.x, current.y)
+                        sculptPress(current.x, current.y, event.getPressure(index).coerceIn(.35f, 1.2f))
+                        continue
+                    }
+                    val dx = current.x - previous.x
+                    val dy = current.y - previous.y
+                    val distance = sqrt(dx * dx + dy * dy)
+                    totalTravel += distance
+                    val steps = max(1, (distance / 1.7f).toInt())
                     for (step in 1..steps) {
                         val t = step.toFloat() / steps
-                        sculpt(lastCx + dx * t, lastCy + dy * t, dx, dy, .0f)
+                        val x = previous.x + dx * t
+                        val y = previous.y + dy * t
+                        sculptDrag(x, y, dx, dy, event.getPressure(index).coerceIn(.35f, 1.2f))
                     }
-                    lastCx = x; lastCy = y
+                    previous.x = current.x
+                    previous.y = current.y
                 }
+
+                // With two or more fingers, changing their average spread gathers or
+                // compresses a broad patch of sand around the live centroid.
+                if (event.pointerCount >= 2) applyMultiTouchShape(event)
+                val intensity = (.18f + totalTravel / max(1f, event.pointerCount * 8f)).coerceIn(.18f, .72f)
+                updateSandSound(intensity)
                 needsRender = true
                 invalidate()
                 return true
             }
+
             MotionEvent.ACTION_POINTER_UP -> {
-                // Continue seamlessly with the remaining finger instead of dropping the gesture.
-                val remaining = if (event.actionIndex == 0) 1 else 0
-                if (event.pointerCount > 1) {
-                    lastCx = event.getX(remaining) / width.coerceAtLeast(1) * gridW
-                    lastCy = event.getY(remaining) / height.coerceAtLeast(1) * gridH
-                }
-                activePointers = 1
+                val liftedId = event.getPointerId(event.actionIndex)
+                lastByPointer.remove(liftedId)
+                // Keep the other pointers' last positions intact so all remaining
+                // fingers continue their own paths without a jump or lost capture.
+                resetPinchBaseline(event, ignoreIndex = event.actionIndex)
+                if (lastByPointer.isEmpty()) stopSandSound() else updateSandSound(.2f)
                 return true
             }
+
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                activePointers = 0
-                lastCx = Float.NaN; lastCy = Float.NaN; lastDistance = 0f
-                performClick()
+                lastByPointer.clear()
+                previousPinchDistance = Float.NaN
+                previousCenter = Point(Float.NaN, Float.NaN)
+                stopSandSound()
+                needsRender = true
+                invalidate()
                 return true
             }
         }
         return true
     }
 
-    override fun performClick(): Boolean {
-        super.performClick()
-        return true
+    private fun toGrid(x: Float, y: Float): Point = Point(
+        x / width.coerceAtLeast(1) * (gridW - 1),
+        y / height.coerceAtLeast(1) * (gridH - 1)
+    )
+
+    private fun resetPinchBaseline(event: MotionEvent, ignoreIndex: Int = -1) {
+        var count = 0
+        var sx = 0f
+        var sy = 0f
+        val points = ArrayList<Point>(event.pointerCount)
+        for (i in 0 until event.pointerCount) {
+            if (i == ignoreIndex) continue
+            val p = toGrid(event.getX(i), event.getY(i))
+            points.add(p); sx += p.x; sy += p.y; count++
+        }
+        if (count >= 2) {
+            val cx = sx / count
+            val cy = sy / count
+            var sum = 0f
+            for (p in points) {
+                val dx = p.x - cx; val dy = p.y - cy
+                sum += sqrt(dx * dx + dy * dy)
+            }
+            previousPinchDistance = sum / count
+            previousCenter = Point(cx, cy)
+        } else {
+            previousPinchDistance = Float.NaN
+            previousCenter = Point(Float.NaN, Float.NaN)
+        }
     }
 
-    private fun pointerDistance(e: MotionEvent): Float {
-        val dx = e.getX(0) - e.getX(1)
-        val dy = e.getY(0) - e.getY(1)
-        return sqrt(dx * dx + dy * dy)
+    private fun applyMultiTouchShape(event: MotionEvent) {
+        val points = ArrayList<Point>(event.pointerCount)
+        var sx = 0f; var sy = 0f
+        for (i in 0 until event.pointerCount) {
+            val p = toGrid(event.getX(i), event.getY(i))
+            points.add(p); sx += p.x; sy += p.y
+        }
+        val cx = sx / points.size
+        val cy = sy / points.size
+        var sum = 0f
+        for (p in points) {
+            val dx = p.x - cx; val dy = p.y - cy
+            sum += sqrt(dx * dx + dy * dy)
+        }
+        val spread = sum / points.size
+        if (!previousPinchDistance.isNaN()) {
+            val delta = (previousPinchDistance - spread).coerceIn(-3.5f, 3.5f)
+            if (abs(delta) > .015f) sculptGather(cx, cy, delta * .018f)
+        }
+        previousPinchDistance = spread
+        previousCenter = Point(cx, cy)
     }
 
-    /** Gaussian displacement with a shallow crater and a broader displaced berm. */
-    private fun sculpt(cx: Float, cy: Float, dragX: Float, dragY: Float, pinchDelta: Float) {
-        val radius = 18f
-        val x0 = max(0, (cx - radius * 2.6f).toInt())
-        val x1 = min(gridW - 1, (cx + radius * 2.6f).toInt())
-        val y0 = max(0, (cy - radius * 2.6f).toInt())
-        val y1 = min(gridH - 1, (cy + radius * 2.6f).toInt())
-        val dragLen = sqrt(dragX * dragX + dragY * dragY).coerceAtLeast(.001f)
-        val nx = dragX / dragLen
-        val ny = dragY / dragLen
+    private fun sculptPress(cx: Float, cy: Float, pressure: Float) {
+        sculptBrush(cx, cy, 0f, 0f, pressure, .052f)
+    }
+
+    private fun sculptDrag(cx: Float, cy: Float, dx: Float, dy: Float, pressure: Float) {
+        sculptBrush(cx, cy, dx, dy, pressure, .026f)
+    }
+
+    /** Soft indentation plus a broad, rounded berm displaced around and behind the finger. */
+    private fun sculptBrush(cx: Float, cy: Float, dragX: Float, dragY: Float, pressure: Float, strength: Float) {
+        val radius = 13.5f
+        val reach = radius * 2.35f
+        val x0 = max(0, (cx - reach).toInt())
+        val x1 = min(gridW - 1, (cx + reach).toInt())
+        val y0 = max(0, (cy - reach).toInt())
+        val y1 = min(gridH - 1, (cy + reach).toInt())
+        val len = sqrt(dragX * dragX + dragY * dragY)
+        val nx = if (len > .02f) dragX / len else 0f
+        val ny = if (len > .02f) dragY / len else 0f
+        val force = pressure.coerceIn(.35f, 1.2f)
         for (y in y0..y1) for (x in x0..x1) {
-            val dx = x - cx
-            val dy = y - cy
+            val dx = x - cx; val dy = y - cy
             val d2 = dx * dx + dy * dy
             val dist = sqrt(d2)
             val core = exp((-d2 / (2f * radius * radius)).toDouble()).toFloat()
-            val bermDist = dist - radius * 1.15f
-            val berm = exp(-(bermDist * bermDist / (2f * 8f * 8f)).toDouble()).toFloat()
-            val directional = if (dragLen > .01f) (1f + ((dx * nx + dy * ny) / (dist + 1f)).coerceIn(-1f, 1f) * .38f) else 1f
+            val ringD = dist - radius * 1.22f
+            val ring = exp(-(ringD * ringD / (2f * 7.5f * 7.5f)).toDouble()).toFloat()
+            val trailing = if (len > .02f) {
+                val tx = dx + nx * radius * .72f
+                val ty = dy + ny * radius * .72f
+                exp(-((tx * tx + ty * ty) / (2f * 8.5f * 8.5f)).toDouble()).toFloat()
+            } else 0f
             val i = y * gridW + x
-            // Normal one-finger press makes a soft bowl and rolls displaced material into a lip.
-            val displacement = (-.090f * core + .052f * berm * directional) + pinchDelta * core * 2.4f
-            heights[i] = (heights[i] + displacement).coerceIn(-.48f, .62f)
+            val delta = (-strength * .58f * core + strength * .42f * ring + strength * .72f * trailing) * force
+            heights[i] = (heights[i] + delta).coerceIn(-.58f, .66f)
         }
         needsRender = true
+    }
+
+    /** Pinch inward gathers material into a soft mound; spreading compresses it outward. */
+    private fun sculptGather(cx: Float, cy: Float, amount: Float) {
+        val radius = 31f
+        val x0 = max(0, (cx - radius * 2.2f).toInt())
+        val x1 = min(gridW - 1, (cx + radius * 2.2f).toInt())
+        val y0 = max(0, (cy - radius * 2.2f).toInt())
+        val y1 = min(gridH - 1, (cy + radius * 2.2f).toInt())
+        for (y in y0..y1) for (x in x0..x1) {
+            val dx = x - cx; val dy = y - cy
+            val d2 = dx * dx + dy * dy
+            val center = exp((-d2 / (2f * radius * radius)).toDouble()).toFloat()
+            val outer = exp(-((sqrt(d2) - radius * 1.55f).let { it * it } / (2f * 12f * 12f)).toDouble()).toFloat()
+            val i = y * gridW + x
+            heights[i] = (heights[i] + amount * (center - outer * .55f)).coerceIn(-.58f, .66f)
+        }
+        needsRender = true
+    }
+
+    private fun updateSandSound(intensity: Float) {
+        if (sandSoundEnabled) sandAudio.startOrUpdate(intensity)
+    }
+
+    private fun stopSandSound() {
+        sandAudio.fadeOut()
+    }
+
+    override fun onDetachedFromWindow() {
+        sandAudio.release()
+        super.onDetachedFromWindow()
     }
 }

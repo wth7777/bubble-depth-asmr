@@ -119,6 +119,8 @@ private fun StillwaterApp(audio: AsmrAudioEngine, prefs: android.content.SharedP
     var waterUndercurrent by remember { mutableStateOf(prefs.getBoolean("water_undercurrent", false)) }
     var selectedDrift by remember { mutableStateOf("bubble") }
     var sandView by remember { mutableStateOf<SandDriftView?>(null) }
+    var sandSoundEnabled by remember { mutableStateOf(prefs.getBoolean("sand_sound_enabled", true)) }
+    var sandSoundVolume by remember { mutableStateOf(prefs.getFloat("sand_sound_volume", 0.32f)) }
     val healingVolumes = remember { mutableStateListOf(*(0..3).map { prefs.getFloat("healing_volume_$it", 0.72f) }.toTypedArray()) }
     val oggVolumes = remember { mutableStateListOf(*(0..3).map { prefs.getFloat("ogg_volume_$it", 0.72f) }.toTypedArray()) }
     val oggEnabled = remember { mutableStateListOf(*(0..3).map { prefs.getBoolean("ogg_enabled_$it", false) }.toTypedArray()) }
@@ -138,13 +140,36 @@ private fun StillwaterApp(audio: AsmrAudioEngine, prefs: android.content.SharedP
             if (playing && selectedDrift == "sand") {
                 AndroidView(
                     modifier = Modifier.fillMaxSize(),
-                    factory = { context -> SandDriftView(context).also { sandView = it } },
-                    update = { view -> if (sandView !== view) sandView = view }
+                    factory = { context -> SandDriftView(context).also { view ->
+                        sandView = view
+                        view.setSandSoundEnabled(sandSoundEnabled)
+                        view.setSandSoundVolume(sandSoundVolume * ambientVolume.coerceIn(0f, 1f))
+                    } },
+                    update = { view ->
+                        if (sandView !== view) sandView = view
+                        view.setSandSoundEnabled(sandSoundEnabled)
+                        view.setSandSoundVolume(sandSoundVolume * ambientVolume.coerceIn(0f, 1f))
+                    }
                 )
                 Box(Modifier.fillMaxWidth().padding(16.dp), contentAlignment = Alignment.TopStart) {
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         GlassButton("‹  MENU") { playing = false; sandView = null }
                         GlassButton("SMOOTH SAND") { sandView?.resetSurface() }
+                        GlassButton(if (sandSoundEnabled) "SAND SOUND: ON" else "SAND SOUND: OFF") {
+                            audio.playUiClick()
+                            sandSoundEnabled = !sandSoundEnabled
+                            sandView?.setSandSoundEnabled(sandSoundEnabled)
+                            prefs.edit().putBoolean("sand_sound_enabled", sandSoundEnabled).apply()
+                        }
+                    }
+                    VolumeControl("Sand Sound Volume", sandSoundVolume, onPreview = { level, touching ->
+                        sandSoundVolume = level
+                        sandView?.setSandSoundEnabled(true)
+                        sandView?.setSandSoundVolume(level * ambientVolume.coerceIn(0f, 1f))
+                    }) { level ->
+                        sandSoundVolume = level
+                        sandView?.setSandSoundVolume(level * ambientVolume.coerceIn(0f, 1f))
+                        prefs.edit().putFloat("sand_sound_volume", level).apply()
                     }
                 }
             } else if (playing) {
