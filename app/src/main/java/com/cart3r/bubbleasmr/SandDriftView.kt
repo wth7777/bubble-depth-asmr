@@ -372,7 +372,7 @@ class SandDriftView(context: Context) : View(context) {
     }
 
     private fun sculptDrag(cx: Float, cy: Float, dx: Float, dy: Float, pressure: Float) {
-        sculptBrush(cx, cy, dx, dy, pressure, .026f)
+        sculptBrush(cx, cy, dx, dy, pressure, .021f)
     }
 
     /** Soft indentation plus a broad, rounded berm displaced around and behind the finger. */
@@ -402,7 +402,7 @@ class SandDriftView(context: Context) : View(context) {
             val i = y * gridW + x
             val delta = (-strength * .58f * core + strength * .42f * ring + strength * .72f * trailing) * force
             heights[i] = (heights[i] + delta).coerceIn(-.82f, .66f)
-            if (delta < 0f) excavation[i] = (excavation[i] + (-delta * 5.2f)).coerceIn(0f, 1f)
+            if (delta < 0f) excavation[i] = (excavation[i] + (-delta * 4.6f)).coerceIn(0f, 1f)
             else if (delta > 0f) excavation[i] = (excavation[i] - delta * .10f).coerceAtLeast(0f)
         }
         needsRender = true

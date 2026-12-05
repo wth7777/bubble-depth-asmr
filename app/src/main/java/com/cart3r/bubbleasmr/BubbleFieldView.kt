@@ -226,16 +226,20 @@ class BubbleFieldView(context: Context, private var audio: AsmrAudioEngine) : Vi
             // than bobbing in lockstep.
             val nx = b.x / width.coerceAtLeast(1).toFloat()
             val ny = b.y / height.coerceAtLeast(1).toFloat()
-            val waterPhase = (nx * 1.30f + ny * 0.22f - elapsed * 0.115f) * (2f * PI.toFloat()) + b.phase * 0.035f
+            // A diagonal crest travels from the lower-left toward the upper-right.
+            // The phase gradient points up/right; the time term advances it ~17% faster
+            // than the previous horizontal current. Reduced lift and pulse soften motion.
+            val waterPhase = ((nx * 1.15f - ny * 1.15f) - elapsed * 0.135f) *
+                (2f * PI.toFloat()) + b.phase * 0.025f
             val waterPrimary = if (waterUndercurrentEnabled) sin(waterPhase) else 0f
             val waterSecondary = if (waterUndercurrentEnabled) {
-                sin(waterPhase * 0.57f + ny * 1.8f - elapsed * 0.035f) * 0.22f
+                sin(waterPhase * 0.57f + ny * 1.8f - elapsed * 0.035f) * 0.14f
             } else 0f
-            val waterLift = (waterPrimary * 0.27f + waterSecondary * 0.075f) * spacing
-            val waterDrift = if (waterUndercurrentEnabled) cos(waterPhase) * spacing * 0.105f else 0f
+            val waterLift = (waterPrimary * 0.21f + waterSecondary * 0.045f) * spacing
+            val waterDrift = if (waterUndercurrentEnabled) cos(waterPhase) * spacing * 0.075f else 0f
             val waveCrest = ((waterPrimary + 1f) * 0.5f).coerceIn(0f, 1f)
             val pulse = 1f + sin(elapsed * 0.48f + b.phase).toFloat() * 0.012f +
-                if (waterUndercurrentEnabled) waveCrest * 0.032f else 0f
+                if (waterUndercurrentEnabled) waveCrest * 0.022f else 0f
             val reveal = if (b.revealStartNs == 0L) 1f else ((now - b.revealStartNs) / 520_000_000f).coerceIn(0f, 1f)
             val baseX = b.x + sway
             val baseY = b.y + bob

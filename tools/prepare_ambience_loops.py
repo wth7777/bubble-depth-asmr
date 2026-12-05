@@ -18,6 +18,8 @@ TRACKS = (
     "industrial.ogg",
     "engine_room.ogg",
     "lofi.ogg",
+    "summer_love.ogg",
+    "air_pass.ogg",
 )
 CROSSFADE_SECONDS = 0.060
 
@@ -110,7 +112,7 @@ def main() -> int:
             state_path.write_text(json.dumps(state, indent=2, sort_keys=True) + "\n")
             print(f"OK {name}: {duration:.3f}s -> {new_duration:.3f}s; {fade*1000:.0f}ms circular crossfade")
 
-    print("All five ambience loops are prepared. Original filenames and Android resource IDs are unchanged.")
+    print("All seven ambience loops are prepared. Original filenames and Android resource IDs are unchanged.")
     return 0
 
 

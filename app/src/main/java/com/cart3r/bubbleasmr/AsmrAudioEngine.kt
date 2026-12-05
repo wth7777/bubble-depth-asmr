@@ -18,7 +18,8 @@ import kotlin.math.tanh
 class AsmrAudioEngine(context: Context) {
     private val appContext = context.applicationContext
     private val ambientResourceNames = arrayOf(
-        "background_beat", "alien_engine_room", "industrial", "engine_room", "lofi"
+        "background_beat", "alien_engine_room", "industrial", "engine_room", "lofi",
+        "summer_love", "air_pass"
     )
     private data class AmbientLoop(
         var current: MediaPlayer? = null,
@@ -27,9 +28,9 @@ class AsmrAudioEngine(context: Context) {
         var nextPrepared: Boolean = false,
         var started: Boolean = false
     )
-    private val ambientLoops = Array(5) { AmbientLoop() }
-    private val ambientEnabled = BooleanArray(5)
-    private val ambientVolumes = FloatArray(5) { 0.72f }
+    private val ambientLoops = Array(7) { AmbientLoop() }
+    private val ambientEnabled = BooleanArray(7)
+    private val ambientVolumes = FloatArray(7) { 0.72f }
     private val ambientLock = Any()
     private val mediaAttributes = AudioAttributes.Builder()
         .setUsage(AudioAttributes.USAGE_MEDIA)
