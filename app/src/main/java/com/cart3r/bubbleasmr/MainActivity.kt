@@ -9,8 +9,6 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -76,7 +74,6 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         hideSystemUi()
-        migrateLegacyAmbiencePreferences()
         audio = AsmrAudioEngine(this)
         audio.ambientVolume = prefs.getFloat("ambient", 0.58f)
         audio.hissVolume = prefs.getFloat("air", 0.20f)
@@ -85,25 +82,6 @@ class MainActivity : ComponentActivity() {
         prefs.edit().putInt("sound_mask", audio.enabledSoundMask).apply()
         audio.start()
         setContent { StillwaterApp(audio, prefs) }
-    }
-
-    /** Preserve the user's old Summer Love and Air Pass switches/levels across the new seven-pad layout. */
-    private fun migrateLegacyAmbiencePreferences() {
-        if (prefs.getBoolean("ambience_preferences_migrated_v1233", false)) return
-        val edit = prefs.edit()
-        if (!prefs.contains("atmosphere_enabled_5") && prefs.contains("ogg_enabled_1")) {
-            edit.putBoolean("atmosphere_enabled_5", prefs.getBoolean("ogg_enabled_1", false))
-        }
-        if (!prefs.contains("atmosphere_enabled_6") && prefs.contains("ogg_enabled_3")) {
-            edit.putBoolean("atmosphere_enabled_6", prefs.getBoolean("ogg_enabled_3", false))
-        }
-        if (!prefs.contains("atmosphere_volume_5") && prefs.contains("ogg_volume_1")) {
-            edit.putFloat("atmosphere_volume_5", prefs.getFloat("ogg_volume_1", 0.72f))
-        }
-        if (!prefs.contains("atmosphere_volume_6") && prefs.contains("ogg_volume_3")) {
-            edit.putFloat("atmosphere_volume_6", prefs.getFloat("ogg_volume_3", 0.72f))
-        }
-        edit.putBoolean("ambience_preferences_migrated_v1233", true).apply()
     }
 
     private fun hideSystemUi() {
@@ -140,23 +118,18 @@ private fun StillwaterApp(audio: AsmrAudioEngine, prefs: android.content.SharedP
     }
     var waterUndercurrent by remember { mutableStateOf(prefs.getBoolean("water_undercurrent", false)) }
     var selectedDrift by remember { mutableStateOf(prefs.getString("selected_drift", "bubble") ?: "bubble") }
-    // The selected mode remains the launch target; this nullable value controls
-    // whether its settings accordion is currently expanded beneath the selectors.
-    var expandedDrift by remember { mutableStateOf<String?>(null) }
     var sandView by remember { mutableStateOf<SandDriftView?>(null) }
     var sandSiftVolume by remember { mutableStateOf(prefs.getFloat("sand_sift_volume", 0.72f)) }
     val healingVolumes = remember { mutableStateListOf(*(0..3).map { prefs.getFloat("healing_volume_$it", 0.72f) }.toTypedArray()) }
-    val oggVolumes = remember { mutableStateListOf(*(0..6).map { prefs.getFloat("atmosphere_volume_$it", 0.72f) }.toTypedArray()) }
-    val oggEnabled = remember { mutableStateListOf(*(0..6).map { prefs.getBoolean("atmosphere_enabled_$it", false) }.toTypedArray()) }
+    val oggVolumes = remember { mutableStateListOf(*(0..4).map { prefs.getFloat("atmosphere_volume_$it", 0.72f) }.toTypedArray()) }
+    val oggEnabled = remember { mutableStateListOf(*(0..4).map { prefs.getBoolean("atmosphere_enabled_$it", false) }.toTypedArray()) }
     LaunchedEffect(Unit) {
         healingVolumes.forEachIndexed { index, level -> audio.setHealingVolume(index, level) }
         oggVolumes.forEachIndexed { index, level -> audio.setOggVolume(index, level) }
         oggEnabled.forEachIndexed { index, enabled -> audio.setOggEnabled(index, enabled) }
     }
-    BackHandler(enabled = playing || showSettings || expandedDrift != null) {
-        if (playing) playing = false
-        else if (expandedDrift != null) expandedDrift = null
-        else showSettings = false
+    BackHandler(enabled = playing || showSettings) {
+        if (playing) playing = false else showSettings = false
     }
     MaterialTheme(colorScheme = darkColorScheme(
         primary = Gold, secondary = Teal, background = Night, surface = Color(0xFF172B3B),
@@ -216,27 +189,79 @@ private fun StillwaterApp(audio: AsmrAudioEngine, prefs: android.content.SharedP
                             Text("SELECT AN EXPERIENCE", color = Teal, fontSize = 9.sp, letterSpacing = 1.sp)
                         }
                         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            DriftModeChoice("BUBBLE DRIFT", expandedDrift == "bubble", Gold, Modifier.weight(1f)) {
+                            DriftModeChoice("BUBBLE DRIFT", selectedDrift == "bubble", Gold, Modifier.weight(1f)) {
                                 audio.playUiClick()
                                 selectedDrift = "bubble"
                                 prefs.edit().putString("selected_drift", "bubble").apply()
-                                expandedDrift = if (expandedDrift == "bubble") null else "bubble"
                             }
-                            DriftModeChoice("SAND DRIFT", expandedDrift == "sand", Teal, Modifier.weight(1f)) {
+                            DriftModeChoice("SAND DRIFT", selectedDrift == "sand", Teal, Modifier.weight(1f)) {
                                 audio.playUiClick()
                                 selectedDrift = "sand"
                                 prefs.edit().putString("selected_drift", "sand").apply()
-                                expandedDrift = if (expandedDrift == "sand") null else "sand"
                             }
                         }
                     }
-                    AnimatedVisibility(
-                        visible = expandedDrift != null,
-                        enter = expandVertically(expandFrom = Alignment.Top) + fadeIn(),
-                        exit = shrinkVertically(shrinkTowards = Alignment.Top) + fadeOut()
-                    ) {
-                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    if (expandedDrift == "bubble") {
+                    GlassPanel {
+                        Text("HEALING FREQUENCIES", color = Gold, fontSize = 11.sp, letterSpacing = 2.sp, fontWeight = FontWeight.SemiBold)
+                        Text("Soft tonal layers you can combine", color = Mist.copy(alpha = .82f), fontSize = 11.sp)
+                        val healingPads = listOf(
+                            Triple("174 Hz", "Low • grounding", 0),
+                            Triple("285 Hz", "Soft • airy", 1),
+                            Triple("432 Hz", "Warm • mellow", 2),
+                            Triple("528 Hz", "Bright • gentle", 3)
+                        )
+                        healingPads.forEach { pad ->
+                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                SoundPad(pad.first, pad.second, enabledSoundMask and (1 shl pad.third) != 0,
+                                    listOf(Gold, Teal, Lavender, Color(0xFF9BC7D8))[pad.third], Modifier.fillMaxWidth()) {
+                                    audio.playUiClick()
+                                    enabledSoundMask = enabledSoundMask xor (1 shl pad.third)
+                                    audio.enabledSoundMask = enabledSoundMask
+                                    prefs.edit().putInt("sound_mask", enabledSoundMask).apply()
+                                }
+                                VolumeControl("${pad.first} volume", healingVolumes[pad.third], onPreview = audio::previewSlider) { level ->
+                                    healingVolumes[pad.third] = level
+                                    audio.setHealingVolume(pad.third, level)
+                                    prefs.edit().putFloat("healing_volume_${pad.third}", level).apply()
+                                }
+                            }
+                        }
+                    }
+                    GlassPanel {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text("ATMOSPHERE SOUNDS", color = Gold, fontSize = 11.sp, letterSpacing = 2.sp, fontWeight = FontWeight.SemiBold)
+                            Spacer(Modifier.weight(1f))
+                            Text("FIVE AMBIENCES", color = Teal, fontSize = 9.sp, letterSpacing = 1.sp)
+                        }
+                        Text("Layer the spaces together. Each ambience has its own level.", color = Mist.copy(alpha = .82f), fontSize = 11.sp)
+                        val oggNames = listOf("Background Beat", "Alien Engine Room", "Industrial", "Engine Room", "LoFi")
+                        val oggSubtitles = listOf("Soft rhythmic atmosphere", "A distant living machine", "Low industrial texture", "Deep mechanical ambience", "Warm mellow drift")
+                        val oggTints = listOf(Color(0xFF8FB9D2), Teal, Color(0xFFD6B99A), Lavender, Color(0xFFD5A7B5))
+                        for (rowStart in oggNames.indices step 2) {
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.Top) {
+                                for (index in rowStart until minOf(rowStart + 2, oggNames.size)) {
+                                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                        SoundPad(oggNames[index].uppercase(), oggSubtitles[index], oggEnabled[index],
+                                            oggTints[index], Modifier.fillMaxWidth()) {
+                                            audio.playUiClick()
+                                            val next = !oggEnabled[index]
+                                            oggEnabled[index] = next
+                                            audio.setOggEnabled(index, next)
+                                            prefs.edit().putBoolean("atmosphere_enabled_$index", next).apply()
+                                        }
+                                        VolumeControl("${oggNames[index]} volume", oggVolumes[index], onPreview = audio::previewSlider,
+                                            modifier = if (index == 4) Modifier.padding(top = 4.dp) else Modifier) { level ->
+                                            oggVolumes[index] = level
+                                            audio.setOggVolume(index, level)
+                                            prefs.edit().putFloat("atmosphere_volume_$index", level).apply()
+                                        }
+                                    }
+                                }
+                                if (rowStart + 1 >= oggNames.size) Spacer(Modifier.weight(1f))
+                            }
+                        }
+                    }
+                    if (selectedDrift == "bubble") {
                         GlassPanel {
                             Text("BUBBLE SIZE", color = Gold, fontSize = 11.sp, letterSpacing = 2.sp, fontWeight = FontWeight.SemiBold)
                             Text("Choose the feel of your bubble garden", color = Mist.copy(alpha = .82f), fontSize = 11.sp)
@@ -322,7 +347,7 @@ private fun StillwaterApp(audio: AsmrAudioEngine, prefs: android.content.SharedP
                                 popVolume = it; audio.popVolume = it; prefs.edit().putFloat("pop", it).apply()
                             }
                         }
-                    } else if (expandedDrift == "sand") {
+                    } else {
                         GlassPanel {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Text("SAND SOUND CONTROLS", color = Gold, fontSize = 11.sp, letterSpacing = 2.sp, fontWeight = FontWeight.SemiBold)
@@ -338,72 +363,6 @@ private fun StillwaterApp(audio: AsmrAudioEngine, prefs: android.content.SharedP
                                 sandSiftVolume = it
                                 sandView?.setSandSoundVolume(sandSiftVolume * ambientVolume.coerceIn(0f, 1f))
                                 prefs.edit().putFloat("sand_sift_volume", it).apply()
-                            }
-                        }
-                    }
-                        }
-                    }
-                    GlassPanel {
-                        Text("HEALING FREQUENCIES", color = Gold, fontSize = 11.sp, letterSpacing = 2.sp, fontWeight = FontWeight.SemiBold)
-                        Text("Soft tonal layers you can combine", color = Mist.copy(alpha = .82f), fontSize = 11.sp)
-                        val healingPads = listOf(
-                            Triple("174 Hz", "Low • grounding", 0),
-                            Triple("285 Hz", "Soft • airy", 1),
-                            Triple("432 Hz", "Warm • mellow", 2),
-                            Triple("528 Hz", "Bright • gentle", 3)
-                        )
-                        for (rowStart in healingPads.indices step 2) {
-                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.Top) {
-                                for (index in rowStart until minOf(rowStart + 2, healingPads.size)) {
-                                    val pad = healingPads[index]
-                                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                                        SoundPad(pad.first, pad.second, enabledSoundMask and (1 shl pad.third) != 0,
-                                            listOf(Gold, Teal, Lavender, Color(0xFF9BC7D8))[pad.third], Modifier.fillMaxWidth().height(76.dp)) {
-                                            audio.playUiClick()
-                                            enabledSoundMask = enabledSoundMask xor (1 shl pad.third)
-                                            audio.enabledSoundMask = enabledSoundMask
-                                            prefs.edit().putInt("sound_mask", enabledSoundMask).apply()
-                                        }
-                                        VolumeControl("${pad.first} volume", healingVolumes[pad.third], onPreview = audio::previewSlider) { level ->
-                                            healingVolumes[pad.third] = level
-                                            audio.setHealingVolume(pad.third, level)
-                                            prefs.edit().putFloat("healing_volume_${pad.third}", level).apply()
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    GlassPanel {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text("ATMOSPHERE SOUNDS", color = Gold, fontSize = 11.sp, letterSpacing = 2.sp, fontWeight = FontWeight.SemiBold)
-                            Spacer(Modifier.weight(1f))
-                            Text("SEVEN AMBIENCES", color = Teal, fontSize = 9.sp, letterSpacing = 1.sp)
-                        }
-                        Text("Layer the spaces together. Each ambience has its own level.", color = Mist.copy(alpha = .82f), fontSize = 11.sp)
-                        val oggNames = listOf("Background Beat", "Alien Engine Room", "Industrial", "Engine Room", "LoFi", "Summer Love", "Air Pass")
-                        val oggSubtitles = listOf("Soft rhythmic atmosphere", "A distant living machine", "Low industrial texture", "Deep mechanical ambience", "Warm mellow drift", "Warm summer ambience", "Soft flowing air")
-                        val oggTints = listOf(Color(0xFF8FB9D2), Teal, Color(0xFFD6B99A), Lavender, Color(0xFFD5A7B5), Gold, Color(0xFF9BC7D8))
-                        for (rowStart in oggNames.indices step 3) {
-                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.Top) {
-                                for (index in rowStart until minOf(rowStart + 3, oggNames.size)) {
-                                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                                        SoundPad(oggNames[index].uppercase(), oggSubtitles[index], oggEnabled[index],
-                                            oggTints[index], Modifier.fillMaxWidth().height(76.dp)) {
-                                            audio.playUiClick()
-                                            val next = !oggEnabled[index]
-                                            oggEnabled[index] = next
-                                            audio.setOggEnabled(index, next)
-                                            prefs.edit().putBoolean("atmosphere_enabled_$index", next).apply()
-                                        }
-                                        VolumeControl("${oggNames[index]} volume", oggVolumes[index], onPreview = audio::previewSlider) { level ->
-                                            oggVolumes[index] = level
-                                            audio.setOggVolume(index, level)
-                                            prefs.edit().putFloat("atmosphere_volume_$index", level).apply()
-                                        }
-                                    }
-                                }
-                                repeat((rowStart + 3 - oggNames.size).coerceAtLeast(0)) { Spacer(Modifier.weight(1f)) }
                             }
                         }
                     }
@@ -494,13 +453,13 @@ private fun DriftModeChoice(label: String, selected: Boolean, tint: Color, modif
             .border(1.5.dp, if (selected) tint.copy(alpha = .95f) else Color(0x557FC4C2), RoundedCornerShape(18.dp))
             .topCenterIllumination(tint, enabled = selected)
             .clickable(interactionSource = interaction, indication = null, onClick = onClick)
-            .height(58.dp).padding(horizontal = 8.dp, vertical = 7.dp),
+            .padding(horizontal = 12.dp, vertical = 13.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(5.dp)
     ) {
-        Text(label, color = if (selected) Pearl else Mist, fontSize = 10.sp, letterSpacing = .5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
-        Text(if (selected) "● OPEN" else "TAP TO OPEN", color = if (selected) tint else Mist.copy(alpha = .55f), fontSize = 8.sp, letterSpacing = .7.sp, maxLines = 1)
-        Box(Modifier.fillMaxWidth().height(2.dp).clip(RoundedCornerShape(3.dp))
+        Text(label, color = if (selected) Pearl else Mist, fontSize = 11.sp, letterSpacing = .8.sp, fontWeight = FontWeight.SemiBold)
+        Text(if (selected) "● SELECTED" else "TAP TO SELECT", color = if (selected) tint else Mist.copy(alpha = .55f), fontSize = 9.sp, letterSpacing = 1.sp)
+        Box(Modifier.fillMaxWidth().height(3.dp).clip(RoundedCornerShape(3.dp))
             .background(if (selected) tint.copy(alpha = .08f) else Color.Transparent))
     }
 }
@@ -509,24 +468,24 @@ private fun DriftModeChoice(label: String, selected: Boolean, tint: Color, modif
 private fun SoundPad(title: String, subtitle: String, selected: Boolean, tint: Color, modifier: Modifier = Modifier, onClick: () -> Unit) {
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
-    val scale by animateFloatAsState(if (pressed) .965f else 1f, label = "soundPadPress")
+    val scale by animateFloatAsState(if (pressed) 0.965f else 1f, label = "soundPadPress")
     val surface = if (selected) Brush.radialGradient(
         colors = listOf(tint.copy(alpha = .42f), tint.copy(alpha = .18f), Color(0x1B02070D)),
-        center = Offset(0f, 0f), radius = 260f
+        center = Offset(0f, 0f),
+        radius = 420f
     ) else Brush.radialGradient(listOf(Color(0x220E1B28), Color(0x1B02070D)))
     Column(modifier.graphicsLayer { scaleX = scale; scaleY = scale }
-        .clip(RoundedCornerShape(14.dp)).background(surface)
-        .border(1.dp, if (selected) tint.copy(alpha = .72f) else Color(0x2AFFFFFF), RoundedCornerShape(14.dp))
+        .clip(RoundedCornerShape(17.dp)).background(surface)
+        .border(1.dp, if (selected) tint.copy(alpha = .72f) else Color(0x2AFFFFFF), RoundedCornerShape(17.dp))
         .topCenterIllumination(tint, enabled = selected)
         .clickable(interactionSource = interaction, indication = null, onClick = onClick)
-        .padding(horizontal = 5.dp, vertical = 7.dp),
-        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
-        Text(title, color = if (selected) Pearl else Mist, fontSize = 9.sp, fontWeight = FontWeight.SemiBold,
-            letterSpacing = .2.sp, textAlign = TextAlign.Center, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
-        Text(subtitle, color = Mist.copy(alpha = .72f), fontSize = 7.sp, textAlign = TextAlign.Center,
-            maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
-        Text(if (selected) "ON" else "OFF", color = if (selected) tint else Mist.copy(alpha = .48f),
-            fontSize = 7.sp, letterSpacing = .8.sp)
+        .padding(horizontal = 9.dp, vertical = 12.dp),
+        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(5.dp)) {
+        Text(title, color = if (selected) Pearl else Mist, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, letterSpacing = .8.sp)
+        Text(subtitle, color = Mist.copy(alpha = .72f), fontSize = 9.sp, textAlign = TextAlign.Center)
+        Text(if (selected) "PLAYING" else "TAP TO PLAY", color = if (selected) tint else Mist.copy(alpha = .48f), fontSize = 8.sp, letterSpacing = 1.sp)
+        Box(Modifier.fillMaxWidth().height(3.dp).clip(RoundedCornerShape(3.dp))
+            .background(if (selected) Brush.horizontalGradient(listOf(Color.Transparent, tint.copy(alpha = .9f), Color.Transparent)) else Brush.horizontalGradient(listOf(Color.Transparent, Color.Transparent))))
     }
 }
 
@@ -577,6 +536,7 @@ private fun VolumeControl(
     label: String,
     value: Float,
     onPreview: (Float, Boolean) -> Unit,
+    modifier: Modifier = Modifier,
     onChange: (Float) -> Unit
 ) {
     val interaction = remember { MutableInteractionSource() }
@@ -585,7 +545,7 @@ private fun VolumeControl(
         onPreview(if (dragging) value else 0f, dragging)
     }
     DisposableEffect(Unit) { onDispose { onPreview(0f, false) } }
-    Column(verticalArrangement=Arrangement.spacedBy(2.dp)) {
+    Column(modifier = modifier, verticalArrangement=Arrangement.spacedBy(2.dp)) {
         Row(verticalAlignment=Alignment.CenterVertically) {
             Text(label, color=Pearl, fontSize=12.sp)
             Spacer(Modifier.weight(1f))

@@ -218,31 +218,27 @@ class BubbleFieldView(context: Context, private var audio: AsmrAudioEngine) : Vi
             // Subtle independent idle drift; no water simulation or travelling waves.
             val bob = sin(elapsed * 0.19 + b.phase).toFloat() * spacing * 0.035f
             val sway = cos(elapsed * 0.13 + b.phase * 1.35).toFloat() * spacing * 0.027f
-            // Three wide, slowly drifting humps mimic a blanket resting over an inverted bowl.
-            // Their centers and strengths vary independently, so neighboring bubbles do not move in sync.
-            val waterLift = if (waterUndercurrentEnabled) {
-                val nx = b.x / width.coerceAtLeast(1).toFloat()
-                val ny = b.y / height.coerceAtLeast(1).toFloat()
-                var lift = 0f
-                for (wave in 0..2) {
-                    val phase = wave * 2.17f
-                    val centerX = ((elapsed * (0.018 + wave * 0.004) + wave * 0.39) % 1.35).toFloat() - 0.16f
-                    val centerY = 0.48f + 0.22f * sin((elapsed * 0.115 + phase).toDouble()).toFloat()
-                    val dx = (nx - centerX) / (0.19f + wave * 0.025f)
-                    val dy = (ny - centerY) / (0.25f + wave * 0.018f)
-                    val broadHump = kotlin.math.exp(-(dx * dx * 0.72f + dy * dy * 0.48f).toDouble()).toFloat()
-                    val unevenBreath = 0.62f + 0.38f * sin((elapsed * (0.31 + wave * 0.045) + phase).toDouble()).toFloat()
-                    lift += broadHump * unevenBreath * (0.075f + wave * 0.012f)
-                }
-                lift.coerceIn(0f, 0.52f) * spacing
+            // A broad traveling wave passes beneath the field like something moving
+            // under a soft blanket. The phase advances horizontally, with a small
+            // depth-dependent offset so neighboring rows follow naturally rather
+            // than bobbing in lockstep.
+            val nx = b.x / width.coerceAtLeast(1).toFloat()
+            val ny = b.y / height.coerceAtLeast(1).toFloat()
+            val waterPhase = (nx * 1.30f + ny * 0.22f - elapsed * 0.115f) * (2f * PI.toFloat()) + b.phase * 0.035f
+            val waterPrimary = if (waterUndercurrentEnabled) sin(waterPhase) else 0f
+            val waterSecondary = if (waterUndercurrentEnabled) {
+                sin(waterPhase * 0.57f + ny * 1.8f - elapsed * 0.035f) * 0.22f
             } else 0f
+            val waterLift = (waterPrimary * 0.27f + waterSecondary * 0.075f) * spacing
+            val waterDrift = if (waterUndercurrentEnabled) cos(waterPhase) * spacing * 0.105f else 0f
+            val waveCrest = ((waterPrimary + 1f) * 0.5f).coerceIn(0f, 1f)
             val pulse = 1f + sin(elapsed * 0.48 + b.phase).toFloat() * 0.012f +
-                if (waterUndercurrentEnabled) waterLift / spacing * 0.055f else 0f
+                if (waterUndercurrentEnabled) waveCrest * 0.032f else 0f
             val reveal = if (b.revealStartNs == 0L) 1f else ((now - b.revealStartNs) / 520_000_000f).coerceIn(0f, 1f)
             val baseX = b.x + sway
             val baseY = b.y + bob
             val deform = deformationAt(baseX, baseY, now)
-            val cx = baseX + deform.dx
+            val cx = baseX + deform.dx + waterDrift
             val cy = baseY + deform.dy - waterLift
             val r = b.radius * pulse * (0.78f + 0.22f * reveal) * (1f - deform.strength * 0.20f)
             val touchedGlow = isCovered(b) || now < b.glowUntilNs

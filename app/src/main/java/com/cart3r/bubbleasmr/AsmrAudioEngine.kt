@@ -17,15 +17,19 @@ import kotlin.math.tanh
 /** Eighteen-layer procedural sound playground with independent gates and stereo binaural output. */
 class AsmrAudioEngine(context: Context) {
     private val appContext = context.applicationContext
-    // Keep the two established favourites alongside the five new atmospheres.
-    // Poolside and Sparkles are the only retired ambience tracks.
     private val ambientResourceNames = arrayOf(
-        "background_beat", "alien_engine_room", "industrial", "engine_room", "lofi",
-        "summer_love", "air_pass"
+        "background_beat", "alien_engine_room", "industrial", "engine_room", "lofi"
     )
-    private val ambientPlayers = arrayOfNulls<MediaPlayer>(ambientResourceNames.size)
-    private val ambientEnabled = BooleanArray(ambientResourceNames.size)
-    private val ambientVolumes = FloatArray(ambientResourceNames.size) { 0.72f }
+    private data class AmbientLoop(
+        var current: MediaPlayer? = null,
+        var next: MediaPlayer? = null,
+        var currentPrepared: Boolean = false,
+        var nextPrepared: Boolean = false,
+        var started: Boolean = false
+    )
+    private val ambientLoops = Array(5) { AmbientLoop() }
+    private val ambientEnabled = BooleanArray(5)
+    private val ambientVolumes = FloatArray(5) { 0.72f }
     private val ambientLock = Any()
     private val mediaAttributes = AudioAttributes.Builder()
         .setUsage(AudioAttributes.USAGE_MEDIA)
@@ -60,7 +64,9 @@ class AsmrAudioEngine(context: Context) {
     }
 
     private fun startAmbientLocked(index: Int) {
-        if (!ambientEnabled[index] || ambientPlayers[index] != null) return
+        if (!ambientEnabled[index]) return
+        val loop = ambientLoops[index]
+        if (loop.current != null || loop.next != null) return
         val resourceId = appContext.resources.getIdentifier(
             ambientResourceNames[index], "raw", appContext.packageName
         )
@@ -68,34 +74,110 @@ class AsmrAudioEngine(context: Context) {
             Log.w("StillwaterAudio", "Missing atmosphere resource: ${ambientResourceNames[index]}.ogg")
             return
         }
+        createAmbientPlayerLocked(index, loop, resourceId, isNext = false)
+        createAmbientPlayerLocked(index, loop, resourceId, isNext = true)
+    }
+
+    /**
+     * Keep the following copy decoded and prepared while the current copy plays.
+     * Android's native next-player handoff is designed to transition as seamlessly
+     * as possible; unlike isLooping, it avoids tearing down and restarting one decoder
+     * at the loop boundary. The just-finished player is then recycled as the next
+     * standby while the newly promoted player continues playing.
+     */
+    private fun createAmbientPlayerLocked(
+        index: Int,
+        loop: AmbientLoop,
+        resourceId: Int,
+        isNext: Boolean
+    ) {
+        if (!ambientEnabled[index] || ambientLoops[index] !== loop) return
         val player = MediaPlayer()
-        ambientPlayers[index] = player
+        if (isNext) {
+            loop.next = player
+            loop.nextPrepared = false
+        } else {
+            loop.current = player
+            loop.currentPrepared = false
+        }
         try {
             player.setAudioAttributes(mediaAttributes)
-            player.isLooping = true
-            val initial = ambientVolumes[index] * ambientVolume.coerceIn(0f, 1f)
-            player.setVolume(initial, initial)
+            player.isLooping = false
+            val gain = (ambientVolumes[index] * ambientVolume.coerceIn(0f, 1f)).coerceIn(0f, 1f)
+            player.setVolume(gain, gain)
             player.setOnPreparedListener { prepared ->
                 synchronized(ambientLock) {
-                    if (ambientEnabled[index] && ambientPlayers[index] === prepared) {
+                    if (!ambientEnabled[index] || ambientLoops[index] !== loop ||
+                        (loop.current !== prepared && loop.next !== prepared)) {
+                        runCatching { prepared.release() }
+                        return@synchronized
+                    }
+                    if (loop.current === prepared) loop.currentPrepared = true
+                    if (loop.next === prepared) loop.nextPrepared = true
+                    val current = loop.current
+                    val next = loop.next
+                    if (current != null && next != null && loop.currentPrepared && loop.nextPrepared) {
+                        val handoff = runCatching { current.setNextMediaPlayer(next) }
+                        handoff.onFailure {
+                            Log.w("StillwaterAudio", "Unable to arm gapless handoff for ${ambientResourceNames[index]}; using native looping fallback", it)
+                            runCatching { current.isLooping = true }
+                            val unusedNext = loop.next
+                            loop.next = null
+                            loop.nextPrepared = false
+                            if (unusedNext != null && unusedNext !== current) {
+                                runCatching { unusedNext.setOnPreparedListener(null) }
+                                runCatching { unusedNext.setOnCompletionListener(null) }
+                                runCatching { unusedNext.setOnErrorListener(null) }
+                                runCatching { unusedNext.release() }
+                            }
+                        }
+                    }
+                    if (!loop.started && current != null && loop.currentPrepared && loop.nextPrepared) {
                         try {
-                            val gain = ambientVolumes[index] * ambientVolume.coerceIn(0f, 1f)
-                            prepared.setVolume(gain, gain)
-                            prepared.start()
+                            current.start()
+                            loop.started = true
                         } catch (error: IllegalStateException) {
                             Log.e("StillwaterAudio", "Unable to start ${ambientResourceNames[index]}", error)
                         }
                     }
                 }
             }
+            player.setOnCompletionListener { completed ->
+                synchronized(ambientLock) {
+                    if (!ambientEnabled[index] || ambientLoops[index] !== loop || loop.current !== completed) {
+                        return@synchronized
+                    }
+                    val finished = loop.current
+                    val promoted = loop.next
+                    if (promoted == null || !loop.nextPrepared) {
+                        Log.w("StillwaterAudio", "Prepared loop successor missing for ${ambientResourceNames[index]}")
+                        loop.current = null
+                        loop.currentPrepared = false
+                        loop.started = false
+                        runCatching { finished?.release() }
+                        startAmbientLocked(index)
+                        return@synchronized
+                    }
+                    loop.current = promoted
+                    loop.currentPrepared = true
+                    loop.next = null
+                    loop.nextPrepared = false
+                    loop.started = true
+                    if (finished != null) {
+                        runCatching { finished.setOnPreparedListener(null) }
+                        runCatching { finished.setOnCompletionListener(null) }
+                        runCatching { finished.setOnErrorListener(null) }
+                        runCatching { finished.release() }
+                    }
+                    // Prepare the next copy immediately; the promoted player has the
+                    // full duration of the ambience to become its successor.
+                    createAmbientPlayerLocked(index, loop, resourceId, isNext = true)
+                }
+            }
             player.setOnErrorListener { failed, what, extra ->
                 Log.e("StillwaterAudio", "Atmosphere playback error ${ambientResourceNames[index]}: $what/$extra")
                 synchronized(ambientLock) {
-                    if (ambientPlayers[index] === failed) {
-                        ambientPlayers[index] = null
-                        runCatching { failed.reset() }
-                        runCatching { failed.release() }
-                    }
+                    if (ambientLoops[index] === loop) releaseAmbientLocked(index)
                 }
                 true
             }
@@ -106,27 +188,57 @@ class AsmrAudioEngine(context: Context) {
             player.prepareAsync()
         } catch (error: Exception) {
             Log.e("StillwaterAudio", "Unable to prepare ${ambientResourceNames[index]}", error)
-            if (ambientPlayers[index] === player) ambientPlayers[index] = null
+            if (loop.current === player) { loop.current = null; loop.currentPrepared = false }
+            if (loop.next === player) { loop.next = null; loop.nextPrepared = false }
             runCatching { player.reset() }
             runCatching { player.release() }
+            if (isNext) {
+                val current = loop.current
+                if (current != null && loop.currentPrepared && !loop.started) {
+                    runCatching { current.isLooping = true; current.start(); loop.started = true }
+                } else if (current != null && loop.started) {
+                    runCatching { current.isLooping = true }
+                }
+            }
         }
     }
 
     private fun applyAmbientVolumeLocked(index: Int) {
-        val player = ambientPlayers[index] ?: return
+        val loop = ambientLoops[index]
         val gain = (ambientVolumes[index] * ambientVolume.coerceIn(0f, 1f)).coerceIn(0f, 1f)
-        runCatching { player.setVolume(gain, gain) }
+        runCatching { loop.current?.setVolume(gain, gain) }
+        runCatching { loop.next?.setVolume(gain, gain) }
     }
 
     private fun releaseAmbientLocked(index: Int) {
-        val player = ambientPlayers[index] ?: return
-        ambientPlayers[index] = null
-        runCatching { player.setOnPreparedListener(null) }
-        runCatching { player.setOnErrorListener(null) }
-        runCatching { if (player.isPlaying) player.stop() }
-        runCatching { player.reset() }
-        runCatching { player.release() }
+        val loop = ambientLoops[index]
+        val current = loop.current
+        val next = loop.next
+        // Clear references first so asynchronous prepared/completion callbacks become stale.
+        loop.current = null
+        loop.next = null
+        loop.currentPrepared = false
+        loop.nextPrepared = false
+        loop.started = false
+        if (current != null) {
+            runCatching { current.setNextMediaPlayer(null) }
+            runCatching { current.setOnPreparedListener(null) }
+            runCatching { current.setOnCompletionListener(null) }
+            runCatching { current.setOnErrorListener(null) }
+            runCatching { if (current.isPlaying) current.stop() }
+            runCatching { current.reset() }
+            runCatching { current.release() }
+        }
+        if (next != null && next !== current) {
+            runCatching { next.setOnPreparedListener(null) }
+            runCatching { next.setOnCompletionListener(null) }
+            runCatching { next.setOnErrorListener(null) }
+            runCatching { if (next.isPlaying) next.stop() }
+            runCatching { next.reset() }
+            runCatching { next.release() }
+        }
     }
+
 
     private val sampleRate = 44_100
     @Volatile private var running = false
@@ -137,7 +249,7 @@ class AsmrAudioEngine(context: Context) {
         set(value) {
             field = value.coerceIn(0f, 1f)
             synchronized(ambientLock) {
-                ambientPlayers.indices.forEach { index -> applyAmbientVolumeLocked(index) }
+                ambientLoops.indices.forEach { index -> applyAmbientVolumeLocked(index) }
             }
         }
     @Volatile var hissVolume = 0.20f

@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Paint
+import android.graphics.PorterDuff
 import android.graphics.Rect
 import android.graphics.Color as AndroidColor
 import android.view.MotionEvent
@@ -113,10 +114,13 @@ class SandDriftView(context: Context) : View(context) {
         super.onDraw(canvas)
         if (width <= 0 || height <= 0) return
         if (needsRender) renderSurface()
+        val saveCount = canvas.save()
+        canvas.clipRect(0f, 0f, width.toFloat(), height.toFloat())
         dst.set(0, 0, width, height)
-        canvas.drawColor(AndroidColor.rgb(188, 145, 91))
+        canvas.drawColor(AndroidColor.rgb(188, 145, 91), PorterDuff.Mode.SRC)
         canvas.drawBitmap(bitmap, null, dst, bitmapPaint)
         drawSandGrains(canvas)
+        canvas.restoreToCount(saveCount)
     }
 
     /** Small displaced grains make the finger visibly move material, not just recolour it. */
@@ -373,7 +377,7 @@ class SandDriftView(context: Context) : View(context) {
 
     /** Soft indentation plus a broad, rounded berm displaced around and behind the finger. */
     private fun sculptBrush(cx: Float, cy: Float, dragX: Float, dragY: Float, pressure: Float, strength: Float) {
-        val radius = 13.5f
+        val radius = 18f
         val reach = radius * 2.35f
         val x0 = max(0, (cx - reach).toInt())
         val x1 = min(gridW - 1, (cx + reach).toInt())
