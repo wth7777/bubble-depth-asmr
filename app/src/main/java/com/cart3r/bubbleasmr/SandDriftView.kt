@@ -5,6 +5,7 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Rect
+import android.graphics.Color as AndroidColor
 import android.view.MotionEvent
 import android.view.View
 import android.view.HapticFeedbackConstants
@@ -23,6 +24,7 @@ import kotlin.math.sin
  */
 class SandDriftView(context: Context) : View(context) {
     private data class Point(var x: Float, var y: Float)
+    private data class SandGrain(var x: Float, var y: Float, var vx: Float, var vy: Float, var life: Float, val radius: Float, val shade: Int)
 
     private val gridW = 288
     private val gridH = 480
@@ -41,6 +43,10 @@ class SandDriftView(context: Context) : View(context) {
     }
     private val dst = Rect()
     private val lastByPointer = HashMap<Int, Point>()
+    private val grains = ArrayList<SandGrain>(240)
+    private val grainPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private var lastParticleFrameNs = 0L
+    private var particleRandom = 0x3A71C5E9
 
     private var previousPinchDistance = Float.NaN
     private var needsRender = true
@@ -55,6 +61,11 @@ class SandDriftView(context: Context) : View(context) {
         isHapticFeedbackEnabled = true
         background = null
         foreground = null
+        // The rendered field is always opaque; do not inherit a platform pressed/ripple layer.
+        scaleX = 1f
+        scaleY = 1f
+        translationX = 0f
+        translationY = 0f
         setWillNotDraw(false)
         seedTexture()
         resetSurface()
@@ -81,6 +92,8 @@ class SandDriftView(context: Context) : View(context) {
         }
         seep.fill(0f)
         excavation.fill(0f)
+        grains.clear()
+        lastParticleFrameNs = 0L
         lastByPointer.clear()
         previousPinchDistance = Float.NaN
         stopSandSound()
@@ -101,7 +114,63 @@ class SandDriftView(context: Context) : View(context) {
         if (width <= 0 || height <= 0) return
         if (needsRender) renderSurface()
         dst.set(0, 0, width, height)
+        canvas.drawColor(AndroidColor.rgb(188, 145, 91))
         canvas.drawBitmap(bitmap, null, dst, bitmapPaint)
+        drawSandGrains(canvas)
+    }
+
+    /** Small displaced grains make the finger visibly move material, not just recolour it. */
+    private fun emitSandGrains(x: Float, y: Float, dragX: Float, dragY: Float) {
+        val speed = sqrt(dragX * dragX + dragY * dragY)
+        val density = resources.displayMetrics.density.coerceAtLeast(1f)
+        val count = (3 + speed / (density * 1.8f)).toInt().coerceIn(3, 12)
+        repeat(count) {
+            particleRandom = particleRandom * 1664525 + 1013904223
+            val rx = ((particleRandom ushr 8) and 0xFFFF) / 65535f
+            particleRandom = particleRandom * 1664525 + 1013904223
+            val ry = ((particleRandom ushr 8) and 0xFFFF) / 65535f
+            val angle = rx * (Math.PI * 2.0).toFloat()
+            val kick = (38f + ry * 92f) * density
+            val directionX = if (speed > .1f) -dragX / speed else 0f
+            val directionY = if (speed > .1f) -dragY / speed else -0.2f
+            val vx = kotlin.math.cos(angle) * kick + directionX * min(speed * 3.8f, 150f * density)
+            val vy = kotlin.math.sin(angle) * kick + directionY * min(speed * 2.2f, 90f * density) - density * (18f + ry * 22f)
+            val shade = when ((particleRandom ushr 16) and 3) {
+                0 -> AndroidColor.rgb(238, 204, 151)
+                1 -> AndroidColor.rgb(219, 177, 119)
+                2 -> AndroidColor.rgb(191, 143, 88)
+                else -> AndroidColor.rgb(160, 111, 66)
+            }
+            if (grains.size >= 220) grains.removeAt(0)
+            grains.add(SandGrain(x + (rx - .5f) * 10f * density, y + (ry - .5f) * 7f * density,
+                vx, vy, .55f + ry * .45f, (.65f + rx * 1.15f) * density, shade))
+        }
+        postInvalidateOnAnimation()
+    }
+
+    private fun drawSandGrains(canvas: Canvas) {
+        if (grains.isEmpty()) return
+        val now = System.nanoTime()
+        val dt = if (lastParticleFrameNs == 0L) 0.016f else ((now - lastParticleFrameNs) / 1_000_000_000f).coerceIn(.001f, .04f)
+        lastParticleFrameNs = now
+        val gravity = 420f * density
+        val iterator = grains.iterator()
+        while (iterator.hasNext()) {
+            val grain = iterator.next()
+            grain.life -= dt
+            if (grain.life <= 0f) { iterator.remove(); continue }
+            grain.x += grain.vx * dt
+            grain.y += grain.vy * dt
+            grain.vy += gravity * dt * .45f
+            grain.vx *= 0.986f
+            grainPaint.color = grain.shade
+            grainPaint.alpha = (255f * (grain.life / 0.95f).coerceIn(0f, 1f)).toInt()
+            canvas.drawCircle(grain.x, grain.y, grain.radius, grainPaint)
+            grainPaint.color = AndroidColor.WHITE
+            grainPaint.alpha = (grainPaint.alpha * .24f).toInt()
+            canvas.drawCircle(grain.x - grain.radius * .28f, grain.y - grain.radius * .3f, grain.radius * .28f, grainPaint)
+        }
+        if (grains.isNotEmpty()) postInvalidateOnAnimation() else lastParticleFrameNs = 0L
     }
 
     private fun renderSurface() {
@@ -126,15 +195,15 @@ class SandDriftView(context: Context) : View(context) {
                 val laplacian = left + right + up + down - 4f * h
                 val light = (.94f - dx * .66f - dy * .78f).coerceIn(.48f, 1.32f)
                 val depthMemory = excavation[i].coerceIn(0f, 1f)
-                val damp = max(((-.006f - h) / .16f).coerceIn(0f, 1f), (depthMemory * 1.35f).coerceIn(0f, 1f))
+                val damp = max(((-.004f - h) / .075f).coerceIn(0f, 1f), ((depthMemory - .025f) / .24f).coerceIn(0f, 1f))
                 val cavity = (laplacian * -6.2f).coerceIn(0f, .42f)
                 val ridge = (h / .20f).coerceIn(0f, 1f)
                 val grain = texture[i] + ((x * 17 + y * 31) % 11) * .0011f
 
                 // Deeper sculpted layers shift to rich wet umber, not pale dry sand.
-                val baseR = 207f - damp * 105f + ridge * 7f + grain * 72f
-                val baseG = 169f - damp * 119f + ridge * 5f + grain * 58f
-                val baseB = 113f - damp * 91f + ridge * 3f + grain * 42f
+                val baseR = 207f - damp * 132f + ridge * 7f + grain * 72f
+                val baseG = 169f - damp * 132f + ridge * 5f + grain * 58f
+                val baseB = 113f - damp * 92f + ridge * 3f + grain * 42f
                 val ao = (1f - cavity).coerceIn(.54f, 1f)
                 val edgeShade = (1f - (slope * .052f).coerceIn(0f, .20f))
                 var r = baseR * light * ao * edgeShade
@@ -172,6 +241,7 @@ class SandDriftView(context: Context) : View(context) {
                 val p = toGrid(event.getX(index), event.getY(index))
                 lastByPointer[id] = Point(p.x, p.y)
                 sculptPress(p.x, p.y, event.getPressure(index).coerceIn(.35f, 1.2f))
+                emitSandGrains(event.getX(index), event.getY(index), 0f, 0f)
                 resetPinchBaseline(event)
                 updateSandSound(.22f)
                 invalidate()
@@ -201,6 +271,7 @@ class SandDriftView(context: Context) : View(context) {
                         val y = previous.y + dy * t
                         sculptDrag(x, y, dx, dy, event.getPressure(index).coerceIn(.35f, 1.2f))
                     }
+                    emitSandGrains(event.getX(index), event.getY(index), dx * width / (gridW - 1), dy * height / (gridH - 1))
                     previous.x = current.x
                     previous.y = current.y
                 }
@@ -324,7 +395,7 @@ class SandDriftView(context: Context) : View(context) {
             val i = y * gridW + x
             val delta = (-strength * .58f * core + strength * .42f * ring + strength * .72f * trailing) * force
             heights[i] = (heights[i] + delta).coerceIn(-.82f, .66f)
-            if (delta < 0f) excavation[i] = (excavation[i] + (-delta * .72f)).coerceIn(0f, 1f)
+            if (delta < 0f) excavation[i] = (excavation[i] + (-delta * 5.2f)).coerceIn(0f, 1f)
             else if (delta > 0f) excavation[i] = (excavation[i] - delta * .10f).coerceAtLeast(0f)
         }
         needsRender = true
@@ -345,7 +416,7 @@ class SandDriftView(context: Context) : View(context) {
             val i = y * gridW + x
             val delta = amount * (center - outer * .55f)
             heights[i] = (heights[i] + delta).coerceIn(-.82f, .66f)
-            if (delta < 0f) excavation[i] = (excavation[i] + (-delta * .55f)).coerceIn(0f, 1f)
+            if (delta < 0f) excavation[i] = (excavation[i] + (-delta * 4.6f)).coerceIn(0f, 1f)
         }
         needsRender = true
     }

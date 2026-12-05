@@ -17,12 +17,15 @@ import kotlin.math.tanh
 /** Eighteen-layer procedural sound playground with independent gates and stereo binaural output. */
 class AsmrAudioEngine(context: Context) {
     private val appContext = context.applicationContext
+    // Keep the two established favourites alongside the five new atmospheres.
+    // Poolside and Sparkles are the only retired ambience tracks.
     private val ambientResourceNames = arrayOf(
-        "background_beat", "alien_engine_room", "industrial", "engine_room", "lofi"
+        "background_beat", "alien_engine_room", "industrial", "engine_room", "lofi",
+        "summer_love", "air_pass"
     )
-    private val ambientPlayers = arrayOfNulls<MediaPlayer>(5)
-    private val ambientEnabled = BooleanArray(5)
-    private val ambientVolumes = FloatArray(5) { 0.72f }
+    private val ambientPlayers = arrayOfNulls<MediaPlayer>(ambientResourceNames.size)
+    private val ambientEnabled = BooleanArray(ambientResourceNames.size)
+    private val ambientVolumes = FloatArray(ambientResourceNames.size) { 0.72f }
     private val ambientLock = Any()
     private val mediaAttributes = AudioAttributes.Builder()
         .setUsage(AudioAttributes.USAGE_MEDIA)

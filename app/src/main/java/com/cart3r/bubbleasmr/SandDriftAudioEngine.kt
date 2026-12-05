@@ -1,177 +1,146 @@
 package com.cart3r.bubbleasmr
 
-import android.animation.Animator
-import android.animation.AnimatorListenerAdapter
-import android.animation.ValueAnimator
 import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioTrack
-import android.view.animation.DecelerateInterpolator
+import android.os.Process
+import android.util.Log
 import kotlin.math.PI
 import kotlin.math.sin
 import kotlin.random.Random
 
-/** Reliable, audible continuous sand-sifting loop with a smooth release envelope. */
+/** Lazily starts an audible granular sand bed only while the user is moving a finger. */
 internal class SandDriftAudioEngine {
     private val sampleRate = 24000
-    private val sampleCount = sampleRate * 8
-    private var track: AudioTrack? = null
-    private var animator: ValueAnimator? = null
+    private val blockFrames = 512
     @Volatile private var volume = 0.82f
-    @Volatile private var target = 0f
-    @Volatile private var released = false
+    @Volatile private var targetIntensity = 0f
+    @Volatile private var stopping = false
+    @Volatile private var track: AudioTrack? = null
+    @Volatile private var writer: Thread? = null
+    private val lock = Any()
 
-    @Synchronized
-    private fun ensureTrack() {
-        if (track != null || released) return
-        val samples = ShortArray(sampleCount)
-        val random = Random(0x51F71)
+    fun setVolume(value: Float) {
+        volume = value.coerceIn(0f, 1f)
+        runCatching { track?.setVolume(volume) }
+    }
+
+    fun startOrUpdate(intensity: Float) {
+        targetIntensity = intensity.coerceIn(0.25f, 1f)
+        ensureStarted()
+    }
+
+    private fun ensureStarted() {
+        if (stopping || writer?.isAlive == true) return
+        synchronized(lock) {
+            if (stopping || writer?.isAlive == true) return
+            // Reclaim a track if a previous writer exited after a device/audio error.
+            runCatching { track?.release() }
+            track = null
+            try {
+                val minBytes = AudioTrack.getMinBufferSize(
+                    sampleRate, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT
+                )
+                if (minBytes <= 0) {
+                    Log.e("StillwaterSand", "Invalid AudioTrack buffer size: $minBytes")
+                    return
+                }
+                val created = AudioTrack.Builder()
+                    .setAudioAttributes(AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_MEDIA)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build())
+                    .setAudioFormat(AudioFormat.Builder().setSampleRate(sampleRate)
+                        .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+                        .setEncoding(AudioFormat.ENCODING_PCM_16BIT).build())
+                    .setBufferSizeInBytes(maxOf(minBytes * 4, blockFrames * 2 * 4))
+                    .setTransferMode(AudioTrack.MODE_STREAM).build()
+                if (created.state != AudioTrack.STATE_INITIALIZED) {
+                    created.release()
+                    Log.e("StillwaterSand", "AudioTrack did not initialize")
+                    return
+                }
+                created.setVolume(volume)
+                created.play()
+                track = created
+                stopping = false
+                writer = Thread({ writeLoop(created) }, "Stillwater-Sand-Audio").apply { start() }
+                Log.i("StillwaterSand", "Sand audio stream started")
+            } catch (error: Exception) {
+                Log.e("StillwaterSand", "Unable to start sand audio", error)
+                runCatching { track?.release() }
+                track = null
+                writer = null
+            }
+        }
+    }
+
+    private fun writeLoop(player: AudioTrack) {
+        runCatching { Process.setThreadPriority(Process.THREAD_PRIORITY_AUDIO) }
+        val samples = ShortArray(blockFrames)
+        val random = Random(System.nanoTime())
         var low = 0.0
         var mid = 0.0
         var high = 0.0
-        var slowEnvelope = 0.0
-        val raw = DoubleArray(sampleCount)
-        for (i in raw.indices) {
-            val white = random.nextDouble(-1.0, 1.0)
-            low += (white - low) * .0038
-            mid += (white - mid) * .038
-            high += (white - high) * .26
-            // Three overlapping bands: soft low sand body, granular mid texture,
-            // and a filtered airy hiss. No sharp transient or synthetic crackle.
-            val lowBody = low * .20
-            val grainBand = (mid - low) * .34
-            val airyBand = (high - mid) * .62
-            val irregularSwish = .76 + .13 * sin(2.0 * PI * i / sampleRate * .097) +
-                .07 * sin(2.0 * PI * i / sampleRate * .173 + 1.7)
-            slowEnvelope += (random.nextDouble(.70, 1.0) - slowEnvelope) * .00012
-            val softGrain = if (random.nextFloat() > .9992f) random.nextDouble(-.035, .035) else 0.0
-            raw[i] = ((lowBody + grainBand + airyBand + softGrain) * irregularSwish *
-                (0.82 + slowEnvelope * .18)).coerceIn(-.72, .72)
-        }
-        // Crossfade the loop seam so the eight-second texture does not click or
-        // announce its repeat. The random microtexture remains intentionally subtle.
-        val fadeFrames = sampleRate / 3
-        for (i in raw.indices) {
-            var sample = raw[i]
-            if (i >= sampleCount - fadeFrames) {
-                val t = (i - (sampleCount - fadeFrames)).toDouble() / fadeFrames
-                sample = sample * (1.0 - t) + raw[i - (sampleCount - fadeFrames)] * t
+        var envelope = 0f
+        var phase = 0.0
+        var quietBlocks = 0
+        try {
+            while (!stopping && track === player) {
+                val target = if (volume <= 0f) 0f else targetIntensity
+                val step = if (target > envelope) 0.62f else 0.34f // ~attack 50ms / release 280ms
+                envelope += (target - envelope) * step
+                for (i in samples.indices) {
+                    val white = random.nextDouble(-1.0, 1.0)
+                    low += (white - low) * 0.004
+                    mid += (white - mid) * 0.045
+                    high += (white - high) * 0.30
+                    phase += 2.0 * PI * 0.11 / sampleRate
+                    val swish = 0.84 + 0.10 * sin(phase) + 0.06 * sin(phase * 1.73 + 1.2)
+                    val granular = (low * 0.20 + (mid - low) * 0.40 + (high - mid) * 0.72)
+                    val softGrain = if (random.nextFloat() > 0.9990f) random.nextDouble(-0.12, 0.12) else 0.0
+                    // Audible but gentle: continuous fine grains, filtered air, and a low sand body.
+                    val sample = ((granular * swish + softGrain) * envelope * 0.76)
+                        .coerceIn(-0.82, 0.82)
+                    samples[i] = (sample * Short.MAX_VALUE).toInt().toShort()
+                }
+                val written = player.write(samples, 0, samples.size)
+                if (written < 0) {
+                    Log.e("StillwaterSand", "AudioTrack write failed: $written")
+                    break
+                }
+                if (target <= 0f && envelope < 0.002f) quietBlocks++ else quietBlocks = 0
+                if (quietBlocks >= 3 && targetIntensity <= 0f) {
+                    runCatching { player.pause(); player.flush() }
+                    break
+                }
             }
-            samples[i] = (sample.coerceIn(-.72, .72) * Short.MAX_VALUE).toInt().toShort()
+        } catch (error: Exception) {
+            if (!stopping) Log.e("StillwaterSand", "Sand audio writer stopped unexpectedly", error)
         }
-
-        val minBytes = AudioTrack.getMinBufferSize(
-            sampleRate, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT
-        )
-        if (minBytes <= 0) return
-        val created = AudioTrack.Builder()
-            .setAudioAttributes(
-                AudioAttributes.Builder()
-                    .setUsage(AudioAttributes.USAGE_MEDIA)
-                    .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                    .build()
-            )
-            .setAudioFormat(
-                AudioFormat.Builder()
-                    .setSampleRate(sampleRate)
-                    .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
-                    .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
-                    .build()
-            )
-            .setBufferSizeInBytes(maxOf(minBytes, sampleCount * 2))
-            .setTransferMode(AudioTrack.MODE_STATIC)
-            .build()
-
-        if (created.state != AudioTrack.STATE_INITIALIZED) {
-            created.release()
-            return
-        }
-        val written = created.write(samples, 0, samples.size)
-        if (written != samples.size) {
-            created.release()
-            return
-        }
-        if (created.setLoopPoints(0, samples.size, -1) != AudioTrack.SUCCESS) {
-            created.release()
-            return
-        }
-        created.setVolume(0f)
-        track = created
     }
 
-    @Synchronized
-    fun setVolume(value: Float) {
-        volume = value.coerceIn(0f, 1f)
-        if (target > 0f) applyVolume(target)
-    }
-
-    @Synchronized
-    fun startOrUpdate(intensity: Float) {
-        if (released) return
-        ensureTrack()
-        val player = track ?: return
-        animator?.cancel()
-        animator = null
-        target = intensity.coerceIn(.42f, 1f)
-        if (player.playState != AudioTrack.PLAYSTATE_PLAYING) {
-            player.playbackHeadPosition = 0
-            player.play()
-        }
-        applyVolume(target)
-    }
-
-    @Synchronized
-    private fun applyVolume(intensity: Float) {
-        // The View already multiplies the Sift level by the app's master Sound Mix.
-        val gain = (volume * intensity * 1.42f).coerceIn(0f, .92f)
-        try { track?.setVolume(gain) } catch (_: IllegalStateException) { }
-    }
-
-    @Synchronized
     fun fadeOut() {
-        val player = track ?: return
-        animator?.cancel()
-        val start = (volume * target * 1.42f).coerceIn(0f, .92f)
-        target = 0f
-        animator = ValueAnimator.ofFloat(start, 0f).apply {
-            duration = 280L
-            interpolator = DecelerateInterpolator()
-            addUpdateListener { value ->
-                synchronized(this@SandDriftAudioEngine) {
-                    try { track?.setVolume((value.animatedValue as Float).coerceIn(0f, .92f)) }
-                    catch (_: IllegalStateException) { }
-                }
-            }
-            addListener(object : AnimatorListenerAdapter() {
-                override fun onAnimationEnd(animation: Animator) {
-                    synchronized(this@SandDriftAudioEngine) {
-                        if (target == 0f) {
-                            try { player.pause(); player.flush() } catch (_: IllegalStateException) { }
-                        }
-                        animator = null
-                    }
-                }
-            })
-            start()
-        }
+        targetIntensity = 0f
     }
 
-    @Synchronized
     fun stopImmediately() {
-        animator?.cancel()
-        animator = null
-        target = 0f
-        try { track?.setVolume(0f); track?.pause(); track?.flush() }
-        catch (_: IllegalStateException) { }
+        targetIntensity = 0f
+        runCatching { track?.setVolume(0f); track?.pause(); track?.flush() }
     }
 
-    @Synchronized
     fun release() {
-        if (released) return
-        released = true
-        animator?.cancel()
-        animator = null
-        try { track?.pause(); track?.release() } catch (_: IllegalStateException) { }
-        track = null
+        synchronized(lock) {
+            stopping = true
+            targetIntensity = 0f
+            val oldWriter = writer
+            val oldTrack = track
+            track = null
+            writer = null
+            runCatching { oldTrack?.setVolume(0f); oldTrack?.pause(); oldTrack?.flush() }
+            if (oldWriter != null && oldWriter !== Thread.currentThread()) {
+                runCatching { oldWriter.join(180) }
+            }
+            runCatching { oldTrack?.release() }
+        }
     }
 }
