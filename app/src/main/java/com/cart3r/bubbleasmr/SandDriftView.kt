@@ -14,6 +14,7 @@ import kotlin.math.exp
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sqrt
+import kotlin.math.sin
 
 /**
  * Stillwater Sand Drift — multi-pointer soft-clay sculpting surface.
@@ -106,6 +107,7 @@ class SandDriftView(context: Context) : View(context) {
     private fun renderSurface() {
         // A lower height exposes darker, damp compacted sand. Concave areas receive
         // extra ambient occlusion, while raised lips catch a warm grazing highlight.
+        val waterPhase = SystemClock.uptimeMillis() * .0012f
         for (y in 0 until gridH) {
             val ym = max(0, y - 1)
             val yp = min(gridH - 1, y + 1)
@@ -141,10 +143,16 @@ class SandDriftView(context: Context) : View(context) {
 
                 // Water slowly seeps into the deepest compacted pockets. A restrained
                 // blue-green tint and narrow highlight make it read as damp sheen, not paint.
-                val targetSeep = max(((-.13f - h) / .30f).coerceIn(0f, 1f), ((depthMemory - .18f) / .42f).coerceIn(0f, 1f))
+                val basin = ((cavity - .035f) / .25f).coerceIn(0f, 1f)
+                val targetSeep = max(
+                    max(((-.13f - h) / .30f).coerceIn(0f, 1f), ((depthMemory - .18f) / .42f).coerceIn(0f, 1f)),
+                    basin * .42f
+                )
                 seep[i] = (seep[i] + (targetSeep - seep[i]) * .022f).coerceIn(0f, 1f)
                 val wet = seep[i]
-                val waterSheen = (wet * (0.12f + (1f - slope.coerceIn(0f, 1f)) * .16f)).coerceIn(0f, .28f)
+                val ripplePhase = x * .115f + y * .073f - waterPhase
+                val ripple = (1f - abs(sin(ripplePhase))).coerceIn(0f, 1f) * wet * .045f
+                val waterSheen = (wet * (0.12f + (1f - slope.coerceIn(0f, 1f)) * .16f) + ripple).coerceIn(0f, .30f)
                 r = r * (1f - wet * .34f) + 54f * waterSheen
                 g = g * (1f - wet * .20f) + 125f * waterSheen
                 b = b * (1f - wet * .08f) + 158f * waterSheen

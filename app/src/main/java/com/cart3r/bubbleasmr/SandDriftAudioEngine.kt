@@ -14,7 +14,7 @@ import kotlin.random.Random
 /** Reliable, audible continuous sand-sifting loop with a smooth release envelope. */
 internal class SandDriftAudioEngine {
     private val sampleRate = 24000
-    private val sampleCount = sampleRate * 4
+    private val sampleCount = sampleRate * 8
     private var track: AudioTrack? = null
     private var animator: ValueAnimator? = null
     @Volatile private var volume = 0.82f
@@ -29,17 +29,35 @@ internal class SandDriftAudioEngine {
         var low = 0.0
         var mid = 0.0
         var high = 0.0
-        for (i in samples.indices) {
+        var slowEnvelope = 0.0
+        val raw = DoubleArray(sampleCount)
+        for (i in raw.indices) {
             val white = random.nextDouble(-1.0, 1.0)
-            low += (white - low) * .0045
-            mid += (white - mid) * .045
-            high += (white - high) * .30
-            val filtered = (high - mid) * .78 + (mid - low) * .25 + low * .11
-            val slowSwish = .82 + .18 * sin(2.0 * PI * i / sampleRate * .13)
-            val softGrain = if (random.nextFloat() > .9985f) random.nextDouble(-.08, .08) else 0.0
-            // More usable signal energy than the previous very quiet filtered-noise bed.
-            val sample = ((filtered * .78 + softGrain) * slowSwish).coerceIn(-.88, .88)
-            samples[i] = (sample * Short.MAX_VALUE).toInt().toShort()
+            low += (white - low) * .0038
+            mid += (white - mid) * .038
+            high += (white - high) * .26
+            // Three overlapping bands: soft low sand body, granular mid texture,
+            // and a filtered airy hiss. No sharp transient or synthetic crackle.
+            val lowBody = low * .20
+            val grainBand = (mid - low) * .34
+            val airyBand = (high - mid) * .62
+            val irregularSwish = .76 + .13 * sin(2.0 * PI * i / sampleRate * .097) +
+                .07 * sin(2.0 * PI * i / sampleRate * .173 + 1.7)
+            slowEnvelope += (random.nextDouble(.70, 1.0) - slowEnvelope) * .00012
+            val softGrain = if (random.nextFloat() > .9992f) random.nextDouble(-.035, .035) else 0.0
+            raw[i] = ((lowBody + grainBand + airyBand + softGrain) * irregularSwish *
+                (0.82 + slowEnvelope * .18)).coerceIn(-.72, .72)
+        }
+        // Crossfade the loop seam so the eight-second texture does not click or
+        // announce its repeat. The random microtexture remains intentionally subtle.
+        val fadeFrames = sampleRate / 3
+        for (i in raw.indices) {
+            var sample = raw[i]
+            if (i >= sampleCount - fadeFrames) {
+                val t = (i - (sampleCount - fadeFrames)).toDouble() / fadeFrames
+                sample = sample * (1.0 - t) + raw[i - (sampleCount - fadeFrames)] * t
+            }
+            samples[i] = (sample.coerceIn(-.72, .72) * Short.MAX_VALUE).toInt().toShort()
         }
 
         val minBytes = AudioTrack.getMinBufferSize(
@@ -94,7 +112,7 @@ internal class SandDriftAudioEngine {
         val player = track ?: return
         animator?.cancel()
         animator = null
-        target = intensity.coerceIn(.58f, 1f)
+        target = intensity.coerceIn(.42f, 1f)
         if (player.playState != AudioTrack.PLAYSTATE_PLAYING) {
             player.playbackHeadPosition = 0
             player.play()
@@ -105,7 +123,7 @@ internal class SandDriftAudioEngine {
     @Synchronized
     private fun applyVolume(intensity: Float) {
         // The View already multiplies the Sift level by the app's master Sound Mix.
-        val gain = (volume * intensity * .98f).coerceIn(0f, .94f)
+        val gain = (volume * intensity * 1.42f).coerceIn(0f, .92f)
         try { track?.setVolume(gain) } catch (_: IllegalStateException) { }
     }
 
@@ -113,14 +131,14 @@ internal class SandDriftAudioEngine {
     fun fadeOut() {
         val player = track ?: return
         animator?.cancel()
-        val start = (volume * target * .98f).coerceIn(0f, .94f)
+        val start = (volume * target * 1.42f).coerceIn(0f, .92f)
         target = 0f
         animator = ValueAnimator.ofFloat(start, 0f).apply {
             duration = 280L
             interpolator = DecelerateInterpolator()
             addUpdateListener { value ->
                 synchronized(this@SandDriftAudioEngine) {
-                    try { track?.setVolume((value.animatedValue as Float).coerceIn(0f, .94f)) }
+                    try { track?.setVolume((value.animatedValue as Float).coerceIn(0f, .92f)) }
                     catch (_: IllegalStateException) { }
                 }
             }

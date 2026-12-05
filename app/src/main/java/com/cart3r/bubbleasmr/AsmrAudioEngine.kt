@@ -3,7 +3,9 @@ package com.cart3r.bubbleasmr
 import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioTrack
-import android.media.SoundPool
+import android.media.MediaPlayer
+import android.net.Uri
+import android.util.Log
 import android.content.Context
 import kotlin.math.PI
 import kotlin.math.abs
@@ -14,32 +16,23 @@ import kotlin.math.tanh
 
 /** Eighteen-layer procedural sound playground with independent gates and stereo binaural output. */
 class AsmrAudioEngine(context: Context) {
-    private val soundPool: SoundPool
-    private val oggSoundIds = IntArray(4)
-    private val oggStreamIds = IntArray(4)
-    private val oggLoaded = BooleanArray(4)
-    private val oggEnabled = BooleanArray(4)
-    private val oggVolumes = FloatArray(4) { 0.72f }
-    private val oggLock = Any()
+    private val appContext = context.applicationContext
+    private val ambientResourceNames = arrayOf(
+        "background_beat", "alien_engine_room", "industrial", "engine_room", "lofi"
+    )
+    private val ambientPlayers = arrayOfNulls<MediaPlayer>(5)
+    private val ambientEnabled = BooleanArray(5)
+    private val ambientVolumes = FloatArray(5) { 0.72f }
+    private val ambientLock = Any()
+    private val mediaAttributes = AudioAttributes.Builder()
+        .setUsage(AudioAttributes.USAGE_MEDIA)
+        .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+        .build()
     private val healingVolumes = FloatArray(4) { 0.72f }
 
     init {
-        val attrs = AudioAttributes.Builder()
-            .setUsage(AudioAttributes.USAGE_MEDIA)
-            .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
-            .build()
-        soundPool = SoundPool.Builder().setAudioAttributes(attrs).setMaxStreams(4).build()
-        val rawIds = intArrayOf(R.raw.poolside, R.raw.summer_love, R.raw.sparkles, R.raw.air_pass)
-        soundPool.setOnLoadCompleteListener { _, sampleId, status ->
-            if (status == 0) synchronized(oggLock) {
-                val index = oggSoundIds.indexOf(sampleId)
-                if (index >= 0) {
-                    oggLoaded[index] = true
-                    if (oggEnabled[index]) startOggLocked(index)
-                }
-            }
-        }
-        rawIds.forEachIndexed { index, resourceId -> oggSoundIds[index] = soundPool.load(context.applicationContext, resourceId, 1) }
+        // Ambient tracks use MediaPlayer rather than SoundPool: long OGG loops are
+        // streamed from resources and five tracks can remain active simultaneously.
     }
 
     fun setHealingVolume(index: Int, value: Float) {
@@ -47,33 +40,89 @@ class AsmrAudioEngine(context: Context) {
     }
 
     fun setOggVolume(index: Int, value: Float) {
-        if (index !in 0..3) return
-        synchronized(oggLock) {
-            oggVolumes[index] = value.coerceIn(0f, 1f)
-            val stream = oggStreamIds[index]
-            if (stream != 0) { val mixed = oggVolumes[index] * ambientVolume.coerceIn(0f, 1f); soundPool.setVolume(stream, mixed, mixed) }
+        if (index !in ambientVolumes.indices) return
+        synchronized(ambientLock) {
+            ambientVolumes[index] = value.coerceIn(0f, 1f)
+            applyAmbientVolumeLocked(index)
         }
     }
 
     fun setOggEnabled(index: Int, enabled: Boolean) {
-        if (index !in 0..3) return
-        synchronized(oggLock) {
-            oggEnabled[index] = enabled
-            if (enabled) {
-                if (oggLoaded[index]) startOggLocked(index)
-            } else {
-                val stream = oggStreamIds[index]
-                if (stream != 0) soundPool.stop(stream)
-                oggStreamIds[index] = 0
-            }
+        if (index !in ambientEnabled.indices) return
+        synchronized(ambientLock) {
+            if (ambientEnabled[index] == enabled) return
+            ambientEnabled[index] = enabled
+            if (enabled) startAmbientLocked(index) else releaseAmbientLocked(index)
         }
     }
 
-    private fun startOggLocked(index: Int) {
-        val oldStream = oggStreamIds[index]
-        if (oldStream != 0) soundPool.stop(oldStream)
-        val mixed = oggVolumes[index] * ambientVolume.coerceIn(0f, 1f)
-        oggStreamIds[index] = soundPool.play(oggSoundIds[index], mixed, mixed, 1, -1, 1f)
+    private fun startAmbientLocked(index: Int) {
+        if (!ambientEnabled[index] || ambientPlayers[index] != null) return
+        val resourceId = appContext.resources.getIdentifier(
+            ambientResourceNames[index], "raw", appContext.packageName
+        )
+        if (resourceId == 0) {
+            Log.w("StillwaterAudio", "Missing atmosphere resource: ${ambientResourceNames[index]}.ogg")
+            return
+        }
+        val player = MediaPlayer()
+        ambientPlayers[index] = player
+        try {
+            player.setAudioAttributes(mediaAttributes)
+            player.isLooping = true
+            val initial = ambientVolumes[index] * ambientVolume.coerceIn(0f, 1f)
+            player.setVolume(initial, initial)
+            player.setOnPreparedListener { prepared ->
+                synchronized(ambientLock) {
+                    if (ambientEnabled[index] && ambientPlayers[index] === prepared) {
+                        try {
+                            val gain = ambientVolumes[index] * ambientVolume.coerceIn(0f, 1f)
+                            prepared.setVolume(gain, gain)
+                            prepared.start()
+                        } catch (error: IllegalStateException) {
+                            Log.e("StillwaterAudio", "Unable to start ${ambientResourceNames[index]}", error)
+                        }
+                    }
+                }
+            }
+            player.setOnErrorListener { failed, what, extra ->
+                Log.e("StillwaterAudio", "Atmosphere playback error ${ambientResourceNames[index]}: $what/$extra")
+                synchronized(ambientLock) {
+                    if (ambientPlayers[index] === failed) {
+                        ambientPlayers[index] = null
+                        runCatching { failed.reset() }
+                        runCatching { failed.release() }
+                    }
+                }
+                true
+            }
+            player.setDataSource(
+                appContext,
+                Uri.parse("android.resource://${appContext.packageName}/$resourceId")
+            )
+            player.prepareAsync()
+        } catch (error: Exception) {
+            Log.e("StillwaterAudio", "Unable to prepare ${ambientResourceNames[index]}", error)
+            if (ambientPlayers[index] === player) ambientPlayers[index] = null
+            runCatching { player.reset() }
+            runCatching { player.release() }
+        }
+    }
+
+    private fun applyAmbientVolumeLocked(index: Int) {
+        val player = ambientPlayers[index] ?: return
+        val gain = (ambientVolumes[index] * ambientVolume.coerceIn(0f, 1f)).coerceIn(0f, 1f)
+        runCatching { player.setVolume(gain, gain) }
+    }
+
+    private fun releaseAmbientLocked(index: Int) {
+        val player = ambientPlayers[index] ?: return
+        ambientPlayers[index] = null
+        runCatching { player.setOnPreparedListener(null) }
+        runCatching { player.setOnErrorListener(null) }
+        runCatching { if (player.isPlaying) player.stop() }
+        runCatching { player.reset() }
+        runCatching { player.release() }
     }
 
     private val sampleRate = 44_100
@@ -84,13 +133,8 @@ class AsmrAudioEngine(context: Context) {
     @Volatile var ambientVolume = 0.58f
         set(value) {
             field = value.coerceIn(0f, 1f)
-            synchronized(oggLock) {
-                oggStreamIds.forEachIndexed { index, stream ->
-                    if (stream != 0) {
-                        val mixed = oggVolumes[index] * field
-                        soundPool.setVolume(stream, mixed, mixed)
-                    }
-                }
+            synchronized(ambientLock) {
+                ambientPlayers.indices.forEach { index -> applyAmbientVolumeLocked(index) }
             }
         }
     @Volatile var hissVolume = 0.20f
@@ -476,7 +520,11 @@ class AsmrAudioEngine(context: Context) {
         thread = null
         track?.runCatching { pause(); flush(); release() }
         track = null
-        synchronized(oggLock) { oggStreamIds.forEach { if (it != 0) soundPool.stop(it) } }
-        soundPool.release()
+        synchronized(ambientLock) {
+            ambientEnabled.indices.forEach { index ->
+                ambientEnabled[index] = false
+                releaseAmbientLocked(index)
+            }
+        }
     }
 }
