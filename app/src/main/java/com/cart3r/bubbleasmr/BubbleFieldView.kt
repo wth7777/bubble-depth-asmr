@@ -94,6 +94,8 @@ class BubbleFieldView(context: Context, private var audio: AsmrAudioEngine) : Vi
     private var lastFrameNs = 0L
     private var lastHapticMs = 0L
     private val holdDurationNs = 2_000_000_000L
+    // Cache Android View density explicitly; this class is not a Compose Density scope.
+    private val density: Float = resources.displayMetrics.density.coerceAtLeast(1f)
     private val gestureDetector = GestureDetector(context, object : GestureDetector.SimpleOnGestureListener() {
         override fun onDown(e: MotionEvent): Boolean = true
         override fun onLongPress(e: MotionEvent) {
@@ -102,7 +104,6 @@ class BubbleFieldView(context: Context, private var audio: AsmrAudioEngine) : Vi
         }
     })
     private val indentDurationNs = 2_500_000_000L
-    private val density get() = resources.displayMetrics.density
 
     init {
         setLayerType(View.LAYER_TYPE_HARDWARE, null)
@@ -213,11 +214,12 @@ class BubbleFieldView(context: Context, private var audio: AsmrAudioEngine) : Vi
         }
 
         indentMarks.removeAll { now - it.createdNs > indentDurationNs }
-        val elapsed = now / 1_000_000_000.0
+        // Keep animation time in Float: all wave coordinates and amplitudes are Float.
+        val elapsed = now.toFloat() / 1_000_000_000f
         for (b in bubbles) {
             // Subtle independent idle drift; no water simulation or travelling waves.
-            val bob = sin(elapsed * 0.19 + b.phase).toFloat() * spacing * 0.035f
-            val sway = cos(elapsed * 0.13 + b.phase * 1.35).toFloat() * spacing * 0.027f
+            val bob = sin(elapsed * 0.19f + b.phase).toFloat() * spacing * 0.035f
+            val sway = cos(elapsed * 0.13f + b.phase * 1.35f).toFloat() * spacing * 0.027f
             // A broad traveling wave passes beneath the field like something moving
             // under a soft blanket. The phase advances horizontally, with a small
             // depth-dependent offset so neighboring rows follow naturally rather
@@ -232,7 +234,7 @@ class BubbleFieldView(context: Context, private var audio: AsmrAudioEngine) : Vi
             val waterLift = (waterPrimary * 0.27f + waterSecondary * 0.075f) * spacing
             val waterDrift = if (waterUndercurrentEnabled) cos(waterPhase) * spacing * 0.105f else 0f
             val waveCrest = ((waterPrimary + 1f) * 0.5f).coerceIn(0f, 1f)
-            val pulse = 1f + sin(elapsed * 0.48 + b.phase).toFloat() * 0.012f +
+            val pulse = 1f + sin(elapsed * 0.48f + b.phase).toFloat() * 0.012f +
                 if (waterUndercurrentEnabled) waveCrest * 0.032f else 0f
             val reveal = if (b.revealStartNs == 0L) 1f else ((now - b.revealStartNs) / 520_000_000f).coerceIn(0f, 1f)
             val baseX = b.x + sway
