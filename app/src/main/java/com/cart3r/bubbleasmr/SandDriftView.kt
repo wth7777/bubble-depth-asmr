@@ -153,6 +153,9 @@ class SandDriftView(context: Context) : View(context) {
         val now = System.nanoTime()
         val dt = if (lastParticleFrameNs == 0L) 0.016f else ((now - lastParticleFrameNs) / 1_000_000_000f).coerceIn(.001f, .04f)
         lastParticleFrameNs = now
+        // Android View does not expose Compose's Density receiver. Read the
+        // display scale from this View's Resources so all particle physics use px.
+        val density = resources.displayMetrics.density.coerceAtLeast(1f)
         val gravity = 420f * density
         val iterator = grains.iterator()
         while (iterator.hasNext()) {
