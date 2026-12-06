@@ -9,7 +9,6 @@ import android.graphics.Rect
 import android.graphics.Color as AndroidColor
 import android.view.MotionEvent
 import android.view.View
-import android.view.Choreographer
 import android.view.HapticFeedbackConstants
 import android.os.SystemClock
 import kotlin.math.abs
@@ -25,39 +24,6 @@ import kotlin.math.sin
  * gesture additionally gathers/spreads the material around the fingers' centroid.
  */
 class SandDriftView(context: Context) : View(context) {
-    // One guarded display-frame loop owns shoreline animation independently of
-    // touch events and bitmap dirtiness.
-    private var shorelineFrameScheduled = false
-    private val shorelineFrameCallback = Choreographer.FrameCallback {
-        shorelineFrameScheduled = false
-        if (shorelineEnabled && isAttachedToWindow) {
-            invalidate()
-            scheduleShorelineFrame()
-        }
-    }
-
-    private fun scheduleShorelineFrame() {
-        if (!shorelineEnabled || !isAttachedToWindow || shorelineFrameScheduled) return
-        shorelineFrameScheduled = true
-        Choreographer.getInstance().postFrameCallback(shorelineFrameCallback)
-    }
-
-    private fun stopShorelineFrames() {
-        if (!shorelineFrameScheduled) return
-        Choreographer.getInstance().removeFrameCallback(shorelineFrameCallback)
-        shorelineFrameScheduled = false
-    }
-
-    override fun onAttachedToWindow() {
-        super.onAttachedToWindow()
-        if (shorelineEnabled) scheduleShorelineFrame()
-    }
-
-    override fun onDetachedFromWindow() {
-        stopShorelineFrames()
-        sandAudio.release()
-        super.onDetachedFromWindow()
-    }
     private data class Point(var x: Float, var y: Float)
     private data class SandGrain(var x: Float, var y: Float, var vx: Float, var vy: Float, var life: Float, val radius: Float, val shade: Int)
 
@@ -162,21 +128,18 @@ class SandDriftView(context: Context) : View(context) {
 
     /** Shoreline is an optional sand-scene layer; disabled preserves the dry-sand experience. */
     fun setShorelineEnabled(enabled: Boolean) {
-        if (shorelineEnabled == enabled) {
-            if (enabled) scheduleShorelineFrame()
-            return
-        }
+        if (shorelineEnabled == enabled) return
+
         shorelineEnabled = enabled
         shorelineStartMs = SystemClock.uptimeMillis()
         lastShorelineFrameMs = 0L
         shorelinePreviousEdge.fill(Float.NaN)
-        if (enabled) {
-            scheduleShorelineFrame()
-        } else {
-            stopShorelineFrames()
+
+        if (!enabled) {
             shorelineWet.fill(0f)
             needsRender = true
         }
+
         invalidate()
     }
 
@@ -293,6 +256,9 @@ class SandDriftView(context: Context) : View(context) {
                 canvas.drawCircle(px + 3.4f * density, y + (2f + jitter * 4f) * density, radius * .62f, foamPaint)
             }
         }
+
+        // Keep shoreline animation advancing even when no sand particles are active.
+        postInvalidateOnAnimation()
     }
 
     /** Small displaced grains make the finger visibly move material, not just recolour it. */
@@ -629,5 +595,10 @@ class SandDriftView(context: Context) : View(context) {
 
     private fun stopSandSound() {
         sandAudio.fadeOut()
+    }
+
+    override fun onDetachedFromWindow() {
+        sandAudio.release()
+        super.onDetachedFromWindow()
     }
 }
