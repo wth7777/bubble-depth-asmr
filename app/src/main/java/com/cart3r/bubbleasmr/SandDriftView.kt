@@ -41,6 +41,13 @@ class SandDriftView(context: Context) : View(context) {
     private val shorelinePaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val foamPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val seep = FloatArray(gridW * gridH)
+    // Shoreline moisture is independent of hand-digging seepage and slowly dries after retreat.
+    private val shorelineWet = FloatArray(gridW * gridH)
+    private var shorelineEnabled = false
+    private var shorelineStartMs = SystemClock.uptimeMillis()
+    private var lastShorelineFrameMs = 0L
+    private val shorelinePreviousEdge = FloatArray(gridW) { Float.NaN }
+    private val shorelineCurrentEdge = FloatArray(gridW)
     // Persistent excavation memory ensures the exposed bottom layer stays dark even
     // after the height field locally smooths or settles toward a flatter profile.
     private val excavation = FloatArray(gridW * gridH)
@@ -134,6 +141,20 @@ class SandDriftView(context: Context) : View(context) {
         if (!enabled) sandAudio.stopImmediately()
     }
 
+    /** Shoreline is an optional sand-scene layer; disabled preserves the dry-sand experience. */
+    fun setShorelineEnabled(enabled: Boolean) {
+        if (shorelineEnabled == enabled) return
+        shorelineEnabled = enabled
+        shorelineStartMs = SystemClock.uptimeMillis()
+        lastShorelineFrameMs = 0L
+        shorelinePreviousEdge.fill(Float.NaN)
+        if (!enabled) {
+            shorelineWet.fill(0f)
+            needsRender = true
+        }
+        invalidate()
+    }
+
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
         if (width <= 0 || height <= 0) return
@@ -143,55 +164,102 @@ class SandDriftView(context: Context) : View(context) {
         dst.set(0, 0, width, height)
         canvas.drawColor(AndroidColor.rgb(188, 145, 91), PorterDuff.Mode.SRC)
         canvas.drawBitmap(bitmap, null, dst, bitmapPaint)
-        drawShoreline(canvas)
+        if (shorelineEnabled) drawShoreline(canvas)
         drawSandGrains(canvas)
         canvas.restoreToCount(saveCount)
     }
 
-    /** A shallow, translucent shoreline that washes over the upper half of the sand. */
+    /** A shallow, translucent wash with a time-warped, non-periodic-feeling surge.
+     * Several incommensurate oscillations create varied pauses, surges, and retreats rather than
+     * a fixed repeating beat. The middle of the frame reaches farther up the beach than the sides.
+     */
     private fun drawShoreline(canvas: Canvas) {
         val now = SystemClock.uptimeMillis()
-        val cycle = (now % 8200L) / 8200f
-        val swell = ((sin(cycle * (Math.PI * 2.0) - Math.PI / 2.0) + 1.0) * .5).toFloat()
-        val edge = height * (.345f + .155f * swell)
-        shorelinePath.reset()
-        shorelinePath.moveTo(0f, 0f)
-        shorelinePath.lineTo(width.toFloat(), 0f)
-        val segments = 36
-        for (step in segments downTo 0) {
-            val x = width * (step / segments.toFloat())
-            val ripple = sin(step * .62f + cycle * 6.283f) * height * .006f +
-                sin(step * .19f - cycle * 4.1f) * height * .003f
-            shorelinePath.lineTo(x, edge + ripple)
+        val elapsed = (now - shorelineStartMs) * .001f
+        val dt = if (lastShorelineFrameMs == 0L) .016f else ((now - lastShorelineFrameMs) * .001f).coerceIn(.001f, .05f)
+        lastShorelineFrameMs = now
+        val density = resources.displayMetrics.density.coerceAtLeast(1f)
+        val edge = shorelineCurrentEdge
+        var changedWetness = false
+        for (x in 0 until gridW) {
+            val yEdge = shorelineEdgeAt(x, elapsed)
+            edge[x] = yEdge
+            val previous = shorelinePreviousEdge[x]
+            if (previous.isFinite() && yEdge < previous - .12f) {
+                // The waterline is retreating toward the sea: leave a wet band behind.
+                val from = max(0, yEdge.toInt())
+                val to = min(gridH - 1, (previous + 1f).toInt())
+                for (gy in from..to) {
+                    val distance = (gy - yEdge) / max(1f, previous - yEdge)
+                    val fade = (1f - abs(distance - .42f) * 1.55f).coerceIn(0f, 1f)
+                    val idx = gy * gridW + x
+                    shorelineWet[idx] = max(shorelineWet[idx], fade * .92f)
+                    changedWetness = true
+                }
+            }
+            shorelinePreviousEdge[x] = yEdge
         }
-        shorelinePath.close()
-        shorelinePaint.shader = LinearGradient(
-            0f, 0f, 0f, max(1f, edge),
-            intArrayOf(AndroidColor.argb(48, 91, 174, 190), AndroidColor.argb(35, 100, 183, 194), AndroidColor.argb(9, 170, 218, 218)),
-            floatArrayOf(0f, .72f, 1f), Shader.TileMode.CLAMP
+        // Moisture fades over many seconds, not instantly; this is intentionally subtle.
+        if (dt > 0f) {
+            val dryFactor = kotlin.math.exp(-dt / 34f)
+            for (i in shorelineWet.indices) {
+                val before = shorelineWet[i]
+                if (before > .003f) {
+                    shorelineWet[i] = before * dryFactor
+                    changedWetness = true
+                }
+            }
+        }
+        if (changedWetness) needsRender = true
+
+        // The water sheet is translucent so the underlying sand remains visible.
+        val path = android.graphics.Path().apply {
+            moveTo(0f, 0f)
+            lineTo(width.toFloat(), 0f)
+            for (x in gridW - 1 downTo 0) {
+                lineTo(x.toFloat() / (gridW - 1) * width, edge[x] / gridH * height)
+            }
+            close()
+        }
+        shorelinePaint.shader = android.graphics.LinearGradient(
+            0f, 0f, 0f, height * .58f,
+            intArrayOf(AndroidColor.argb(82, 91, 174, 184), AndroidColor.argb(105, 111, 194, 198), AndroidColor.argb(35, 157, 220, 216)),
+            floatArrayOf(0f, .68f, 1f), android.graphics.Shader.TileMode.CLAMP
         )
-        canvas.drawPath(shorelinePath, shorelinePaint)
+        canvas.drawPath(path, shorelinePaint)
         shorelinePaint.shader = null
 
-        // Foam is strongest near the advancing crest, then thins as the water drains back.
-        val foamLife = (1f - abs(swell - .72f) / .42f).coerceIn(0f, 1f)
-        val spacing = (resources.displayMetrics.density * 13f).coerceAtLeast(9f)
-        var x = 0f
-        var n = 0
-        while (x <= width) {
-            val wobble = sin(n * 1.71f + cycle * 6.283f) * height * .0045f
-            val radius = (resources.displayMetrics.density * (1.0f + ((n * 37) % 9) * .19f))
-            foamPaint.color = AndroidColor.WHITE
-            foamPaint.alpha = (foamLife * (88f + (n % 4) * 18f)).toInt().coerceIn(0, 145)
-            canvas.drawCircle(x, edge + wobble, radius, foamPaint)
-            if (n % 3 == 0) {
-                foamPaint.alpha = (foamPaint.alpha * .62f).toInt()
-                canvas.drawCircle(x + radius * 1.6f, edge + wobble + radius * .7f, radius * .48f, foamPaint)
+        // Broken, clustered foam: irregular spacing and size, with a few detached bubbles.
+        val pulse = (.48f + .30f * sin(elapsed * .37f + 1.1f) + .22f * sin(elapsed * .17f)).coerceIn(.18f, 1f)
+        foamPaint.color = AndroidColor.WHITE
+        for (x in 2 until gridW - 2 step 3) {
+            val n = (sin(x * 12.9898f + elapsed * .31f) * 43758.5453f)
+            val jitter = abs(n - n.toInt().toFloat())
+            if (jitter < .43f) continue
+            val y = edge[x] / gridH * height
+            val px = x.toFloat() / (gridW - 1) * width
+            val radius = (.45f + jitter * 1.15f) * density
+            foamPaint.alpha = (pulse * (105f + jitter * 125f)).toInt().coerceIn(0, 230)
+            canvas.drawCircle(px, y + (jitter - .5f) * 7f * density, radius, foamPaint)
+            if (jitter > .82f) {
+                foamPaint.alpha = (foamPaint.alpha * .55f).toInt()
+                canvas.drawCircle(px + 3.4f * density, y + (2f + jitter * 4f) * density, radius * .62f, foamPaint)
             }
-            x += spacing * (0.72f + (n % 4) * .13f)
-            n++
         }
         postInvalidateOnAnimation()
+    }
+
+    private fun shorelineEdgeAt(x: Int, nowSeconds: Float): Float {
+        val nx = x.toFloat() / (gridW - 1)
+        val t = nowSeconds
+        val slow = sin(t * .19f + .35f) * .5f + sin(t * .071f + 1.7f) * .28f + sin(t * .037f + 2.4f) * .22f
+        val quick = sin(t * .43f + sin(t * .11f) * .8f) * .075f + sin(t * .29f + 1.8f) * .045f
+        val surge = (slow * .5f + .5f + quick).coerceIn(0f, 1f)
+        val centerBowl = kotlin.math.exp(-((nx - .5f) * (nx - .5f) / .075f).toDouble()).toFloat()
+        val irregular = sin(nx * 17.0f + t * .13f) * .010f + sin(nx * 31.0f - t * .09f) * .004f
+        val depth = .365f + centerBowl * .105f
+        val excursion = (.035f + surge * .095f)
+        return ((depth + excursion + irregular) * gridH).coerceIn(gridH * .30f, gridH * .56f)
     }
 
     /** Small displaced grains make the finger visibly move material, not just recolour it. */
@@ -314,6 +382,12 @@ class SandDriftView(context: Context) : View(context) {
                 r = r * (1f - wet * .34f) + 54f * waterSheen
                 g = g * (1f - wet * .20f) + 125f * waterSheen
                 b = b * (1f - wet * .08f) + 158f * waterSheen
+                val shoreDamp = shorelineWet[i].coerceIn(0f, 1f)
+                // A thin, warm umber darkening: visibly wet, but still recognisably sand.
+                val wetShade = shoreDamp * .27f
+                r *= 1f - wetShade
+                g *= 1f - wetShade * .82f
+                b *= 1f - wetShade * .62f
                 pixels[i] = (0xFF shl 24) or (r.toInt().coerceIn(0, 255) shl 16) or
                     (g.toInt().coerceIn(0, 255) shl 8) or b.toInt().coerceIn(0, 255)
             }

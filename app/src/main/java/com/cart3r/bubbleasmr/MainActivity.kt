@@ -145,6 +145,7 @@ private fun StillwaterApp(audio: AsmrAudioEngine, prefs: android.content.SharedP
     var expandedDrift by remember { mutableStateOf<String?>(null) }
     var sandView by remember { mutableStateOf<SandDriftView?>(null) }
     var sandSiftVolume by remember { mutableStateOf(prefs.getFloat("sand_sift_volume", 0.72f)) }
+    var shorelineEnabled by remember { mutableStateOf(prefs.getBoolean("sand_shoreline_enabled", false)) }
     val healingVolumes = remember { mutableStateListOf(*(0..3).map { prefs.getFloat("healing_volume_$it", 0.72f) }.toTypedArray()) }
     val oggVolumes = remember { mutableStateListOf(*(0..6).map { prefs.getFloat("atmosphere_volume_$it", 0.72f) }.toTypedArray()) }
     val oggEnabled = remember { mutableStateListOf(*(0..6).map { prefs.getBoolean("atmosphere_enabled_$it", false) }.toTypedArray()) }
@@ -169,10 +170,12 @@ private fun StillwaterApp(audio: AsmrAudioEngine, prefs: android.content.SharedP
                     factory = { context -> SandDriftView(context).also { view ->
                         sandView = view
                         view.setSandSoundVolume(sandSiftVolume * ambientVolume.coerceIn(0f, 1f))
+                        view.setShorelineEnabled(shorelineEnabled)
                     } },
                     update = { view ->
                         if (sandView !== view) sandView = view
                         view.setSandSoundVolume(sandSiftVolume * ambientVolume.coerceIn(0f, 1f))
+                        view.setShorelineEnabled(shorelineEnabled)
                     }
                 )
                 Box(Modifier.fillMaxWidth().padding(16.dp), contentAlignment = Alignment.TopStart) {
@@ -340,10 +343,47 @@ private fun StillwaterApp(audio: AsmrAudioEngine, prefs: android.content.SharedP
                                 prefs.edit().putFloat("sand_sift_volume", it).apply()
                             }
                         }
-                    }
+                        GlassPanel {
+                            Text("SAND EXPERIENCE", color = Gold, fontSize = 11.sp, letterSpacing = 2.sp, fontWeight = FontWeight.SemiBold)
+                            Text("Keep the original dry beach, or bring in a gentle shoreline", color = Mist.copy(alpha = .82f), fontSize = 11.sp)
+                            Row(
+                                Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
+                                    .background(if (!shorelineEnabled) Teal.copy(alpha = .13f) else Color(0x16000000))
+                                    .border(1.dp, if (!shorelineEnabled) Teal.copy(alpha = .55f) else Color(0x22FFFFFF), RoundedCornerShape(14.dp))
+                                    .clickable {
+                                        audio.playUiClick()
+                                        shorelineEnabled = false
+                                        prefs.edit().putBoolean("sand_shoreline_enabled", false).apply()
+                                        sandView?.setShorelineEnabled(false)
+                                    }.padding(12.dp), verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(Modifier.weight(1f)) {
+                                    Text("Dry Sand", color = Pearl, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                                    Text("The original untouched beach experience", color = Mist.copy(alpha = .78f), fontSize = 11.sp)
+                                }
+                                if (!shorelineEnabled) Text("SELECTED", color = Teal, fontSize = 9.sp, letterSpacing = 1.sp)
+                            }
+                            Row(
+                                Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
+                                    .background(if (shorelineEnabled) Teal.copy(alpha = .13f) else Color(0x16000000))
+                                    .border(1.dp, if (shorelineEnabled) Teal.copy(alpha = .55f) else Color(0x22FFFFFF), RoundedCornerShape(14.dp))
+                                    .clickable {
+                                        audio.playUiClick()
+                                        shorelineEnabled = true
+                                        prefs.edit().putBoolean("sand_shoreline_enabled", true).apply()
+                                        sandView?.setShorelineEnabled(true)
+                                    }.padding(12.dp), verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(Modifier.weight(1f)) {
+                                    Text("Gentle Shoreline", color = Pearl, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                                    Text("Irregular waves, wet sand and soft foam", color = Mist.copy(alpha = .78f), fontSize = 11.sp)
+                                }
+                                if (shorelineEnabled) Text("SELECTED", color = Teal, fontSize = 9.sp, letterSpacing = 1.sp)
+                            }
                         }
-                    }
-                    GlassPanel {
+                        }
+                        }
+                        GlassPanel {
                         Text("HEALING FREQUENCIES", color = Gold, fontSize = 11.sp, letterSpacing = 2.sp, fontWeight = FontWeight.SemiBold)
                         Text("Soft tonal layers to shape your listening mood", color = Mist.copy(alpha = .82f), fontSize = 11.sp)
                         Text("Traditional wellness associations, not proven medical treatments.", color = Mist.copy(alpha = .62f), fontSize = 9.sp)
