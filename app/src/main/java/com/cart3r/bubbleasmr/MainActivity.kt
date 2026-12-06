@@ -327,6 +327,80 @@ private fun StillwaterApp(audio: AsmrAudioEngine, prefs: android.content.SharedP
                         }
                     } else if (expandedDrift == "sand") {
                         GlassPanel {
+                            GlassPanel {
+                                Text(
+                                    "SAND EXPERIENCE",
+                                    color = Gold,
+                                    fontSize = 11.sp,
+                                    letterSpacing = 2.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                Text(
+                                    "Keep the original dry beach, or bring in a gentle shoreline",
+                                    color = Mist.copy(alpha = .82f),
+                                    fontSize = 11.sp
+                                )
+                                Row(
+                                    Modifier.fillMaxWidth()
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .background(if (!shorelineEnabled) Teal.copy(alpha = .13f) else Color(0x16000000))
+                                        .border(
+                                            1.dp,
+                                            if (!shorelineEnabled) Teal.copy(alpha = .55f) else Color(0x22FFFFFF),
+                                            RoundedCornerShape(14.dp)
+                                        )
+                                        .clickable {
+                                            audio.playUiClick()
+                                            shorelineEnabled = false
+                                            prefs.edit().putBoolean("sand_shoreline_enabled", false).apply()
+                                            sandView?.setShorelineEnabled(false)
+                                        }
+                                        .padding(12.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(Modifier.weight(1f)) {
+                                        Text("Dry Sand", color = Pearl, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                                        Text(
+                                            "The original untouched beach experience",
+                                            color = Mist.copy(alpha = .78f),
+                                            fontSize = 11.sp
+                                        )
+                                    }
+                                    if (!shorelineEnabled) {
+                                        Text("SELECTED", color = Teal, fontSize = 9.sp, letterSpacing = 1.sp)
+                                    }
+                                }
+                                Row(
+                                    Modifier.fillMaxWidth()
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .background(if (shorelineEnabled) Teal.copy(alpha = .13f) else Color(0x16000000))
+                                        .border(
+                                            1.dp,
+                                            if (shorelineEnabled) Teal.copy(alpha = .55f) else Color(0x22FFFFFF),
+                                            RoundedCornerShape(14.dp)
+                                        )
+                                        .clickable {
+                                            audio.playUiClick()
+                                            shorelineEnabled = true
+                                            prefs.edit().putBoolean("sand_shoreline_enabled", true).apply()
+                                            sandView?.setShorelineEnabled(true)
+                                        }
+                                        .padding(12.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(Modifier.weight(1f)) {
+                                        Text("Gentle Shoreline", color = Pearl, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                                        Text(
+                                            "Irregular waves, wet sand and soft foam",
+                                            color = Mist.copy(alpha = .78f),
+                                            fontSize = 11.sp
+                                        )
+                                    }
+                                    if (shorelineEnabled) {
+                                        Text("SELECTED", color = Teal, fontSize = 9.sp, letterSpacing = 1.sp)
+                                    }
+                                }
+                            }
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Text("SAND SOUND CONTROLS", color = Gold, fontSize = 11.sp, letterSpacing = 2.sp, fontWeight = FontWeight.SemiBold)
                                 Spacer(Modifier.weight(1f))
