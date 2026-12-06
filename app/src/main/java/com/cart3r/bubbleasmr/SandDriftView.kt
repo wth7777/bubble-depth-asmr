@@ -647,25 +647,27 @@ class SandDriftView(context: Context) : View(context) {
                     excavation[i],
                     excavation[below]
                 )
-if (verticalExcavation >= .0035f) {
-                val difference =
-                    shorelineSmoothScratch[i] -
-                        shorelineSmoothScratch[below]
 
-                if (abs(difference) > .0005f) {
-                    val transfer = (
-                        abs(difference) *
-                            .075f *
-                            strength *
-                            1.12f
-                    ).coerceAtMost(.0018f)
+                if (verticalExcavation >= .0035f) {
+                    val difference =
+                        shorelineSmoothScratch[i] -
+                            shorelineSmoothScratch[below]
 
-                    if (difference > 0f) {
-                        shorelineTerrainDelta[i] -= transfer
-                        shorelineTerrainDelta[below] += transfer
-                    } else {
-                        shorelineTerrainDelta[i] += transfer
-                        shorelineTerrainDelta[below] -= transfer
+                    if (abs(difference) > .0005f) {
+                        val transfer = (
+                            abs(difference) *
+                                .075f *
+                                strength *
+                                1.12f
+                        ).coerceAtMost(.0018f)
+
+                        if (difference > 0f) {
+                            shorelineTerrainDelta[i] -= transfer
+                            shorelineTerrainDelta[below] += transfer
+                        } else {
+                            shorelineTerrainDelta[i] += transfer
+                            shorelineTerrainDelta[below] -= transfer
+                        }
                     }
                 }
             }
