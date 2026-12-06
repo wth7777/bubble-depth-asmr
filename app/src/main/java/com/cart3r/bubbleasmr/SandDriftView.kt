@@ -55,6 +55,7 @@ class SandDriftView(context: Context) : View(context) {
 
     override fun onDetachedFromWindow() {
         stopShorelineFrames()
+        sandAudio.release()
         super.onDetachedFromWindow()
     }
     private data class Point(var x: Float, var y: Float)
@@ -628,10 +629,5 @@ class SandDriftView(context: Context) : View(context) {
 
     private fun stopSandSound() {
         sandAudio.fadeOut()
-    }
-
-    override fun onDetachedFromWindow() {
-        sandAudio.release()
-        super.onDetachedFromWindow()
     }
 }
