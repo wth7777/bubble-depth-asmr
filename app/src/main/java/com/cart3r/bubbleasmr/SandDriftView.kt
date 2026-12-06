@@ -82,6 +82,7 @@ class SandDriftView(context: Context) : View(context) {
     private var lastShorelineTerrainUpdateMs = 0L
 
     private val shorelineAdvanceAccum = FloatArray(gridW)
+    private val shorelineFoamCycleSpawned = BooleanArray(gridW)
 
     private val foamPath = android.graphics.Path()
     private val foamDetailPath = android.graphics.Path()
@@ -174,6 +175,7 @@ class SandDriftView(context: Context) : View(context) {
         shorelineWetDirty = false
         shorelinePreviousEdge.fill(Float.NaN)
         shorelineAdvanceAccum.fill(0f)
+        shorelineFoamCycleSpawned.fill(false)
         shorelineTerrainDelta.fill(0f)
         shorelineTerrainStrength.fill(0f)
         shorelineFoam.clear()
@@ -212,6 +214,7 @@ class SandDriftView(context: Context) : View(context) {
         lastShorelineWetUpdateMs = shorelineStartMs
         lastShorelineWetRenderMs = 0L
         shorelinePreviousEdge.fill(Float.NaN)
+        shorelineFoamCycleSpawned.fill(false)
         shorelineWetDirty = false
 
         if (!enabled) {
@@ -863,6 +866,87 @@ sedimentDelta[donor] -= carried
                     .coerceIn(-0.82f, 0.66f)
         }
 
+        // 7. Underwater micro-sediment redistribution.
+        //
+        // This pass only works where BOTH cells contain water.
+        // It gently moves material from a slightly higher cell to
+        // a slightly lower cell. Every transfer is equal and opposite,
+        // preserving local sand mass.
+        //
+        // Larger terrain features and sculpted channels are protected
+        // by the small-difference threshold and limited transfer rate.
+
+        heights.copyInto(shorelineSmoothScratch)
+        v5TerrainDelta.fill(0f)
+
+        for (x in 1 until gridW - 2) {
+            val edge = shorelineCurrentEdge[x]
+            if (edge <= 0f) continue
+
+            val y0 = (edge.toInt() - 50).coerceAtLeast(1)
+            val y1 = (edge.toInt() + 20).coerceAtMost(gridH - 2)
+
+            for (y in y0..y1) {
+                val i = y * gridW + x
+
+                for (direction in 0..1) {
+                    val n = if (direction == 0) i + 1 else i + gridW
+
+                    // Both cells must actually be submerged.
+                    val sharedDepth = min(waterDepth[i], waterDepth[n])
+                    if (sharedDepth < .0007f) continue
+
+                    val wetFactor = (sharedDepth / .018f).coerceIn(0f, 1f)
+
+                    val speedX = (waterFlowX[i] + waterFlowX[n]) * .5f
+                    val speedY = (waterFlowY[i] + waterFlowY[n]) * .5f
+                    val flowSpeed = sqrt(speedX * speedX + speedY * speedY)
+
+                    val difference =
+                        shorelineSmoothScratch[i] - shorelineSmoothScratch[n]
+
+                    val absoluteDifference = kotlin.math.abs(difference)
+
+                    // Only remove small-scale irregularities.
+                    // Larger differences remain for the existing slumping
+                    // and sediment transport systems to handle.
+                    val threshold = .0025f + (1f - wetFactor) * .0012f
+                    val excess = absoluteDifference - threshold
+
+                    if (excess <= 0f) continue
+
+                    val mobility =
+                        (0.10f + wetFactor * 0.10f + flowSpeed * .015f)
+                            .coerceIn(.10f, .24f)
+
+                    val transfer = min(
+                        min(
+                            excess * mobility * step,
+                            .00032f
+                        ),
+                        absoluteDifference * .20f
+                    )
+
+                    if (transfer <= 0f) continue
+
+                    if (difference > 0f) {
+                        v5TerrainDelta[i] -= transfer
+                        v5TerrainDelta[n] += transfer
+                    } else {
+                        v5TerrainDelta[i] += transfer
+                        v5TerrainDelta[n] -= transfer
+                    }
+                }
+            }
+        }
+
+        // Apply equal-and-opposite transfers.
+        for (i in 0 until count) {
+            heights[i] =
+                (shorelineSmoothScratch[i] + v5TerrainDelta[i])
+                    .coerceIn(-0.82f, 0.66f)
+        }
+
         // Foam reads the accumulated advancing-wave movement before it is cleared.
         updateShorelineFoam(step)
 
@@ -870,35 +954,72 @@ sedimentDelta[donor] -= carried
         needsRender = true
     }
 
+    private fun shorelineFoamPhaseAt(x: Int, nowSeconds: Float): Float {
+        val nx = x.toFloat() / (gridW - 1)
+
+        val rawPhase = nowSeconds / 9.2f +
+            nx * .08f +
+            .018f * sin(
+                nx * (Math.PI.toFloat() * 2f * 1.4f) +
+                    nowSeconds * .13f
+            )
+
+        return ((rawPhase % 1f) + 1f) % 1f
+    }
+
     private fun updateShorelineFoam(dt: Float) {
+        val elapsedSeconds =
+            (SystemClock.uptimeMillis() - shorelineStartMs) * .001f
+
         for (x in 3 until gridW - 3 step 3) {
+            val phase = shorelineFoamPhaseAt(x, elapsedSeconds)
             val advance = shorelineAdvanceAccum[x]
-            if (advance < 0.055f) continue
 
-            val spawnCount = (advance * 2.4f).toInt().coerceIn(1, 5)
+            // Re-arm only after the next genuine wave cycle has begun.
+            if (phase < .08f) {
+                shorelineFoamCycleSpawned[x] = false
+            }
 
-            repeat(spawnCount) {
-                if (shorelineFoam.size >= 850) return@repeat
+            // Foam is emitted near the end of the advancing phase,
+            // before the wave changes direction.
+            val inFoamWindow = phase >= .285f && phase <= .355f
+            val stillAdvancing = shorelineEdgeDelta[x] > .001f
 
-                val spreadX = (nextFoamRandom() - 0.5f) * 5.5f
-                val spreadY = nextFoamRandom() * 3.5f
-                val direction = (nextFoamRandom() - 0.5f)
+            if (
+                !shorelineFoamCycleSpawned[x] &&
+                    inFoamWindow &&
+                    stillAdvancing &&
+                    advance >= .055f
+            ) {
+                shorelineFoamCycleSpawned[x] = true
 
-                shorelineFoam.add(
-                    ShoreFoamParticle(
-                        x = (x + spreadX).coerceIn(
-                            1f, (gridW - 2).toFloat()
-                        ),
-                        y = (shorelineCurrentEdge[x] - 1.5f + spreadY)
-                            .coerceIn(1f, (gridH - 2).toFloat()),
-                        vx = direction * 0.7f,
-                        vy = 0.25f + nextFoamRandom() * 0.55f,
-                        age = 0f,
-                        lifetime = 2.4f + nextFoamRandom() * 1.8f,
-                        radius = 0.55f + nextFoamRandom() * 1.25f,
-                        seed = foamRandom
+                val spawnCount =
+                    (advance * 2.4f).toInt().coerceIn(1, 5)
+
+                repeat(spawnCount) {
+                    if (shorelineFoam.size >= 850) return@repeat
+
+                    val spreadX = (nextFoamRandom() - 0.5f) * 5.5f
+                    val spreadY = nextFoamRandom() * 3.5f
+                    val direction = nextFoamRandom() - 0.5f
+
+                    shorelineFoam.add(
+                        ShoreFoamParticle(
+                            x = (x + spreadX).coerceIn(
+                                1f,
+                                (gridW - 2).toFloat()
+                            ),
+                            y = (shorelineCurrentEdge[x] - 1.5f + spreadY)
+                                .coerceIn(1f, (gridH - 2).toFloat()),
+                            vx = direction * 0.7f,
+                            vy = 0.25f + nextFoamRandom() * 0.55f,
+                            age = 0f,
+                            lifetime = 2.4f + nextFoamRandom() * 1.8f,
+                            radius = 0.55f + nextFoamRandom() * 1.25f,
+                            seed = foamRandom
+                        )
                     )
-                )
+                }
             }
         }
 
