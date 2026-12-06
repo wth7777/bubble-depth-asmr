@@ -38,9 +38,12 @@ class SandDriftView(context: Context) : View(context) {
     private val shorelineWet = FloatArray(gridW * gridH)
     private var shorelineEnabled = false
     private var shorelineStartMs = SystemClock.uptimeMillis()
-    private var lastShorelineFrameMs = 0L
     private val shorelinePreviousEdge = FloatArray(gridW) { Float.NaN }
     private val shorelineCurrentEdge = FloatArray(gridW)
+    private var lastShorelineWetUpdateMs = 0L
+    private var lastShorelineWetRenderMs = 0L
+    private var shorelineWetDirty = false
+    private var shorelineWetHasMoisture = false
     private val shorelinePaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val foamPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     // Persistent excavation memory ensures the exposed bottom layer stays dark even
@@ -114,8 +117,12 @@ class SandDriftView(context: Context) : View(context) {
         }
         seep.fill(0f)
         shorelineWet.fill(0f)
+        shorelineWetHasMoisture = false
+        shorelineWetDirty = false
         shorelinePreviousEdge.fill(Float.NaN)
         shorelineStartMs = SystemClock.uptimeMillis()
+        lastShorelineWetUpdateMs = shorelineStartMs
+        lastShorelineWetRenderMs = 0L
         excavation.fill(0f)
         grains.clear()
         lastParticleFrameNs = 0L
@@ -132,11 +139,14 @@ class SandDriftView(context: Context) : View(context) {
 
         shorelineEnabled = enabled
         shorelineStartMs = SystemClock.uptimeMillis()
-        lastShorelineFrameMs = 0L
+        lastShorelineWetUpdateMs = shorelineStartMs
+        lastShorelineWetRenderMs = 0L
         shorelinePreviousEdge.fill(Float.NaN)
+        shorelineWetDirty = false
 
         if (!enabled) {
             shorelineWet.fill(0f)
+            shorelineWetHasMoisture = false
             needsRender = true
         }
 
@@ -173,54 +183,136 @@ class SandDriftView(context: Context) : View(context) {
     private fun shorelineEdgeAt(x: Int, nowSeconds: Float): Float {
         val nx = x.toFloat() / (gridW - 1)
         val t = nowSeconds
-        val slow = sin(t * .19f + .35f) * .5f + sin(t * .071f + 1.7f) * .28f + sin(t * .037f + 2.4f) * .22f
-        val quick = sin(t * .43f + sin(t * .11f) * .8f) * .075f + sin(t * .29f + 1.8f) * .045f
-        val surge = (slow * .5f + .5f + quick).coerceIn(0f, 1f)
-        val centerBowl = kotlin.math.exp(-((nx - .5f) * (nx - .5f) / .075f).toDouble()).toFloat()
-        val irregular = sin(nx * 17.0f + t * .13f) * .010f + sin(nx * 31.0f - t * .09f) * .004f
-        val depth = .365f + centerBowl * .105f
-        val excursion = (.035f + surge * .095f)
-        return ((depth + excursion + irregular) * gridH).coerceIn(gridH * .30f, gridH * .56f)
+
+        // A 9.2-second wave cycle with a slight phase difference
+        // across the shoreline creates a traveling, irregular front.
+        val rawPhase = t / 9.2f +
+            nx * .08f +
+            .018f * sin(nx * (Math.PI.toFloat() * 2f * 1.4f) + t * .13f)
+
+        val phase = ((rawPhase % 1f) + 1f) % 1f
+
+        // Water advances relatively quickly, then retreats more slowly.
+        val runUp = if (phase < .34f) {
+            val u = phase / .34f
+            u * u * (3f - 2f * u)
+        } else {
+            val u = (phase - .34f) / .66f
+            1f - u * u * (3f - 2f * u)
+        }
+
+        // Gentle long-period variation in wave-group strength.
+        val group = .92f + .08f *
+            (.5f + .5f * sin(t * .24f + nx * 2.8f))
+
+        // The center reaches a little farther up the beach.
+        val centerOffset = nx - .5f
+        val centerBowl = kotlin.math.exp(
+            (-(centerOffset * centerOffset) / .075f).toDouble()
+        ).toFloat()
+
+        // Short ripples and small irregularities keep the edge organic.
+        val shortWave = sin(t * 1.15f + nx * 4.7f) * .007f
+
+        val irregular =
+            sin(nx * 17f + t * .17f) * .005f +
+            sin(nx * 31f - t * .12f) * .003f
+
+        val normalizedEdge =
+            .345f +
+            centerBowl * .025f +
+            runUp * .13f * group +
+            shortWave +
+            irregular
+
+        // Wide safety bounds; normal wave motion must not hit either clamp.
+        return (normalizedEdge * gridH)
+            .coerceIn(gridH * .30f, gridH * .54f)
     }
 
     private fun drawShoreline(canvas: Canvas) {
         val now = SystemClock.uptimeMillis()
         val elapsed = (now - shorelineStartMs) * .001f
-        val dt = if (lastShorelineFrameMs == 0L) .016f else ((now - lastShorelineFrameMs) * .001f).coerceIn(.001f, .05f)
-        lastShorelineFrameMs = now
         val density = resources.displayMetrics.density.coerceAtLeast(1f)
         val edge = shorelineCurrentEdge
-        var changedWetness = false
         for (x in 0 until gridW) {
             val yEdge = shorelineEdgeAt(x, elapsed)
             edge[x] = yEdge
+
             val previous = shorelinePreviousEdge[x]
+
             if (previous.isFinite() && yEdge < previous - .12f) {
-                // The waterline is retreating toward the sea: leave a wet band behind.
+                // The wave is retreating. Leave a damp band behind.
                 val from = max(0, yEdge.toInt())
                 val to = min(gridH - 1, (previous + 1f).toInt())
+
                 for (gy in from..to) {
-                    val distance = (gy - yEdge) / max(1f, previous - yEdge)
-                    val fade = (1f - abs(distance - .42f) * 1.55f).coerceIn(0f, 1f)
+                    val distance =
+                        (gy - yEdge) / max(1f, previous - yEdge)
+
+                    val fade =
+                        (1f - abs(distance - .42f) * 1.55f)
+                            .coerceIn(0f, 1f)
+
                     val idx = gy * gridW + x
-                    shorelineWet[idx] = max(shorelineWet[idx], fade * .92f)
-                    changedWetness = true
+                    val wetValue = fade * .92f
+
+                    if (wetValue > shorelineWet[idx] + .002f) {
+                        shorelineWet[idx] = wetValue
+                        shorelineWetDirty = true
+                        shorelineWetHasMoisture = true
+                    }
                 }
             }
+
             shorelinePreviousEdge[x] = yEdge
         }
-        // Moisture fades over many seconds, not instantly; this is intentionally subtle.
-        if (dt > 0f) {
-            val dryFactor = kotlin.math.exp(-dt / 34f)
-            for (i in shorelineWet.indices) {
-                val before = shorelineWet[i]
-                if (before > .003f) {
-                    shorelineWet[i] = before * dryFactor
-                    changedWetness = true
+
+        // Update moisture at 10 Hz, not on every display frame.
+        if (lastShorelineWetUpdateMs == 0L) {
+            lastShorelineWetUpdateMs = now
+        }
+
+        if (now - lastShorelineWetUpdateMs >= 100L) {
+            val dryDt = ((now - lastShorelineWetUpdateMs) * .001f)
+                .coerceIn(.001f, .5f)
+
+            lastShorelineWetUpdateMs = now
+
+            if (shorelineWetHasMoisture) {
+                val dryFactor = kotlin.math.exp(-dryDt / 34f)
+                var anyWet = false
+
+                for (i in shorelineWet.indices) {
+                    val before = shorelineWet[i]
+
+                    if (before > .003f) {
+                        val after = before * dryFactor
+
+                        if (after > .003f) {
+                            shorelineWet[i] = after
+                            anyWet = true
+                        } else {
+                            shorelineWet[i] = 0f
+                        }
+                    }
                 }
+
+                shorelineWetHasMoisture = anyWet
+                shorelineWetDirty = true
             }
         }
-        if (changedWetness) needsRender = true
+
+        // Throttle expensive sand bitmap rebuilds.
+        if (
+            shorelineWetDirty &&
+            (lastShorelineWetRenderMs == 0L ||
+                now - lastShorelineWetRenderMs >= 180L)
+        ) {
+            needsRender = true
+            lastShorelineWetRenderMs = now
+            shorelineWetDirty = false
+        }
 
         // The water sheet is translucent so the underlying sand remains visible.
         val path = android.graphics.Path().apply {
@@ -240,10 +332,15 @@ class SandDriftView(context: Context) : View(context) {
         shorelinePaint.shader = null
 
         // Broken, clustered foam: irregular spacing and size, with a few detached bubbles.
-        val pulse = (.48f + .30f * sin(elapsed * .37f + 1.1f) + .22f * sin(elapsed * .17f)).coerceIn(.18f, 1f)
+        val foamPhase =
+            elapsed * (2f * Math.PI.toFloat() / 9.2f) - .65f
+
+        val pulse = (
+            .25f + .75f * (.5f + .5f * sin(foamPhase))
+        ).coerceIn(.25f, 1f)
         foamPaint.color = AndroidColor.WHITE
         for (x in 2 until gridW - 2 step 3) {
-            val n = (sin(x * 12.9898f + elapsed * .31f) * 43758.5453f)
+            val n = (sin(x * 12.9898f + elapsed * .72f) * 43758.5453f)
             val jitter = abs(n - n.toInt().toFloat())
             if (jitter < .43f) continue
             val y = edge[x] / gridH * height
