@@ -302,6 +302,30 @@ class SandDriftView(context: Context) : View(context) {
             shorelineEdgeDelta[x] =
                 if (previous.isFinite()) yEdge - previous else 0f
 
+            if (previous.isFinite() && yEdge > previous + .008f) {
+                // Deposit foam at the actual moving water boundary.
+                // The stored grid position does not follow the wave afterward.
+                val depositY = yEdge.toInt()
+
+                for (offset in 0..5) {
+                    val fy = depositY + offset
+                    if (fy !in 1 until gridH - 1) continue
+
+                    val noise = shorelineFoamNoise(x * 7 + offset * 19, 71)
+                    if (noise < .16f) continue
+
+                    val index = fy * gridW + x
+                    val strength = (
+                        .58f + noise * .34f
+                    ).coerceIn(0f, 1f)
+
+                    foamMemory[index] = max(
+                        foamMemory[index],
+                        strength
+                    )
+                }
+            }
+
             if (previous.isFinite()) {
                 // Only an advancing wave should work the sand beneath it.
                 // Retreating water leaves moisture, but must not trigger a second
@@ -472,16 +496,19 @@ class SandDriftView(context: Context) : View(context) {
         val scaleY = height.toFloat() / gridH
 
         for (x in 1 until gridW - 1 step 2) {
-            val edgeY = edge[x].toInt()
+            // Hide foam while it is covered by the water.
+            // Do not impose an upper limit: stranded foam remains
+            // visible anywhere on the exposed beach until it fades.
+            val firstVisibleY = max(
+                0,
+                edge[x].toInt() - 1
+            )
 
-            val y0 = max(0, edgeY - 2)
-            val y1 = min(gridH - 1, edgeY + 48)
-
-            for (y in y0..y1 step 2) {
+            for (y in firstVisibleY until gridH step 2) {
                 val i = y * gridW + x
                 val amount = foamMemory[i]
 
-                if (amount < .035f) continue
+                if (amount < .025f) continue
 
                 val noise = shorelineFoamNoise(x + y * 3, 113)
 
@@ -489,12 +516,12 @@ class SandDriftView(context: Context) : View(context) {
                 val py = y * scaleY
 
                 val radius = (
-                    .55f + noise * 1.15f
+                    .65f + noise * 1.35f
                 ) * density
 
                 foamFillPaint.alpha = (
-                    amount * 175f
-                ).toInt().coerceIn(0, 175)
+                    amount * 210f
+                ).toInt().coerceIn(0, 210)
 
                 canvas.drawCircle(
                     px,
@@ -503,13 +530,11 @@ class SandDriftView(context: Context) : View(context) {
                     foamFillPaint
                 )
 
-                // Additional irregular lobes make adjacent foam
-                // cells merge into organic clusters.
-                if (amount > .32f && noise > .30f) {
+                if (amount > .30f && noise > .25f) {
                     canvas.drawCircle(
-                        px + radius * 1.1f,
+                        px + radius * 1.05f,
                         py - radius * .25f,
-                        radius * .65f,
+                        radius * .68f,
                         foamFillPaint
                     )
                 }
@@ -520,7 +545,7 @@ class SandDriftView(context: Context) : View(context) {
     }
 
     private fun updateShorelineSimulation(dt: Float) {
-        val decay = exp(-dt / 2.4f)
+        val decay = exp(-dt / .85f)
 
         waterDepthDelta.fill(0f)
         sedimentDelta.fill(0f)
@@ -530,31 +555,6 @@ class SandDriftView(context: Context) : View(context) {
         for (i in foamMemory.indices) {
             foamMemory[i] *= decay
             if (foamMemory[i] < .012f) foamMemory[i] = 0f
-        }
-
-        // Deposit foam at the advancing water boundary.
-        for (x in 2 until gridW - 2 step 2) {
-            val advance = shorelineAdvanceAccum[x]
-            if (advance <= .001f) continue
-
-            val edge = shorelineCurrentEdge[x].toInt()
-
-            for (offset in 0..5) {
-                val y = edge + offset
-                if (y !in 1 until gridH - 1) continue
-
-                val noise = shorelineFoamNoise(x + offset * 13, 71)
-                if (noise < .18f) continue
-
-                val index = y * gridW + x
-                val deposit = (.55f + noise * .35f)
-                    .coerceIn(0f, 1f)
-
-                foamMemory[index] = max(
-                    foamMemory[index],
-                    deposit
-                )
-            }
         }
 
         // Build the water-depth field from the moving shoreline
@@ -590,47 +590,47 @@ class SandDriftView(context: Context) : View(context) {
             }
         }
 
-        // Calculate water movement from the local free-surface gradient.
+        // Calculate flow from water-depth gradients, not total surface
+        // elevation. Adding terrain elevation back to calculated depth
+        // cancels the trench shape and prevents water entering depressions.
         for (x in 1 until gridW - 1) {
             val edge = shorelineCurrentEdge[x]
             val y0 = max(1, edge.toInt() - 48)
             val y1 = min(gridH - 2, edge.toInt() + 42)
 
+            // Incoming wave momentum is accumulated between simulation steps.
+            val incomingPush = (
+                shorelineAdvanceAccum[x] * .28f
+            ).coerceIn(0f, .55f)
+
+            val retreatPush = if (shorelineEdgeDelta[x] < -.02f) {
+                shorelineEdgeDelta[x] * .8f
+            } else {
+                0f
+            }
+
             for (y in y0..y1) {
                 val i = y * gridW + x
-                val left = i - 1
-                val right = i + 1
-                val up = i - gridW
-                val down = i + gridW
 
-                val centerSurface =
-                    heights[i] * .58f + waterDepth[i]
+                val gradientX = (
+                    waterDepth[i + 1] - waterDepth[i - 1]
+                ) * .5f
 
-                val leftSurface =
-                    heights[left] * .58f + waterDepth[left]
-
-                val rightSurface =
-                    heights[right] * .58f + waterDepth[right]
-
-                val upSurface =
-                    heights[up] * .58f + waterDepth[up]
-
-                val downSurface =
-                    heights[down] * .58f + waterDepth[down]
-
-                val gradientX =
-                    (rightSurface - leftSurface) * .5f
-
-                val gradientY =
-                    (downSurface - upSurface) * .5f
+                val gradientY = (
+                    waterDepth[i + gridW] -
+                        waterDepth[i - gridW]
+                ) * .5f
 
                 waterFlowX[i] = (
-                    waterFlowX[i] - gradientX * 1.6f * dt
-                ).coerceIn(-.65f, .65f) * .94f
+                    waterFlowX[i] - gradientX * 2.8f * dt
+                ).coerceIn(-.8f, .8f) * .88f
 
                 waterFlowY[i] = (
-                    waterFlowY[i] - gradientY * 1.6f * dt
-                ).coerceIn(-.65f, .65f) * .94f
+                    waterFlowY[i] -
+                        gradientY * 2.8f * dt +
+                        incomingPush +
+                        retreatPush
+                ).coerceIn(-.8f, .8f) * .88f
             }
         }
 
@@ -650,9 +650,9 @@ class SandDriftView(context: Context) : View(context) {
                 val centerSurface =
                     heights[i] * .58f + waterDepth[i]
 
-                val neighbors = intArrayOf(right, below)
+                for (direction in 0..1) {
+                    val n = if (direction == 0) right else below
 
-                for (n in neighbors) {
                     val neighborSurface =
                         heights[n] * .58f + waterDepth[n]
 
@@ -771,20 +771,27 @@ class SandDriftView(context: Context) : View(context) {
             for (y in y0..y1) {
                 val i = y * gridW + x
 
-                val neighbors = intArrayOf(i + 1, i + gridW)
+                for (direction in 0..1) {
+                    val n = if (direction == 0) i + 1 else i + gridW
 
-                for (n in neighbors) {
                     if (
                         max(excavation[i], excavation[n]) < .003f
                     ) continue
 
                     val wet = max(
-                        shorelineWet[i],
-                        shorelineWet[n]
+                        max(shorelineWet[i], shorelineWet[n]),
+                        max(waterDepth[i], waterDepth[n]) * 4f
+                    ).coerceIn(0f, 1f)
+
+                    val disturbed = max(
+                        excavation[i],
+                        excavation[n]
                     )
 
+                    if (wet < .08f && disturbed < .003f) continue
+
                     val reposeDifference =
-                        if (wet > .35f) .025f else .017f
+                        if (wet > .20f) .008f else .017f
 
                     val difference =
                         shorelineSmoothScratch[i] -
@@ -796,8 +803,8 @@ class SandDriftView(context: Context) : View(context) {
                     if (excess <= 0f) continue
 
                     val transfer = min(
-                        excess * .12f,
-                        .0012f
+                        excess * if (wet > .20f) .28f else .12f,
+                        if (wet > .20f) .004f else .0012f
                     )
 
                     if (difference > 0f) {
@@ -821,7 +828,11 @@ class SandDriftView(context: Context) : View(context) {
         }
 
         needsRender = true
+
+        shorelineAdvanceAccum.fill(0f)
     }
+
+    /** Small displaced grains make the finger visibly move material, not just recolour it. */
     private fun emitSandGrains(x: Float, y: Float, dragX: Float, dragY: Float) {
         val speed = sqrt(dragX * dragX + dragY * dragY)
         val density = resources.displayMetrics.density.coerceAtLeast(1f)
