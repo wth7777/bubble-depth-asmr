@@ -68,6 +68,9 @@ class SandDriftView(context: Context) : View(context) {
         translationX = 0f
         translationY = 0f
         setWillNotDraw(false)
+        // Keep this compact, frequently redrawn bitmap surface on a software layer.
+        // This avoids intermittent stale hardware-texture tiles during multi-touch redraws.
+        setLayerType(View.LAYER_TYPE_SOFTWARE, null)
         seedTexture()
         resetSurface()
     }
@@ -76,7 +79,7 @@ class SandDriftView(context: Context) : View(context) {
         var seed = 0x51A7D12
         for (i in texture.indices) {
             seed = seed * 1664525 + 1013904223
-            texture[i] = (((seed ushr 8) and 0xFFFF) / 65535f - .5f) * .075f
+            texture[i] = (((seed ushr 8) and 0xFFFF) / 65535f - .5f) * .105f
         }
     }
 
@@ -205,7 +208,11 @@ class SandDriftView(context: Context) : View(context) {
                 val damp = max(((-.004f - h) / .075f).coerceIn(0f, 1f), ((depthMemory - .025f) / .24f).coerceIn(0f, 1f))
                 val cavity = (laplacian * -6.2f).coerceIn(0f, .42f)
                 val ridge = (h / .20f).coerceIn(0f, 1f)
+                // Fine mineral-tone variation breaks up the overly uniform surface
+                // without turning the beach into a noisy or speckled texture.
                 val grain = texture[i] + ((x * 17 + y * 31) % 11) * .0011f
+                val tonalHash = ((x / 4) * 73856093) xor ((y / 4) * 19349663) xor 0x2A71C5E9
+                val broadTone = (((tonalHash ushr 3) and 0xFF) / 255f - .5f) * 3.2f
 
                 // Deeper sculpted layers shift to rich wet umber, not pale dry sand.
                 val baseR = 207f - damp * 132f + ridge * 7f + grain * 72f
@@ -213,9 +220,17 @@ class SandDriftView(context: Context) : View(context) {
                 val baseB = 113f - damp * 92f + ridge * 3f + grain * 42f
                 val ao = (1f - cavity).coerceIn(.54f, 1f)
                 val edgeShade = (1f - (slope * .052f).coerceIn(0f, .20f))
-                var r = baseR * light * ao * edgeShade
-                var g = baseG * light * ao * edgeShade
-                var b = baseB * light * ao * edgeShade
+                var r = baseR * light * ao * edgeShade + broadTone
+                var g = baseG * light * ao * edgeShade + broadTone * .82f
+                var b = baseB * light * ao * edgeShade + broadTone * .58f
+
+                // Very occasional tiny warm-white mineral/glass glints. The fixed
+                // coordinate hash keeps them embedded in the sand rather than flashing.
+                val speckHash = (x * 83492791) xor (y * 297121507) xor 0x51A7D12
+                val mineralGlint = if (((speckHash ushr 1) and 0x7FF) == 0 && damp < .58f) 19f else 0f
+                r += mineralGlint
+                g += mineralGlint * .94f
+                b += mineralGlint * .78f
 
                 // Water slowly seeps into the deepest compacted pockets. A restrained
                 // blue-green tint and narrow highlight make it read as damp sheen, not paint.
@@ -368,11 +383,11 @@ class SandDriftView(context: Context) : View(context) {
     }
 
     private fun sculptPress(cx: Float, cy: Float, pressure: Float) {
-        sculptBrush(cx, cy, 0f, 0f, pressure, .052f)
+        sculptBrush(cx, cy, 0f, 0f, pressure, .050f)
     }
 
     private fun sculptDrag(cx: Float, cy: Float, dx: Float, dy: Float, pressure: Float) {
-        sculptBrush(cx, cy, dx, dy, pressure, .021f)
+        sculptBrush(cx, cy, dx, dy, pressure, .0195f)
     }
 
     /** Soft indentation plus a broad, rounded berm displaced around and behind the finger. */
@@ -402,7 +417,7 @@ class SandDriftView(context: Context) : View(context) {
             val i = y * gridW + x
             val delta = (-strength * .58f * core + strength * .42f * ring + strength * .72f * trailing) * force
             heights[i] = (heights[i] + delta).coerceIn(-.82f, .66f)
-            if (delta < 0f) excavation[i] = (excavation[i] + (-delta * 4.6f)).coerceIn(0f, 1f)
+            if (delta < 0f) excavation[i] = (excavation[i] + (-delta * 4.3f)).coerceIn(0f, 1f)
             else if (delta > 0f) excavation[i] = (excavation[i] - delta * .10f).coerceAtLeast(0f)
         }
         needsRender = true
@@ -423,7 +438,7 @@ class SandDriftView(context: Context) : View(context) {
             val i = y * gridW + x
             val delta = amount * (center - outer * .55f)
             heights[i] = (heights[i] + delta).coerceIn(-.82f, .66f)
-            if (delta < 0f) excavation[i] = (excavation[i] + (-delta * 4.6f)).coerceIn(0f, 1f)
+            if (delta < 0f) excavation[i] = (excavation[i] + (-delta * 4.3f)).coerceIn(0f, 1f)
         }
         needsRender = true
     }
