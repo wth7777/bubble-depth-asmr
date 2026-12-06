@@ -397,11 +397,7 @@ private fun StillwaterApp(audio: AsmrAudioEngine, prefs: android.content.SharedP
                                             audio.setOggEnabled(index, next)
                                             prefs.edit().putBoolean("atmosphere_enabled_$index", next).apply()
                                         }
-                                        VolumeControl(
-                                            "${oggNames[index]} volume", oggVolumes[index],
-                                            modifier = if (index == 4) Modifier.padding(top = 4.dp) else Modifier,
-                                            onPreview = audio::previewSlider
-                                        ) { level ->
+                                        VolumeControl("${oggNames[index]} volume", oggVolumes[index], onPreview = audio::previewSlider) { level ->
                                             oggVolumes[index] = level
                                             audio.setOggVolume(index, level)
                                             prefs.edit().putFloat("atmosphere_volume_$index", level).apply()
@@ -581,7 +577,6 @@ private fun ColorModeChoice(title: String, subtitle: String, selected: Boolean, 
 private fun VolumeControl(
     label: String,
     value: Float,
-    modifier: Modifier = Modifier,
     onPreview: (Float, Boolean) -> Unit,
     onChange: (Float) -> Unit
 ) {
@@ -591,11 +586,11 @@ private fun VolumeControl(
         onPreview(if (dragging) value else 0f, dragging)
     }
     DisposableEffect(Unit) { onDispose { onPreview(0f, false) } }
-    Column(modifier = modifier, verticalArrangement=Arrangement.spacedBy(2.dp)) {
-        Row(verticalAlignment=Alignment.CenterVertically) {
-            Text(label, color=Pearl, fontSize=12.sp)
+    Column(verticalArrangement=Arrangement.spacedBy(2.dp)) {
+        Row(Modifier.fillMaxWidth().height(20.dp), verticalAlignment=Alignment.CenterVertically) {
+            Text(label, color=Pearl, fontSize=12.sp, maxLines=1)
             Spacer(Modifier.weight(1f))
-            Text("${(value*100).toInt()}%", color=Mist, fontSize=11.sp)
+            Text("${(value*100).toInt()}%", color=Mist, fontSize=11.sp, maxLines=1)
         }
         Slider(value=value.coerceIn(0f,1f), onValueChange=onChange, interactionSource=interaction, colors=SliderDefaults.colors(
             thumbColor=Pearl, activeTrackColor=Teal, inactiveTrackColor=Color(0x447C9BA7)

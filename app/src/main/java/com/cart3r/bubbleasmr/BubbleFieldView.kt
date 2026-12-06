@@ -229,8 +229,6 @@ class BubbleFieldView(context: Context, private var audio: AsmrAudioEngine) : Vi
             // A diagonal crest travels from the lower-left toward the upper-right.
             // The phase gradient points up/right; the time term advances it ~17% faster
             // than the previous horizontal current. Reduced lift and pulse soften motion.
-            // Slightly longer wavelength and period: crests arrive less often while
-            // keeping the diagonal wave's travel speed essentially unchanged.
             val waterPhase = ((nx * 1.02f - ny * 1.02f) - elapsed * 0.12f) *
                 (2f * PI.toFloat()) + b.phase * 0.025f
             val waterPrimary = if (waterUndercurrentEnabled) sin(waterPhase) else 0f

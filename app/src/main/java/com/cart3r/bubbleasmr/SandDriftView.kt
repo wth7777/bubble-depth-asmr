@@ -6,6 +6,9 @@ import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.PorterDuff
 import android.graphics.Rect
+import android.graphics.Path
+import android.graphics.LinearGradient
+import android.graphics.Shader
 import android.graphics.Color as AndroidColor
 import android.view.MotionEvent
 import android.view.View
@@ -32,6 +35,11 @@ class SandDriftView(context: Context) : View(context) {
     private val heights = FloatArray(gridW * gridH)
     private val pixels = IntArray(gridW * gridH)
     private val texture = FloatArray(gridW * gridH)
+    // Deterministic 50-grain batches: 40 tan, 7 quartz-white, 3 dark mineral grains.
+    private val grainKinds = ByteArray(gridW * gridH)
+    private val shorelinePath = Path()
+    private val shorelinePaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val foamPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val seep = FloatArray(gridW * gridH)
     // Persistent excavation memory ensures the exposed bottom layer stays dark even
     // after the height field locally smooths or settles toward a flatter profile.
@@ -68,18 +76,31 @@ class SandDriftView(context: Context) : View(context) {
         translationX = 0f
         translationY = 0f
         setWillNotDraw(false)
-        // Keep this compact, frequently redrawn bitmap surface on a software layer.
-        // This avoids intermittent stale hardware-texture tiles during multi-touch redraws.
-        setLayerType(View.LAYER_TYPE_SOFTWARE, null)
         seedTexture()
         resetSurface()
     }
 
     private fun seedTexture() {
         var seed = 0x51A7D12
+        var offset = 0
+        while (offset < grainKinds.size) {
+            val batch = ByteArray(50)
+            for (i in 0 until 40) batch[i] = 0 // tan
+            for (i in 40 until 47) batch[i] = 1 // white quartz
+            for (i in 47 until 50) batch[i] = 2 // dark minerals
+            // Shuffle each batch so the exact ratio is retained without a visible grid.
+            for (i in 49 downTo 1) {
+                seed = seed * 1664525 + 1013904223
+                val j = ((seed ushr 1) and 0x7FFFFFFF) % (i + 1)
+                val tmp = batch[i]; batch[i] = batch[j]; batch[j] = tmp
+            }
+            val count = min(50, grainKinds.size - offset)
+            for (i in 0 until count) grainKinds[offset + i] = batch[i]
+            offset += count
+        }
         for (i in texture.indices) {
             seed = seed * 1664525 + 1013904223
-            texture[i] = (((seed ushr 8) and 0xFFFF) / 65535f - .5f) * .105f
+            texture[i] = (((seed ushr 8) and 0xFFFF) / 65535f - .5f) * .095f
         }
     }
 
@@ -122,8 +143,55 @@ class SandDriftView(context: Context) : View(context) {
         dst.set(0, 0, width, height)
         canvas.drawColor(AndroidColor.rgb(188, 145, 91), PorterDuff.Mode.SRC)
         canvas.drawBitmap(bitmap, null, dst, bitmapPaint)
+        drawShoreline(canvas)
         drawSandGrains(canvas)
         canvas.restoreToCount(saveCount)
+    }
+
+    /** A shallow, translucent shoreline that washes over the upper half of the sand. */
+    private fun drawShoreline(canvas: Canvas) {
+        val now = SystemClock.uptimeMillis()
+        val cycle = (now % 8200L) / 8200f
+        val swell = ((sin(cycle * (Math.PI * 2.0) - Math.PI / 2.0) + 1.0) * .5).toFloat()
+        val edge = height * (.345f + .155f * swell)
+        shorelinePath.reset()
+        shorelinePath.moveTo(0f, 0f)
+        shorelinePath.lineTo(width.toFloat(), 0f)
+        val segments = 36
+        for (step in segments downTo 0) {
+            val x = width * (step / segments.toFloat())
+            val ripple = sin(step * .62f + cycle * 6.283f) * height * .006f +
+                sin(step * .19f - cycle * 4.1f) * height * .003f
+            shorelinePath.lineTo(x, edge + ripple)
+        }
+        shorelinePath.close()
+        shorelinePaint.shader = LinearGradient(
+            0f, 0f, 0f, max(1f, edge),
+            intArrayOf(AndroidColor.argb(48, 91, 174, 190), AndroidColor.argb(35, 100, 183, 194), AndroidColor.argb(9, 170, 218, 218)),
+            floatArrayOf(0f, .72f, 1f), Shader.TileMode.CLAMP
+        )
+        canvas.drawPath(shorelinePath, shorelinePaint)
+        shorelinePaint.shader = null
+
+        // Foam is strongest near the advancing crest, then thins as the water drains back.
+        val foamLife = (1f - abs(swell - .72f) / .42f).coerceIn(0f, 1f)
+        val spacing = (resources.displayMetrics.density * 13f).coerceAtLeast(9f)
+        var x = 0f
+        var n = 0
+        while (x <= width) {
+            val wobble = sin(n * 1.71f + cycle * 6.283f) * height * .0045f
+            val radius = (resources.displayMetrics.density * (1.0f + ((n * 37) % 9) * .19f))
+            foamPaint.color = AndroidColor.WHITE
+            foamPaint.alpha = (foamLife * (88f + (n % 4) * 18f)).toInt().coerceIn(0, 145)
+            canvas.drawCircle(x, edge + wobble, radius, foamPaint)
+            if (n % 3 == 0) {
+                foamPaint.alpha = (foamPaint.alpha * .62f).toInt()
+                canvas.drawCircle(x + radius * 1.6f, edge + wobble + radius * .7f, radius * .48f, foamPaint)
+            }
+            x += spacing * (0.72f + (n % 4) * .13f)
+            n++
+        }
+        postInvalidateOnAnimation()
     }
 
     /** Small displaced grains make the finger visibly move material, not just recolour it. */
@@ -208,29 +276,28 @@ class SandDriftView(context: Context) : View(context) {
                 val damp = max(((-.004f - h) / .075f).coerceIn(0f, 1f), ((depthMemory - .025f) / .24f).coerceIn(0f, 1f))
                 val cavity = (laplacian * -6.2f).coerceIn(0f, .42f)
                 val ridge = (h / .20f).coerceIn(0f, 1f)
-                // Fine mineral-tone variation breaks up the overly uniform surface
-                // without turning the beach into a noisy or speckled texture.
                 val grain = texture[i] + ((x * 17 + y * 31) % 11) * .0011f
-                val tonalHash = ((x / 4) * 73856093) xor ((y / 4) * 19349663) xor 0x2A71C5E9
-                val broadTone = (((tonalHash ushr 3) and 0xFF) / 255f - .5f) * 3.2f
 
                 // Deeper sculpted layers shift to rich wet umber, not pale dry sand.
                 val baseR = 207f - damp * 132f + ridge * 7f + grain * 72f
                 val baseG = 169f - damp * 132f + ridge * 5f + grain * 58f
                 val baseB = 113f - damp * 92f + ridge * 3f + grain * 42f
+                // Most grains remain natural tan; white and dark mineral grains are
+                // individual specks, not broad color noise. The 40:7:3 ratio repeats
+                // in shuffled 50-grain batches across the deterministic texture.
+                val mineral = grainKinds[i].toInt()
+                val mineralMix = if (mineral == 1) .78f else if (mineral == 2) .82f else 0f
+                val mineralR = if (mineral == 1) 244f else 48f
+                val mineralG = if (mineral == 1) 239f else 43f
+                val mineralB = if (mineral == 1) 222f else 37f
+                val sandR = baseR * (1f - mineralMix) + mineralR * mineralMix
+                val sandG = baseG * (1f - mineralMix) + mineralG * mineralMix
+                val sandB = baseB * (1f - mineralMix) + mineralB * mineralMix
                 val ao = (1f - cavity).coerceIn(.54f, 1f)
                 val edgeShade = (1f - (slope * .052f).coerceIn(0f, .20f))
-                var r = baseR * light * ao * edgeShade + broadTone
-                var g = baseG * light * ao * edgeShade + broadTone * .82f
-                var b = baseB * light * ao * edgeShade + broadTone * .58f
-
-                // Very occasional tiny warm-white mineral/glass glints. The fixed
-                // coordinate hash keeps them embedded in the sand rather than flashing.
-                val speckHash = (x * 83492791) xor (y * 297121507) xor 0x51A7D12
-                val mineralGlint = if (((speckHash ushr 1) and 0x7FF) == 0 && damp < .58f) 19f else 0f
-                r += mineralGlint
-                g += mineralGlint * .94f
-                b += mineralGlint * .78f
+                var r = sandR * light * ao * edgeShade
+                var g = sandG * light * ao * edgeShade
+                var b = sandB * light * ao * edgeShade
 
                 // Water slowly seeps into the deepest compacted pockets. A restrained
                 // blue-green tint and narrow highlight make it read as damp sheen, not paint.
@@ -383,11 +450,11 @@ class SandDriftView(context: Context) : View(context) {
     }
 
     private fun sculptPress(cx: Float, cy: Float, pressure: Float) {
-        sculptBrush(cx, cy, 0f, 0f, pressure, .050f)
+        sculptBrush(cx, cy, 0f, 0f, pressure, .034f)
     }
 
     private fun sculptDrag(cx: Float, cy: Float, dx: Float, dy: Float, pressure: Float) {
-        sculptBrush(cx, cy, dx, dy, pressure, .0195f)
+        sculptBrush(cx, cy, dx, dy, pressure, .0125f)
     }
 
     /** Soft indentation plus a broad, rounded berm displaced around and behind the finger. */
@@ -417,7 +484,7 @@ class SandDriftView(context: Context) : View(context) {
             val i = y * gridW + x
             val delta = (-strength * .58f * core + strength * .42f * ring + strength * .72f * trailing) * force
             heights[i] = (heights[i] + delta).coerceIn(-.82f, .66f)
-            if (delta < 0f) excavation[i] = (excavation[i] + (-delta * 4.3f)).coerceIn(0f, 1f)
+            if (delta < 0f) excavation[i] = (excavation[i] + (-delta * 3.2f)).coerceIn(0f, 1f)
             else if (delta > 0f) excavation[i] = (excavation[i] - delta * .10f).coerceAtLeast(0f)
         }
         needsRender = true
@@ -438,7 +505,7 @@ class SandDriftView(context: Context) : View(context) {
             val i = y * gridW + x
             val delta = amount * (center - outer * .55f)
             heights[i] = (heights[i] + delta).coerceIn(-.82f, .66f)
-            if (delta < 0f) excavation[i] = (excavation[i] + (-delta * 4.3f)).coerceIn(0f, 1f)
+            if (delta < 0f) excavation[i] = (excavation[i] + (-delta * 3.2f)).coerceIn(0f, 1f)
         }
         needsRender = true
     }
