@@ -66,6 +66,11 @@ class SandDriftView(context: Context) : View(context) {
     private val foamDetailPath = android.graphics.Path()
 
     private val shorelinePaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val shorelineBandPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeCap = Paint.Cap.ROUND
+        strokeJoin = Paint.Join.ROUND
+    }
     private val foamPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     // Persistent excavation memory ensures the exposed bottom layer stays dark even
     // after the height field locally smooths or settles toward a flatter profile.
@@ -270,12 +275,14 @@ class SandDriftView(context: Context) : View(context) {
                 if (previous.isFinite()) yEdge - previous else 0f
 
             if (previous.isFinite()) {
-                val movement = abs(yEdge - previous)
-
-                if (movement > 0f) {
+                // Only an advancing wave should work the sand beneath it.
+                // Retreating water leaves moisture, but must not trigger a second
+                // smoothing pass over terrain it is uncovering.
+                val incomingMovement = (yEdge - previous).coerceAtLeast(0f)
+                if (incomingMovement > .002f) {
                     shorelineAdvanceAccum[x] = (
-                        shorelineAdvanceAccum[x] + movement
-                    ).coerceAtMost(5f)
+                        shorelineAdvanceAccum[x] + incomingMovement
+                    ).coerceAtMost(6f)
                 }
             }
 
@@ -371,13 +378,40 @@ class SandDriftView(context: Context) : View(context) {
             }
             close()
         }
+        // Keep the water almost clear. The sand should remain the dominant surface;
+        // the cool tint is only a hint of shallow water, not a painted blue sheet.
         shorelinePaint.shader = android.graphics.LinearGradient(
             0f, 0f, 0f, height * .58f,
-            intArrayOf(AndroidColor.argb(82, 91, 174, 184), AndroidColor.argb(105, 111, 194, 198), AndroidColor.argb(35, 157, 220, 216)),
+            intArrayOf(
+                AndroidColor.argb(17, 112, 174, 174),
+                AndroidColor.argb(25, 112, 180, 177),
+                AndroidColor.argb(10, 145, 198, 190)
+            ),
             floatArrayOf(0f, .68f, 1f), android.graphics.Shader.TileMode.CLAMP
         )
         canvas.drawPath(path, shorelinePaint)
         shorelinePaint.shader = null
+
+        // A narrow moving waterline distinguishes the incoming water from the
+        // warmer exposed wet-sand edge left behind by a receding wave.
+        val scaleX = width.toFloat() / (gridW - 1)
+        val scaleY = height.toFloat() / gridH
+        shorelineBandPaint.strokeWidth = 4.2f * density
+        for (x in 0 until gridW - 1) {
+            val delta = (shorelineEdgeDelta[x] + shorelineEdgeDelta[x + 1]) * .5f
+            shorelineBandPaint.color = when {
+                delta > .012f -> AndroidColor.argb(54, 54, 116, 119)
+                delta < -.012f -> AndroidColor.argb(42, 184, 145, 99)
+                else -> AndroidColor.argb(24, 130, 166, 151)
+            }
+            canvas.drawLine(
+                x * scaleX,
+                (edge[x] + edge[x + 1]) * .5f * scaleY,
+                (x + 1) * scaleX,
+                (edge[x] + edge[x + 1]) * .5f * scaleY,
+                shorelineBandPaint
+            )
+        }
 
         // Broken, clustered foam: irregular ribbon patches tied to local wave phase.
         drawShorelineFoam(canvas, edge, elapsed, density)
@@ -408,30 +442,19 @@ class SandDriftView(context: Context) : View(context) {
 
             val phase = ((rawPhase % 1f) + 1f) % 1f
 
-            val u = if (phase < .34f) {
-                phase / .34f
-            } else {
-                (phase - .34f) / .66f
-            }
+            // Foam forms during the final fraction of the incoming run-up and
+            // peaks just before the wave turns. It then vanishes rapidly as retreat
+            // begins instead of lingering across the receding water.
+            val approach = ((phase - .292f) / (.34f - .292f)).coerceIn(0f, 1f)
+            val approachSmooth = approach * approach * (3f - 2f * approach)
+            val retreat = ((phase - .34f) / .024f).coerceIn(0f, 1f)
+            val retreatSmooth = retreat * retreat * (3f - 2f * retreat)
+            val waveAlpha = (approachSmooth * (1f - retreatSmooth)).coerceIn(0f, 1f)
 
-            val smooth = u * u * (3f - 2f * u)
+            if (waveAlpha < .035f) continue
 
-            // Foam gathers at the turnaround point: strongest right before the water
-            // reverses from incoming to retreating, then fades quickly during retreat.
-            // Gaussian centered at phase = .34f (the incoming→retreating transition),
-            // driven by actual wave phase — no separate timer.
-            val distanceFromReversal = abs(phase - .34f)
-            val foamIntensity = kotlin.math.exp(-(distanceFromReversal * distanceFromReversal) / .05f)
-
-            val waveAlpha = (foamIntensity * .95f).coerceIn(0f, 1f)
-
-            if (waveAlpha < .045f) continue
-
-            // Deterministic spatial variation. No random objects per frame.
-            val seed = sin(
-                x * 12.9898f +
-                    kotlin.math.floor(elapsed * 2.0f).toFloat() * 78.233f
-            ) * 43758.5453f
+            // Stable spatial breakup avoids the old half-second pattern flicker.
+            val seed = sin(x * 12.9898f + 78.233f) * 43758.5453f
 
             val noise = seed - kotlin.math.floor(seed)
 
@@ -441,12 +464,12 @@ class SandDriftView(context: Context) : View(context) {
             val centerY = (edge[x] + edge[nextX]) * .5f * scaleY
             val centerX = x * scaleX
 
-            val halfWidth = (3.5f + noise * 7f) * scaleX
-            val thickness = (1.0f + noise * 2.4f) * density
+            val halfWidth = (2.8f + noise * 6.2f) * scaleX
+            val thickness = (.65f + noise * 1.55f) * density
 
             val alpha = (
-                waveAlpha * (65f + noise * 105f)
-            ).toInt().coerceIn(0, 165)
+                waveAlpha * (42f + noise * 76f)
+            ).toInt().coerceIn(0, 118)
 
             foamPath.reset()
 
@@ -512,8 +535,8 @@ class SandDriftView(context: Context) : View(context) {
                 centerY + thickness * .12f
             )
 
-            foamLinePaint.strokeWidth = (.45f + noise * .65f) * density
-            foamLinePaint.alpha = (alpha * .48f).toInt()
+            foamLinePaint.strokeWidth = (.35f + noise * .48f) * density
+            foamLinePaint.alpha = (alpha * .42f).toInt()
             canvas.drawPath(foamDetailPath, foamLinePaint)
         }
 
@@ -533,15 +556,15 @@ class SandDriftView(context: Context) : View(context) {
             if (accumulatedAdvance < .02f) continue
 
             val strength = (
-                accumulatedAdvance / .5f
-            ).coerceIn(.15f, 1f)
+                accumulatedAdvance / .42f
+            ).coerceIn(.10f, 1f)
 
             val edgeY = shorelineCurrentEdge[x].toInt()
 
-            // Broader interaction zone so small digs near the waterline
-            // are included rather than requiring an exact edge overlap.
-            val y0 = max(1, edgeY - 34)
-            val y1 = min(gridH - 2, edgeY + 34)
+            // The water works a shallow swath around the moving edge. Include a
+            // little more of the newly submerged side, while avoiding the whole beach.
+            val y0 = max(1, edgeY - 38)
+            val y1 = min(gridH - 2, edgeY + 22)
 
             for (y in y0..y1) {
                 val i = y * gridW + x
@@ -565,21 +588,24 @@ class SandDriftView(context: Context) : View(context) {
 
                 val laplacian = left + right + up + down - 4f * center
 
+                // A small diffusion step redistributes nearby sand: raised lips
+                // relax downward while adjacent hollows rise toward their neighbors.
+                // Because the whole local neighborhood is updated from the same
+                // snapshot, this behaves more like sediment settling than a blur.
                 val movement = (
-                    laplacian * .20f * strength
-                ).coerceIn(-.003f, .003f)
+                    laplacian * .30f * strength
+                ).coerceIn(-.0045f, .0045f)
 
-                if (abs(movement) > .00001f) {
+                if (abs(movement) > .000008f) {
                     heights[i] = (
                         center + movement
                     ).coerceIn(-.82f, .66f)
 
-                    // Slowly soften excavation memory as the wave
-                    // deposits sand into a depression.
-                    if (movement > 0f && excavation[i] > 0f) {
-                        excavation[i] = (
-                            excavation[i] - movement * .30f
-                        ).coerceAtLeast(0f)
+                    // Water gradually erases the visual memory of hand-cut edges
+                    // as the underlying height field is naturally reworked.
+                    if (excavation[i] > 0f) {
+                        val softened = abs(movement) * .52f + strength * .00012f
+                        excavation[i] = (excavation[i] - softened).coerceAtLeast(0f)
                     }
 
                     changed = true
