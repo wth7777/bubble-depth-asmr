@@ -49,6 +49,8 @@ class SandDriftView(context: Context) : View(context) {
     private val shorelineSmoothScratch = FloatArray(gridW * gridH)
     private var lastShorelineTerrainUpdateMs = 0L
 
+    private val shorelineAdvanceAccum = FloatArray(gridW)
+
     private val foamFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.FILL
         color = AndroidColor.WHITE
@@ -139,6 +141,7 @@ class SandDriftView(context: Context) : View(context) {
         shorelineWetHasMoisture = false
         shorelineWetDirty = false
         shorelinePreviousEdge.fill(Float.NaN)
+        shorelineAdvanceAccum.fill(0f)
         shorelineStartMs = SystemClock.uptimeMillis()
         lastShorelineWetUpdateMs = shorelineStartMs
         lastShorelineWetRenderMs = 0L
@@ -166,6 +169,7 @@ class SandDriftView(context: Context) : View(context) {
         if (!enabled) {
             shorelineWet.fill(0f)
             shorelineWetHasMoisture = false
+            shorelineAdvanceAccum.fill(0f)
             needsRender = true
         }
 
@@ -262,6 +266,16 @@ class SandDriftView(context: Context) : View(context) {
             shorelineEdgeDelta[x] =
                 if (previous.isFinite()) yEdge - previous else 0f
 
+            if (previous.isFinite()) {
+                val advance = yEdge - previous
+
+                if (advance > 0f) {
+                    shorelineAdvanceAccum[x] = (
+                        shorelineAdvanceAccum[x] + advance
+                    ).coerceAtMost(5f)
+                }
+            }
+
             if (previous.isFinite() && yEdge < previous - .12f) {
                 // The wave is retreating. Leave a damp band behind.
                 val from = max(0, yEdge.toInt())
@@ -271,9 +285,11 @@ class SandDriftView(context: Context) : View(context) {
                     val distance =
                         (gy - yEdge) / max(1f, previous - yEdge)
 
-                    val fade =
-                        (1f - abs(distance - .42f) * 1.55f)
-                            .coerceIn(0f, 1f)
+                    val bandShape = (
+                        1f - abs(distance - .35f) / .65f
+                    ).coerceIn(0f, 1f)
+
+                    val fade = .62f + .38f * bandShape
 
                     val idx = gy * gridW + x
                     val wetValue = fade * .92f
@@ -506,24 +522,24 @@ class SandDriftView(context: Context) : View(context) {
         var changed = false
 
         for (x in 1 until gridW - 1) {
-            val advance = shorelineEdgeDelta[x]
+            val accumulatedAdvance = shorelineAdvanceAccum[x]
+            shorelineAdvanceAccum[x] = 0f
 
-            // Only smooth while water is advancing inland.
-            if (advance <= .015f) continue
-
-            val edgeY = shorelineCurrentEdge[x].toInt()
-            val y0 = max(1, edgeY - 14)
-            val y1 = min(gridH - 2, edgeY + 14)
+            if (accumulatedAdvance < .05f) continue
 
             val strength = (
-                advance / .18f
-            ).coerceIn(.12f, 1f)
+                accumulatedAdvance / .75f
+            ).coerceIn(.15f, 1f)
+
+            val edgeY = shorelineCurrentEdge[x].toInt()
+
+            // Broader interaction zone so small digs near the waterline
+            // are included rather than requiring an exact edge overlap.
+            val y0 = max(1, edgeY - 34)
+            val y1 = min(gridH - 2, edgeY + 34)
 
             for (y in y0..y1) {
                 val i = y * gridW + x
-
-                // Do not alter untouched terrain.
-                if (excavation[i] < .008f) continue
 
                 val center = shorelineSmoothScratch[i]
                 val left = shorelineSmoothScratch[i - 1]
@@ -531,24 +547,33 @@ class SandDriftView(context: Context) : View(context) {
                 val up = shorelineSmoothScratch[i - gridW]
                 val down = shorelineSmoothScratch[i + gridW]
 
-                // A conservative diffusion step:
-                // depressions receive material from raised neighbors,
-                // while sharp raised edges are softened.
+                val localExcavation = maxOf(
+                    excavation[i],
+                    excavation[i - 1],
+                    excavation[i + 1],
+                    excavation[i - gridW],
+                    excavation[i + gridW]
+                )
+
+                // Only relax terrain that has actually been sculpted.
+                if (localExcavation < .004f) continue
+
                 val laplacian = left + right + up + down - 4f * center
 
                 val movement = (
-                    laplacian * .035f * strength
-                ).coerceIn(-.0012f, .0012f)
+                    laplacian * .12f * strength
+                ).coerceIn(-.0015f, .0015f)
 
                 if (abs(movement) > .00001f) {
                     heights[i] = (
                         center + movement
                     ).coerceIn(-.82f, .66f)
-                    // Filling a depression very slightly reduces its
-                    // persistent excavation memory, never erasing it.
-                    if (movement > 0f) {
+
+                    // Slowly soften excavation memory as the wave
+                    // deposits sand into a depression.
+                    if (movement > 0f && excavation[i] > 0f) {
                         excavation[i] = (
-                            excavation[i] - movement * .08f
+                            excavation[i] - movement * .30f
                         ).coerceAtLeast(0f)
                     }
 
@@ -557,7 +582,9 @@ class SandDriftView(context: Context) : View(context) {
             }
         }
 
-        if (changed) needsRender = true
+        if (changed) {
+            needsRender = true
+        }
     }
 
     /** Small displaced grains make the finger visibly move material, not just recolour it. */
@@ -684,7 +711,7 @@ class SandDriftView(context: Context) : View(context) {
 
                 val exposedAmount = if (shorelineEnabled && currentEdge > 0f) {
                     val exposure = (
-                        (y.toFloat() - currentEdge - 1f) / 4f
+                        (y.toFloat() - currentEdge + .5f) / 1.25f
                     ).coerceIn(0f, 1f)
 
                     exposure * exposure * (3f - 2f * exposure)
