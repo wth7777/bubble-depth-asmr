@@ -49,6 +49,18 @@ class SandDriftView(context: Context) : View(context) {
     private val shorelineSmoothScratch = FloatArray(gridW * gridH)
     private val shorelineTerrainDelta = FloatArray(gridW * gridH)
     private val shorelineTerrainStrength = FloatArray(gridW)
+    // Persistent foam: values remain at their deposited grid locations.
+    private val foamMemory = FloatArray(gridW * gridH)
+    // Shallow-water state.
+    private val waterDepth = FloatArray(gridW * gridH)
+    private val waterDepthDelta = FloatArray(gridW * gridH)
+    private val waterFlowX = FloatArray(gridW * gridH)
+    private val waterFlowY = FloatArray(gridW * gridH)
+    // Suspended sediment and conservative transport buffers.
+    private val suspendedSediment = FloatArray(gridW * gridH)
+    private val sedimentDelta = FloatArray(gridW * gridH)
+    // Terrain redistribution buffer.
+    private val v5TerrainDelta = FloatArray(gridW * gridH)
     private var lastShorelineTerrainUpdateMs = 0L
 
     private val shorelineAdvanceAccum = FloatArray(gridW)
@@ -146,9 +158,21 @@ class SandDriftView(context: Context) : View(context) {
         shorelineAdvanceAccum.fill(0f)
         shorelineTerrainDelta.fill(0f)
         shorelineTerrainStrength.fill(0f)
+        foamMemory.fill(0f)
+
+        waterDepth.fill(0f)
+        waterDepthDelta.fill(0f)
+        waterFlowX.fill(0f)
+        waterFlowY.fill(0f)
+
+        suspendedSediment.fill(0f)
+        sedimentDelta.fill(0f)
+        v5TerrainDelta.fill(0f)
+
         shorelineStartMs = SystemClock.uptimeMillis()
         lastShorelineWetUpdateMs = shorelineStartMs
         lastShorelineWetRenderMs = 0L
+        lastShorelineTerrainUpdateMs = 0L
         excavation.fill(0f)
         grains.clear()
         lastParticleFrameNs = 0L
@@ -174,6 +198,11 @@ class SandDriftView(context: Context) : View(context) {
             shorelineWet.fill(0f)
             shorelineWetHasMoisture = false
             shorelineAdvanceAccum.fill(0f)
+            foamMemory.fill(0f)
+            waterDepth.fill(0f)
+            waterFlowX.fill(0f)
+            waterFlowY.fill(0f)
+            suspendedSediment.fill(0f)
             needsRender = true
         }
 
@@ -383,8 +412,15 @@ class SandDriftView(context: Context) : View(context) {
         if (
             now - lastShorelineTerrainUpdateMs >= 180L
         ) {
+            val simDt = if (lastShorelineTerrainUpdateMs == 0L) {
+                .18f
+            } else {
+                ((now - lastShorelineTerrainUpdateMs) * .001f)
+                    .coerceIn(.12f, .24f)
+            }
+
             lastShorelineTerrainUpdateMs = now
-            updateShorelineTerrain()
+            updateShorelineSimulation(simDt)
         }
 
         // The water sheet is translucent so the underlying sand remains visible.
@@ -435,287 +471,357 @@ class SandDriftView(context: Context) : View(context) {
         val scaleX = width.toFloat() / (gridW - 1)
         val scaleY = height.toFloat() / gridH
 
-        for (x in 2 until gridW - 3 step 3) {
-            val nx = x.toFloat() / (gridW - 1)
+        for (x in 1 until gridW - 1 step 2) {
+            val edgeY = edge[x].toInt()
 
-            val rawPhase = elapsed / 9.2f +
-                nx * .08f +
-                .018f * sin(
-                    nx * (Math.PI.toFloat() * 2f * 1.4f) +
-                        elapsed * .13f
-                )
+            val y0 = max(0, edgeY - 2)
+            val y1 = min(gridH - 1, edgeY + 48)
 
-            val phase = ((rawPhase % 1f) + 1f) % 1f
+            for (y in y0..y1 step 2) {
+                val i = y * gridW + x
+                val amount = foamMemory[i]
 
-            // Foam builds as the incoming wave approaches its turning point.
-            val buildT = ((phase - .255f) / .075f).coerceIn(0f, 1f)
-            val build = buildT * buildT * (3f - 2f * buildT)
+                if (amount < .035f) continue
 
-            // Foam rapidly disappears as the wave begins to retreat.
-            val fadeT = ((phase - .34f) / .035f).coerceIn(0f, 1f)
-            val fade = fadeT * fadeT * (3f - 2f * fadeT)
+                val noise = shorelineFoamNoise(x + y * 3, 113)
 
-            val envelope = (build * (1f - fade)).coerceIn(0f, 1f)
-            if (envelope < .025f) continue
+                val px = x * scaleX
+                val py = y * scaleY
 
-            val noiseA = shorelineFoamNoise(x, 17)
-            val noiseB = shorelineFoamNoise(x, 53)
-            val noiseC = shorelineFoamNoise(x, 101)
+                val radius = (
+                    .55f + noise * 1.15f
+                ) * density
 
-            // Break the foam into irregular connected groups.
-            val group = shorelineFoamNoise(x / 3, 211)
-            if (group < .12f) continue
-
-            val centerX = x * scaleX
-            val centerY = edge[x] * scaleY
-
-            val irregularY = (noiseA - .5f) * 2.2f * density
-            val mainY = centerY + irregularY
-
-            val clusterWidth = (2.0f + noiseB * 2.0f) * density
-            val clusterRadius = (2.0f + noiseC * 2.3f) * density
-
-            val alpha = (
-                envelope * (105f + noiseA * 105f)
-            ).toInt().coerceIn(0, 190)
-
-            // Larger overlapping lobes create a fuller foam mass.
-            foamFillPaint.alpha = alpha
-
-            canvas.drawCircle(
-                centerX,
-                mainY,
-                clusterRadius,
-                foamFillPaint
-            )
-
-            canvas.drawCircle(
-                centerX - clusterWidth,
-                mainY + (noiseB - .5f) * 2f * density,
-                clusterRadius * (.72f + noiseC * .18f),
-                foamFillPaint
-            )
-
-            canvas.drawCircle(
-                centerX + clusterWidth * .9f,
-                mainY + (noiseC - .5f) * 2f * density,
-                clusterRadius * (.65f + noiseA * .22f),
-                foamFillPaint
-            )
-
-            // Secondary smaller lobes create a natural broken edge.
-            if (noiseA > .24f) {
-                canvas.drawCircle(
-                    centerX - clusterWidth * .55f,
-                    mainY - clusterRadius * .65f,
-                    clusterRadius * .48f,
-                    foamFillPaint
-                )
-            }
-
-            if (noiseB > .38f) {
-                canvas.drawCircle(
-                    centerX + clusterWidth * .65f,
-                    mainY + clusterRadius * .62f,
-                    clusterRadius * .42f,
-                    foamFillPaint
-                )
-            }
-            // Fine internal curl, not a continuous shoreline stripe.
-            if (x % 12 == 2 && noiseC > .18f) {
-                foamDetailPath.reset()
-                foamDetailPath.moveTo(
-                    centerX - clusterWidth,
-                    mainY
-                )
-                foamDetailPath.quadTo(
-                    centerX,
-                    mainY - clusterRadius * .55f,
-                    centerX + clusterWidth,
-                    mainY + clusterRadius * .12f
-                )
-
-                foamLinePaint.strokeWidth = (.45f + noiseA * .55f) * density
-                foamLinePaint.alpha = (alpha * .48f).toInt()
-                canvas.drawPath(foamDetailPath, foamLinePaint)
-            }
-
-            // A few small detached bubbles around the foam cluster.
-            if (noiseB > .66f) {
-                foamFillPaint.alpha = (alpha * .55f).toInt()
+                foamFillPaint.alpha = (
+                    amount * 175f
+                ).toInt().coerceIn(0, 175)
 
                 canvas.drawCircle(
-                    centerX + clusterWidth * 1.7f,
-                    mainY - clusterRadius * 1.1f,
-                    (.65f + noiseA * .65f) * density,
+                    px,
+                    py,
+                    radius,
                     foamFillPaint
                 )
-            }
 
-            if (noiseC > .76f) {
-                foamFillPaint.alpha = (alpha * .42f).toInt()
-
-                canvas.drawCircle(
-                    centerX - clusterWidth * 1.8f,
-                    mainY + clusterRadius * 1.15f,
-                    (.55f + noiseB * .65f) * density,
-                    foamFillPaint
-                )
+                // Additional irregular lobes make adjacent foam
+                // cells merge into organic clusters.
+                if (amount > .32f && noise > .30f) {
+                    canvas.drawCircle(
+                        px + radius * 1.1f,
+                        py - radius * .25f,
+                        radius * .65f,
+                        foamFillPaint
+                    )
+                }
             }
         }
 
         foamFillPaint.alpha = 255
-        foamLinePaint.alpha = 255
     }
 
-    private fun updateShorelineTerrain() {
-        heights.copyInto(shorelineSmoothScratch)
+    private fun updateShorelineSimulation(dt: Float) {
+        val decay = exp(-dt / 2.4f)
 
-        shorelineTerrainDelta.fill(0f)
-        shorelineTerrainStrength.fill(0f)
+        waterDepthDelta.fill(0f)
+        sedimentDelta.fill(0f)
 
-        // Convert accumulated incoming wave movement into a stable local
-        // terrain-working strength. Small increments remain accumulated.
-        for (x in 1 until gridW - 1) {
+        // Foam remains where it was deposited.
+        // Only its intensity changes with time.
+        for (i in foamMemory.indices) {
+            foamMemory[i] *= decay
+            if (foamMemory[i] < .012f) foamMemory[i] = 0f
+        }
+
+        // Deposit foam at the advancing water boundary.
+        for (x in 2 until gridW - 2 step 2) {
             val advance = shorelineAdvanceAccum[x]
+            if (advance <= .001f) continue
 
-            if (advance >= .02f) {
-                shorelineTerrainStrength[x] =
-                    (advance / .30f).coerceIn(.12f, 1f)
+            val edge = shorelineCurrentEdge[x].toInt()
 
-                shorelineAdvanceAccum[x] = 0f
+            for (offset in 0..5) {
+                val y = edge + offset
+                if (y !in 1 until gridH - 1) continue
+
+                val noise = shorelineFoamNoise(x + offset * 13, 71)
+                if (noise < .18f) continue
+
+                val index = y * gridW + x
+                val deposit = (.55f + noise * .35f)
+                    .coerceIn(0f, 1f)
+
+                foamMemory[index] = max(
+                    foamMemory[index],
+                    deposit
+                )
             }
         }
 
-        var changed = false
-
-        // Each neighboring pair is processed once. Material removed from
-        // the higher cell is added to the lower cell.
-        for (x in 1 until gridW - 2) {
-            val strength = max(
-                shorelineTerrainStrength[x],
-                shorelineTerrainStrength[x + 1]
-            )
-
-            if (strength <= 0f) continue
-
-            val edgeY = (
-                shorelineCurrentEdge[x] +
-                    shorelineCurrentEdge[x + 1]
-            ) * .5f
-
-            val y0 = max(1, edgeY.toInt() - 36)
-            val y1 = min(gridH - 2, edgeY.toInt() + 28)
-
-            for (y in y0..y1) {
-                val i = y * gridW + x
-
-                // Horizontal neighbor transfer.
-                val right = i + 1
-                val horizontalExcavation = max(
-                    excavation[i],
-                    excavation[right]
-                )
-
-                if (horizontalExcavation >= .0035f) {
-                    val difference =
-                        shorelineSmoothScratch[i] -
-                            shorelineSmoothScratch[right]
-
-                    if (abs(difference) > .0005f) {
-                        val transfer = (
-                            abs(difference) *
-                                .075f *
-                                strength *
-                                .82f
-                        ).coerceAtMost(.0014f)
-
-                        if (difference > 0f) {
-                            shorelineTerrainDelta[i] -= transfer
-                            shorelineTerrainDelta[right] += transfer
-                        } else {
-                            shorelineTerrainDelta[i] += transfer
-                            shorelineTerrainDelta[right] -= transfer
-                        }
-                    }
-                }
-
-                // Vertical neighbor transfer. Incoming water works
-                // slightly more strongly along the beach direction.
-                val below = i + gridW
-                val verticalExcavation = max(
-                    excavation[i],
-                    excavation[below]
-                )
-
-                if (verticalExcavation >= .0035f) {
-                    val difference =
-                        shorelineSmoothScratch[i] -
-                            shorelineSmoothScratch[below]
-
-                    if (abs(difference) > .0005f) {
-                        val transfer = (
-                            abs(difference) *
-                                .075f *
-                                strength *
-                                1.12f
-                        ).coerceAtMost(.0018f)
-
-                        if (difference > 0f) {
-                            shorelineTerrainDelta[i] -= transfer
-                            shorelineTerrainDelta[below] += transfer
-                        } else {
-                            shorelineTerrainDelta[i] += transfer
-                            shorelineTerrainDelta[below] -= transfer
-                        }
-                    }
-                }
-            }
-        }
-
-        // Apply the accumulated transfers only after all calculations have
-        // read the same original height snapshot.
+        // Build the water-depth field from the moving shoreline
+        // and the actual underlying sand elevation.
         for (x in 1 until gridW - 1) {
-            val strength = shorelineTerrainStrength[x]
-            if (strength <= 0f) continue
+            val edge = shorelineCurrentEdge[x]
+            if (edge <= 0f) continue
 
-            val edgeY = shorelineCurrentEdge[x].toInt()
-            val y0 = max(1, edgeY - 38)
-            val y1 = min(gridH - 2, edgeY + 30)
+            val y0 = max(1, edge.toInt() - 48)
+            val y1 = min(gridH - 2, edge.toInt() + 42)
 
             for (y in y0..y1) {
                 val i = y * gridW + x
-                val movement = shorelineTerrainDelta[i]
 
-                if (abs(movement) < .000001f) continue
+                val surfaceLevel =
+                    .012f + (edge - y) * .0048f
 
-                heights[i] = (
-                    shorelineSmoothScratch[i] + movement
-                ).coerceIn(-.82f, .66f)
+                val terrainBed = heights[i] * .58f
 
-                // Gradually soften the hand-cut appearance without
-                // immediately erasing the exposed darker sand layer.
-                if (excavation[i] > 0f) {
-                    val softened =
-                        abs(movement) * 1.15f +
-                            strength * .00012f
+                val targetDepth = (
+                    surfaceLevel - terrainBed
+                ).coerceIn(0f, .38f)
 
-                    excavation[i] =
-                        (excavation[i] - softened).coerceAtLeast(0f)
+                waterDepth[i] += (
+                    targetDepth - waterDepth[i]
+                ) * .24f
+
+                if (waterDepth[i] < .0005f) {
+                    waterDepth[i] = 0f
+                    waterFlowX[i] *= .65f
+                    waterFlowY[i] *= .65f
                 }
-
-                changed = true
             }
         }
 
-        if (changed) {
-            needsRender = true
+        // Calculate water movement from the local free-surface gradient.
+        for (x in 1 until gridW - 1) {
+            val edge = shorelineCurrentEdge[x]
+            val y0 = max(1, edge.toInt() - 48)
+            val y1 = min(gridH - 2, edge.toInt() + 42)
+
+            for (y in y0..y1) {
+                val i = y * gridW + x
+                val left = i - 1
+                val right = i + 1
+                val up = i - gridW
+                val down = i + gridW
+
+                val centerSurface =
+                    heights[i] * .58f + waterDepth[i]
+
+                val leftSurface =
+                    heights[left] * .58f + waterDepth[left]
+
+                val rightSurface =
+                    heights[right] * .58f + waterDepth[right]
+
+                val upSurface =
+                    heights[up] * .58f + waterDepth[up]
+
+                val downSurface =
+                    heights[down] * .58f + waterDepth[down]
+
+                val gradientX =
+                    (rightSurface - leftSurface) * .5f
+
+                val gradientY =
+                    (downSurface - upSurface) * .5f
+
+                waterFlowX[i] = (
+                    waterFlowX[i] - gradientX * 1.6f * dt
+                ).coerceIn(-.65f, .65f) * .94f
+
+                waterFlowY[i] = (
+                    waterFlowY[i] - gradientY * 1.6f * dt
+                ).coerceIn(-.65f, .65f) * .94f
+            }
         }
 
-        shorelineTerrainStrength.fill(0f)
-    }
+        // Conservative water and sediment exchange between neighbors.
+        // Each pair is processed once, with equal and opposite transfers.
+        for (x in 1 until gridW - 2) {
+            val edge = shorelineCurrentEdge[x]
+            val y0 = max(1, edge.toInt() - 48)
+            val y1 = min(gridH - 2, edge.toInt() + 42)
 
-    /** Small displaced grains make the finger visibly move material, not just recolour it. */
+            for (y in y0..y1) {
+                val i = y * gridW + x
+
+                val right = i + 1
+                val below = i + gridW
+
+                val centerSurface =
+                    heights[i] * .58f + waterDepth[i]
+
+                val neighbors = intArrayOf(right, below)
+
+                for (n in neighbors) {
+                    val neighborSurface =
+                        heights[n] * .58f + waterDepth[n]
+
+                    val difference = centerSurface - neighborSurface
+
+                    if (abs(difference) < .0001f) continue
+
+                    val donor = if (difference > 0f) i else n
+                    val receiver = if (difference > 0f) n else i
+
+                    val available = waterDepth[donor]
+                    if (available <= .001f) continue
+
+                    val transfer = min(
+                        available * .12f,
+                        abs(difference) * .22f * dt
+                    )
+
+                    if (transfer <= .000001f) continue
+
+                    waterDepthDelta[donor] -= transfer
+                    waterDepthDelta[receiver] += transfer
+
+                    val concentration =
+                        suspendedSediment[donor] /
+                            max(.001f, available)
+
+                    val sedimentTransfer = min(
+                        suspendedSediment[donor] * .12f,
+                        concentration * transfer * .65f
+                    )
+
+                    sedimentDelta[donor] -= sedimentTransfer
+                    sedimentDelta[receiver] += sedimentTransfer
+                }
+            }
+        }
+
+        // Apply water and sediment transfers.
+        for (i in waterDepth.indices) {
+            waterDepth[i] = (
+                waterDepth[i] + waterDepthDelta[i]
+            ).coerceIn(0f, .42f)
+
+            suspendedSediment[i] = (
+                suspendedSediment[i] + sedimentDelta[i]
+            ).coerceAtLeast(0f)
+        }
+
+        // Erosion and deposition.
+        for (x in 1 until gridW - 1) {
+            val edge = shorelineCurrentEdge[x]
+            val y0 = max(1, edge.toInt() - 48)
+            val y1 = min(gridH - 2, edge.toInt() + 42)
+
+            for (y in y0..y1) {
+                val i = y * gridW + x
+
+                val depth = waterDepth[i]
+                if (depth <= .002f) continue
+
+                val speed = sqrt(
+                    waterFlowX[i] * waterFlowX[i] +
+                        waterFlowY[i] * waterFlowY[i]
+                )
+
+                // Only disturbed, loose sand is eligible for erosion.
+                if (excavation[i] > .004f && speed > .045f) {
+                    val erosion = min(
+                        excavation[i] * .00035f,
+                        speed * depth * dt * .018f
+                    )
+
+                    heights[i] = (
+                        heights[i] - erosion
+                    ).coerceIn(-.82f, .66f)
+
+                    suspendedSediment[i] += erosion
+                }
+
+                // Slower water deposits the material it was carrying.
+                val retreating =
+                    shorelineEdgeDelta[x] < -.02f
+
+                val depositRate = if (retreating) .42f else .18f
+
+                if (
+                    suspendedSediment[i] > .000001f &&
+                        (speed < .12f || retreating)
+                ) {
+                    val deposit = min(
+                        suspendedSediment[i],
+                        suspendedSediment[i] *
+                            depositRate * dt
+                    )
+
+                    heights[i] = (
+                        heights[i] + deposit
+                    ).coerceIn(-.82f, .66f)
+
+                    suspendedSediment[i] -= deposit
+                }
+            }
+        }
+
+        // Final slope settling: move excess material from steep,
+        // disturbed areas into neighboring lower cells.
+        heights.copyInto(shorelineSmoothScratch)
+        v5TerrainDelta.fill(0f)
+
+        for (x in 1 until gridW - 2) {
+            val edge = shorelineCurrentEdge[x]
+            val y0 = max(1, edge.toInt() - 42)
+            val y1 = min(gridH - 2, edge.toInt() + 38)
+
+            for (y in y0..y1) {
+                val i = y * gridW + x
+
+                val neighbors = intArrayOf(i + 1, i + gridW)
+
+                for (n in neighbors) {
+                    if (
+                        max(excavation[i], excavation[n]) < .003f
+                    ) continue
+
+                    val wet = max(
+                        shorelineWet[i],
+                        shorelineWet[n]
+                    )
+
+                    val reposeDifference =
+                        if (wet > .35f) .025f else .017f
+
+                    val difference =
+                        shorelineSmoothScratch[i] -
+                            shorelineSmoothScratch[n]
+
+                    val excess =
+                        abs(difference) - reposeDifference
+
+                    if (excess <= 0f) continue
+
+                    val transfer = min(
+                        excess * .12f,
+                        .0012f
+                    )
+
+                    if (difference > 0f) {
+                        v5TerrainDelta[i] -= transfer
+                        v5TerrainDelta[n] += transfer
+                    } else {
+                        v5TerrainDelta[i] += transfer
+                        v5TerrainDelta[n] -= transfer
+                    }
+                }
+            }
+        }
+
+        for (i in heights.indices) {
+            val movement = v5TerrainDelta[i]
+            if (abs(movement) < .000001f) continue
+
+            heights[i] = (
+                shorelineSmoothScratch[i] + movement
+            ).coerceIn(-.82f, .66f)
+        }
+
+        needsRender = true
+    }
     private fun emitSandGrains(x: Float, y: Float, dragX: Float, dragY: Float) {
         val speed = sqrt(dragX * dragX + dragY * dragY)
         val density = resources.displayMetrics.density.coerceAtLeast(1f)
