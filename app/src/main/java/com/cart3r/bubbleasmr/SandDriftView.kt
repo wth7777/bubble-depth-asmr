@@ -6,12 +6,10 @@ import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.PorterDuff
 import android.graphics.Rect
-import android.graphics.Path
-import android.graphics.LinearGradient
-import android.graphics.Shader
 import android.graphics.Color as AndroidColor
 import android.view.MotionEvent
 import android.view.View
+import android.view.Choreographer
 import android.view.HapticFeedbackConstants
 import android.os.SystemClock
 import kotlin.math.abs
@@ -27,6 +25,38 @@ import kotlin.math.sin
  * gesture additionally gathers/spreads the material around the fingers' centroid.
  */
 class SandDriftView(context: Context) : View(context) {
+    // One guarded display-frame loop owns shoreline animation independently of
+    // touch events and bitmap dirtiness.
+    private var shorelineFrameScheduled = false
+    private val shorelineFrameCallback = Choreographer.FrameCallback {
+        shorelineFrameScheduled = false
+        if (shorelineEnabled && isAttachedToWindow) {
+            invalidate()
+            scheduleShorelineFrame()
+        }
+    }
+
+    private fun scheduleShorelineFrame() {
+        if (!shorelineEnabled || !isAttachedToWindow || shorelineFrameScheduled) return
+        shorelineFrameScheduled = true
+        Choreographer.getInstance().postFrameCallback(shorelineFrameCallback)
+    }
+
+    private fun stopShorelineFrames() {
+        if (!shorelineFrameScheduled) return
+        Choreographer.getInstance().removeFrameCallback(shorelineFrameCallback)
+        shorelineFrameScheduled = false
+    }
+
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        if (shorelineEnabled) scheduleShorelineFrame()
+    }
+
+    override fun onDetachedFromWindow() {
+        stopShorelineFrames()
+        super.onDetachedFromWindow()
+    }
     private data class Point(var x: Float, var y: Float)
     private data class SandGrain(var x: Float, var y: Float, var vx: Float, var vy: Float, var life: Float, val radius: Float, val shade: Int)
 
@@ -35,11 +65,7 @@ class SandDriftView(context: Context) : View(context) {
     private val heights = FloatArray(gridW * gridH)
     private val pixels = IntArray(gridW * gridH)
     private val texture = FloatArray(gridW * gridH)
-    // Deterministic 50-grain batches: 40 tan, 7 quartz-white, 3 dark mineral grains.
-    private val grainKinds = ByteArray(gridW * gridH)
-    private val shorelinePath = Path()
-    private val shorelinePaint = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val foamPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val grainTone = ByteArray(gridW * gridH)
     private val seep = FloatArray(gridW * gridH)
     // Shoreline moisture is independent of hand-digging seepage and slowly dries after retreat.
     private val shorelineWet = FloatArray(gridW * gridH)
@@ -48,6 +74,8 @@ class SandDriftView(context: Context) : View(context) {
     private var lastShorelineFrameMs = 0L
     private val shorelinePreviousEdge = FloatArray(gridW) { Float.NaN }
     private val shorelineCurrentEdge = FloatArray(gridW)
+    private val shorelinePaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val foamPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     // Persistent excavation memory ensures the exposed bottom layer stays dark even
     // after the height field locally smooths or settles toward a flatter profile.
     private val excavation = FloatArray(gridW * gridH)
@@ -89,25 +117,20 @@ class SandDriftView(context: Context) : View(context) {
 
     private fun seedTexture() {
         var seed = 0x51A7D12
-        var offset = 0
-        while (offset < grainKinds.size) {
-            val batch = ByteArray(50)
-            for (i in 0 until 40) batch[i] = 0 // tan
-            for (i in 40 until 47) batch[i] = 1 // white quartz
-            for (i in 47 until 50) batch[i] = 2 // dark minerals
-            // Shuffle each batch so the exact ratio is retained without a visible grid.
-            for (i in 49 downTo 1) {
-                seed = seed * 1664525 + 1013904223
-                val j = ((seed ushr 1) and 0x7FFFFFFF) % (i + 1)
-                val tmp = batch[i]; batch[i] = batch[j]; batch[j] = tmp
-            }
-            val count = min(50, grainKinds.size - offset)
-            for (i in 0 until count) grainKinds[offset + i] = batch[i]
-            offset += count
-        }
+        var batchPosition = 0
+        val batch = ByteArray(50) { if (it < 40) 0 else if (it < 47) 1 else 2 }
         for (i in texture.indices) {
             seed = seed * 1664525 + 1013904223
             texture[i] = (((seed ushr 8) and 0xFFFF) / 65535f - .5f) * .095f
+            if (batchPosition == 0) {
+                for (j in batch.lastIndex downTo 1) {
+                    seed = seed * 1664525 + 1013904223
+                    val k = ((seed ushr 1) and 0x7fffffff) % (j + 1)
+                    val temp = batch[j]; batch[j] = batch[k]; batch[k] = temp
+                }
+            }
+            grainTone[i] = batch[batchPosition]
+            batchPosition = (batchPosition + 1) % 50
         }
     }
 
@@ -123,6 +146,9 @@ class SandDriftView(context: Context) : View(context) {
             }
         }
         seep.fill(0f)
+        shorelineWet.fill(0f)
+        shorelinePreviousEdge.fill(Float.NaN)
+        shorelineStartMs = SystemClock.uptimeMillis()
         excavation.fill(0f)
         grains.clear()
         lastParticleFrameNs = 0L
@@ -133,26 +159,32 @@ class SandDriftView(context: Context) : View(context) {
         invalidate()
     }
 
+    /** Shoreline is an optional sand-scene layer; disabled preserves the dry-sand experience. */
+    fun setShorelineEnabled(enabled: Boolean) {
+        if (shorelineEnabled == enabled) {
+            if (enabled) scheduleShorelineFrame()
+            return
+        }
+        shorelineEnabled = enabled
+        shorelineStartMs = SystemClock.uptimeMillis()
+        lastShorelineFrameMs = 0L
+        shorelinePreviousEdge.fill(Float.NaN)
+        if (enabled) {
+            scheduleShorelineFrame()
+        } else {
+            stopShorelineFrames()
+            shorelineWet.fill(0f)
+            needsRender = true
+        }
+        invalidate()
+    }
+
     /** Crabs can connect this to the app's master sound mix. */
     fun setSandSoundVolume(volume: Float) = sandAudio.setVolume(volume)
 
     fun setSandSoundEnabled(enabled: Boolean) {
         sandSoundEnabled = enabled
         if (!enabled) sandAudio.stopImmediately()
-    }
-
-    /** Shoreline is an optional sand-scene layer; disabled preserves the dry-sand experience. */
-    fun setShorelineEnabled(enabled: Boolean) {
-        if (shorelineEnabled == enabled) return
-        shorelineEnabled = enabled
-        shorelineStartMs = SystemClock.uptimeMillis()
-        lastShorelineFrameMs = 0L
-        shorelinePreviousEdge.fill(Float.NaN)
-        if (!enabled) {
-            shorelineWet.fill(0f)
-            needsRender = true
-        }
-        invalidate()
     }
 
     override fun onDraw(canvas: Canvas) {
@@ -169,10 +201,24 @@ class SandDriftView(context: Context) : View(context) {
         canvas.restoreToCount(saveCount)
     }
 
-    /** A shallow, translucent wash with a time-warped, non-periodic-feeling surge.
-     * Several incommensurate oscillations create varied pauses, surges, and retreats rather than
-     * a fixed repeating beat. The middle of the frame reaches farther up the beach than the sides.
+    /**
+     * A shallow, translucent wash with a time-warped, non-periodic-feeling surge.
+     * Several incommensurate oscillations create pauses, quicker returns and varied run-up.
+     * The center of the frame reaches farther up the beach than either side.
      */
+    private fun shorelineEdgeAt(x: Int, nowSeconds: Float): Float {
+        val nx = x.toFloat() / (gridW - 1)
+        val t = nowSeconds
+        val slow = sin(t * .19f + .35f) * .5f + sin(t * .071f + 1.7f) * .28f + sin(t * .037f + 2.4f) * .22f
+        val quick = sin(t * .43f + sin(t * .11f) * .8f) * .075f + sin(t * .29f + 1.8f) * .045f
+        val surge = (slow * .5f + .5f + quick).coerceIn(0f, 1f)
+        val centerBowl = kotlin.math.exp(-((nx - .5f) * (nx - .5f) / .075f).toDouble()).toFloat()
+        val irregular = sin(nx * 17.0f + t * .13f) * .010f + sin(nx * 31.0f - t * .09f) * .004f
+        val depth = .365f + centerBowl * .105f
+        val excursion = (.035f + surge * .095f)
+        return ((depth + excursion + irregular) * gridH).coerceIn(gridH * .30f, gridH * .56f)
+    }
+
     private fun drawShoreline(canvas: Canvas) {
         val now = SystemClock.uptimeMillis()
         val elapsed = (now - shorelineStartMs) * .001f
@@ -246,20 +292,6 @@ class SandDriftView(context: Context) : View(context) {
                 canvas.drawCircle(px + 3.4f * density, y + (2f + jitter * 4f) * density, radius * .62f, foamPaint)
             }
         }
-        postInvalidateOnAnimation()
-    }
-
-    private fun shorelineEdgeAt(x: Int, nowSeconds: Float): Float {
-        val nx = x.toFloat() / (gridW - 1)
-        val t = nowSeconds
-        val slow = sin(t * .19f + .35f) * .5f + sin(t * .071f + 1.7f) * .28f + sin(t * .037f + 2.4f) * .22f
-        val quick = sin(t * .43f + sin(t * .11f) * .8f) * .075f + sin(t * .29f + 1.8f) * .045f
-        val surge = (slow * .5f + .5f + quick).coerceIn(0f, 1f)
-        val centerBowl = kotlin.math.exp(-((nx - .5f) * (nx - .5f) / .075f).toDouble()).toFloat()
-        val irregular = sin(nx * 17.0f + t * .13f) * .010f + sin(nx * 31.0f - t * .09f) * .004f
-        val depth = .365f + centerBowl * .105f
-        val excursion = (.035f + surge * .095f)
-        return ((depth + excursion + irregular) * gridH).coerceIn(gridH * .30f, gridH * .56f)
     }
 
     /** Small displaced grains make the finger visibly move material, not just recolour it. */
@@ -350,22 +382,19 @@ class SandDriftView(context: Context) : View(context) {
                 val baseR = 207f - damp * 132f + ridge * 7f + grain * 72f
                 val baseG = 169f - damp * 132f + ridge * 5f + grain * 58f
                 val baseB = 113f - damp * 92f + ridge * 3f + grain * 42f
-                // Most grains remain natural tan; white and dark mineral grains are
-                // individual specks, not broad color noise. The 40:7:3 ratio repeats
-                // in shuffled 50-grain batches across the deterministic texture.
-                val mineral = grainKinds[i].toInt()
-                val mineralMix = if (mineral == 1) .78f else if (mineral == 2) .82f else 0f
-                val mineralR = if (mineral == 1) 244f else 48f
-                val mineralG = if (mineral == 1) 239f else 43f
-                val mineralB = if (mineral == 1) 222f else 37f
-                val sandR = baseR * (1f - mineralMix) + mineralR * mineralMix
-                val sandG = baseG * (1f - mineralMix) + mineralG * mineralMix
-                val sandB = baseB * (1f - mineralMix) + mineralB * mineralMix
                 val ao = (1f - cavity).coerceIn(.54f, 1f)
                 val edgeShade = (1f - (slope * .052f).coerceIn(0f, .20f))
-                var r = sandR * light * ao * edgeShade
-                var g = sandG * light * ao * edgeShade
-                var b = sandB * light * ao * edgeShade
+                var r = baseR * light * ao * edgeShade
+                var g = baseG * light * ao * edgeShade
+                var b = baseB * light * ao * edgeShade
+                when (grainTone[i].toInt()) {
+                    1 -> { // pale quartz grains: scattered, restrained highlights
+                        r += 22f; g += 23f; b += 25f
+                    }
+                    2 -> { // dark mineral grains: subtle charcoal flecks
+                        r -= 19f; g -= 20f; b -= 19f
+                    }
+                }
 
                 // Water slowly seeps into the deepest compacted pockets. A restrained
                 // blue-green tint and narrow highlight make it read as damp sheen, not paint.
