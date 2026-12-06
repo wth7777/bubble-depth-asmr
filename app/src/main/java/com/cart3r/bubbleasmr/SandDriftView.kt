@@ -216,12 +216,15 @@ class SandDriftView(context: Context) : View(context) {
         val phase = ((rawPhase % 1f) + 1f) % 1f
 
         // Water advances relatively quickly, then retreats more slowly.
+        // Sharpened transition curve: steeper in the middle, flat at turning points,
+        // same 9.2-second period preserved.
         val runUp = if (phase < .34f) {
             val u = phase / .34f
-            u * u * (3f - 2f * u)
+            // 6th-order smootherstep: flat at endpoints, steeper in the middle
+            u * u * u * (u * (u * 6f - 15f) + 10f)
         } else {
             val u = (phase - .34f) / .66f
-            1f - u * u * (3f - 2f * u)
+            1f - u * u * u * (u * (u * 6f - 15f) + 10f)
         }
 
         // Gentle long-period variation in wave-group strength.
@@ -267,11 +270,11 @@ class SandDriftView(context: Context) : View(context) {
                 if (previous.isFinite()) yEdge - previous else 0f
 
             if (previous.isFinite()) {
-                val advance = yEdge - previous
+                val movement = abs(yEdge - previous)
 
-                if (advance > 0f) {
+                if (movement > 0f) {
                     shorelineAdvanceAccum[x] = (
-                        shorelineAdvanceAccum[x] + advance
+                        shorelineAdvanceAccum[x] + movement
                     ).coerceAtMost(5f)
                 }
             }
@@ -413,12 +416,14 @@ class SandDriftView(context: Context) : View(context) {
 
             val smooth = u * u * (3f - 2f * u)
 
-            // Foam develops during run-up and fades during retreat.
-            val waveAlpha = if (phase < .34f) {
-                .20f + .80f * smooth
-            } else {
-                .92f * (1f - smooth)
-            }
+            // Foam gathers at the turnaround point: strongest right before the water
+            // reverses from incoming to retreating, then fades quickly during retreat.
+            // Gaussian centered at phase = .34f (the incoming→retreating transition),
+            // driven by actual wave phase — no separate timer.
+            val distanceFromReversal = abs(phase - .34f)
+            val foamIntensity = kotlin.math.exp(-(distanceFromReversal * distanceFromReversal) / .05f)
+
+            val waveAlpha = (foamIntensity * .95f).coerceIn(0f, 1f)
 
             if (waveAlpha < .045f) continue
 
@@ -525,10 +530,10 @@ class SandDriftView(context: Context) : View(context) {
             val accumulatedAdvance = shorelineAdvanceAccum[x]
             shorelineAdvanceAccum[x] = 0f
 
-            if (accumulatedAdvance < .05f) continue
+            if (accumulatedAdvance < .02f) continue
 
             val strength = (
-                accumulatedAdvance / .75f
+                accumulatedAdvance / .5f
             ).coerceIn(.15f, 1f)
 
             val edgeY = shorelineCurrentEdge[x].toInt()
@@ -561,8 +566,8 @@ class SandDriftView(context: Context) : View(context) {
                 val laplacian = left + right + up + down - 4f * center
 
                 val movement = (
-                    laplacian * .12f * strength
-                ).coerceIn(-.0015f, .0015f)
+                    laplacian * .20f * strength
+                ).coerceIn(-.003f, .003f)
 
                 if (abs(movement) > .00001f) {
                     heights[i] = (
@@ -711,7 +716,7 @@ class SandDriftView(context: Context) : View(context) {
 
                 val exposedAmount = if (shorelineEnabled && currentEdge > 0f) {
                     val exposure = (
-                        (y.toFloat() - currentEdge + .5f) / 1.25f
+                        (y.toFloat() - currentEdge + .3f) / 1.25f
                     ).coerceIn(0f, 1f)
 
                     exposure * exposure * (3f - 2f * exposure)
