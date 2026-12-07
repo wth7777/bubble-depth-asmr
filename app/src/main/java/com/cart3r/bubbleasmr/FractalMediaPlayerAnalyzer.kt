@@ -6,14 +6,18 @@ import android.content.pm.PackageManager
 import android.media.MediaPlayer
 import android.media.audiofx.Visualizer
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.util.Log
+import java.util.Collections
+import java.util.WeakHashMap
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.sqrt
 
-/** Playback-only FFT analysis for Stillwater's own ambient MediaPlayer sessions. */
+/** Playback-only FFT analysis for Stillwater's own MediaPlayer audio sessions. */
 internal object FractalMediaPlayerAnalyzer {
     private const val TAG = "FractalMediaPlayer"
-    private const val TARGET_CAPTURE_RATE = 20_000 // Visualizer uses milli-Hz.
+    private const val TARGET_CAPTURE_RATE = 20_000
     private const val DEFAULT_SAMPLE_RATE_HZ = 44_100f
 
     private data class Bands(val bass: Float, val mids: Float, val highs: Float)
@@ -21,14 +25,31 @@ internal object FractalMediaPlayerAnalyzer {
     private val lock = Any()
     private val visualizers = ConcurrentHashMap<Int, Visualizer>()
     private val levels = HashMap<Int, Bands>()
+    private val pending = Collections.synchronizedMap(WeakHashMap<MediaPlayer, Context>())
+    private val mainHandler = Handler(Looper.getMainLooper())
     @Volatile private var enabled = false
+    @Volatile private var retryPosted = false
+
+    private val retryPending = object : Runnable {
+        override fun run() {
+            retryPosted = false
+            if (!enabled || pending.isEmpty()) return
+            val waiting = synchronized(pending) { pending.entries.map { it.key to it.value } }
+            waiting.forEach { (player, context) -> attach(context, player) }
+            if (enabled && pending.isNotEmpty()) scheduleRetry()
+        }
+    }
 
     fun attach(context: Context, player: MediaPlayer) {
         if (Build.VERSION.SDK_INT < 23) return
-        if (context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
-            Log.i(TAG, "RECORD_AUDIO not granted; built-in playback FFT is unavailable")
+        val appContext = context.applicationContext
+        if (appContext.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            pending[player] = appContext
+            Log.i(TAG, "Waiting for RECORD_AUDIO permission to analyze built-in playback (no microphone recording)")
+            scheduleRetry()
             return
         }
+        pending.remove(player)
         val sessionId = runCatching { player.audioSessionId }.getOrDefault(0)
         if (sessionId <= 0 || visualizers.containsKey(sessionId)) return
 
@@ -43,8 +64,8 @@ internal object FractalMediaPlayerAnalyzer {
 
                 override fun onFftDataCapture(v: Visualizer?, fft: ByteArray?, samplingRate: Int) {
                     if (!enabled || fft == null || fft.size < 8 || !visualizers.containsKey(sessionId)) return
-                    val hz = if (samplingRate > 100_000) samplingRate / 1000f else DEFAULT_SAMPLE_RATE_HZ
-                    val bands = analyzeFft(fft, hz)
+                    val sampleRate = if (samplingRate > 100_000) samplingRate / 1000f else DEFAULT_SAMPLE_RATE_HZ
+                    val bands = analyzeFft(fft, sampleRate)
                     synchronized(lock) {
                         levels[sessionId] = bands
                         publishAggregateLocked()
@@ -56,7 +77,7 @@ internal object FractalMediaPlayerAnalyzer {
             if (previous != null) {
                 runCatching { candidate.release() }
             } else {
-                Log.i(TAG, "Attached playback FFT to MediaPlayer session $sessionId (enabled=$enabled)")
+                Log.i(TAG, "Attached MediaPlayer FFT to session $sessionId (enabled=$enabled)")
             }
         } catch (t: Throwable) {
             Log.w(TAG, "Could not attach playback FFT to session $sessionId", t)
@@ -66,6 +87,7 @@ internal object FractalMediaPlayerAnalyzer {
 
     fun detach(player: MediaPlayer?) {
         if (player == null) return
+        pending.remove(player)
         val sessionId = runCatching { player.audioSessionId }.getOrDefault(0)
         val visualizer = visualizers.remove(sessionId)
         synchronized(lock) {
@@ -75,7 +97,7 @@ internal object FractalMediaPlayerAnalyzer {
         if (visualizer != null) {
             runCatching { visualizer.enabled = false }
             runCatching { visualizer.release() }
-            Log.i(TAG, "Detached playback FFT from MediaPlayer session $sessionId")
+            Log.i(TAG, "Detached MediaPlayer FFT from session $sessionId")
         }
     }
 
@@ -85,12 +107,24 @@ internal object FractalMediaPlayerAnalyzer {
             runCatching { effect.enabled = value }
                 .onFailure { Log.w(TAG, "Could not change Visualizer enabled state", it) }
         }
-        if (!value) {
+        if (value) {
+            val waiting = synchronized(pending) { pending.entries.map { it.key to it.value } }
+            waiting.forEach { (player, context) -> attach(context, player) }
+            if (pending.isNotEmpty()) scheduleRetry()
+        } else {
+            mainHandler.removeCallbacks(retryPending)
+            retryPosted = false
             synchronized(lock) {
                 levels.clear()
-                FractalAudioBus.publishInternal(0f, 0f, 0f)
+                FractalAudioBus.clearMediaPlayer()
             }
         }
+    }
+
+    private fun scheduleRetry() {
+        if (!enabled || retryPosted) return
+        retryPosted = true
+        mainHandler.postDelayed(retryPending, 700L)
     }
 
     private fun analyzeFft(fft: ByteArray, sampleRateHz: Float): Bands {
@@ -101,7 +135,7 @@ internal object FractalMediaPlayerAnalyzer {
         var bassCount = 0
         var midCount = 0
         var highCount = 0
-        for (bin in 1 until (fft.size / 2)) {
+        for (bin in 1 until fft.size / 2) {
             val frequency = bin * binHz
             val real = fft[bin * 2].toInt()
             val imaginary = fft[bin * 2 + 1].toInt()
@@ -123,11 +157,10 @@ internal object FractalMediaPlayerAnalyzer {
         )
     }
 
-    /** Use the strongest active session, not an average diluted by a prepared-but-idle successor. */
     private fun publishAggregateLocked() {
         if (!enabled) return
         if (levels.isEmpty()) {
-            FractalAudioBus.publishInternal(0f, 0f, 0f)
+            FractalAudioBus.clearMediaPlayer()
             return
         }
         var bass = 0f
@@ -138,6 +171,6 @@ internal object FractalMediaPlayerAnalyzer {
             mids = maxOf(mids, value.mids)
             highs = maxOf(highs, value.highs)
         }
-        FractalAudioBus.publishInternal(bass, mids, highs)
+        FractalAudioBus.publishMediaPlayer(bass, mids, highs)
     }
 }

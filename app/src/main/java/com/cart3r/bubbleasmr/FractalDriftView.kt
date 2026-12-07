@@ -16,6 +16,12 @@ import android.os.Looper
 import android.view.ViewGroup
 import javax.microedition.khronos.egl.EGL10
 import javax.microedition.khronos.egl.EGLConfig
+import android.Manifest
+import android.app.Activity
+import android.content.ContextWrapper
+import android.content.pm.PackageManager
+import android.os.Build
+import android.view.View
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sin
@@ -46,6 +52,7 @@ class FractalDriftView(
     private var renderer: FractalRenderer? = null
     private var disposed = false
     private var hostResumed = false
+    private var audioPermissionRequested = false
 
     init {
         setBackgroundColor(Color.rgb(7, 13, 31))
@@ -64,41 +71,51 @@ class FractalDriftView(
                 gl.preserveEGLContextOnPause = false
                 gl.setRenderer(scene)
                 gl.renderMode = GLSurfaceView.RENDERMODE_CONTINUOUSLY
-                var lastTouchX = -1f
-                var lastTouchY = -1f
-                val seedSpacingPx = 28f * resources.displayMetrics.density
-                gl.setOnTouchListener { _, event ->
+                // Capture touches on a transparent overlay above GLSurfaceView. SurfaceView
+                // touch dispatch can become unreliable after pointer/surface transitions.
+                val lastPositions = HashMap<Int, Pair<Float, Float>>()
+                val seedSpacingPx = 24f * resources.displayMetrics.density
+                val touchOverlay = View(context).apply {
+                    isClickable = true
+                    setBackgroundColor(Color.TRANSPARENT)
+                }
+                val spawnSeed: (Float, Float) -> Unit = { px, py ->
+                    val x = (px / touchOverlay.width.coerceAtLeast(1)).coerceIn(0f, 1f)
+                    val y = (py / touchOverlay.height.coerceAtLeast(1)).coerceIn(0f, 1f)
+                    gl.queueEvent { scene.addSeed(x, y) }
+                }
+                touchOverlay.setOnTouchListener { _, event ->
                     when (event.actionMasked) {
                         MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> {
-                            val index = event.actionIndex
-                            val px = event.getX(index)
-                            val py = event.getY(index)
-                            lastTouchX = px
-                            lastTouchY = py
-                            val x = px / gl.width.coerceAtLeast(1)
-                            val y = py / gl.height.coerceAtLeast(1)
-                            gl.queueEvent { scene.addSeed(x, y) }
+                            val i = event.actionIndex
+                            val id = event.getPointerId(i)
+                            val px = event.getX(i)
+                            val py = event.getY(i)
+                            lastPositions[id] = px to py
+                            spawnSeed(px, py)
                             true
                         }
                         MotionEvent.ACTION_MOVE -> {
-                            if (event.pointerCount > 0) {
-                                val px = event.getX(0)
-                                val py = event.getY(0)
-                                val dx = px - lastTouchX
-                                val dy = py - lastTouchY
-                                if (lastTouchX < 0f || dx * dx + dy * dy >= seedSpacingPx * seedSpacingPx) {
-                                    lastTouchX = px
-                                    lastTouchY = py
-                                    val x = px / gl.width.coerceAtLeast(1)
-                                    val y = py / gl.height.coerceAtLeast(1)
-                                    gl.queueEvent { scene.addSeed(x, y) }
+                            for (i in 0 until event.pointerCount) {
+                                val id = event.getPointerId(i)
+                                val px = event.getX(i)
+                                val py = event.getY(i)
+                                val previous = lastPositions[id]
+                                val dx = if (previous == null) Float.MAX_VALUE else px - previous.first
+                                val dy = if (previous == null) Float.MAX_VALUE else py - previous.second
+                                if (previous == null || dx * dx + dy * dy >= seedSpacingPx * seedSpacingPx) {
+                                    lastPositions[id] = px to py
+                                    spawnSeed(px, py)
                                 }
                             }
                             true
                         }
-                        MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL, MotionEvent.ACTION_POINTER_UP -> {
-                            lastTouchX = -1f
-                            lastTouchY = -1f
+                        MotionEvent.ACTION_POINTER_UP -> {
+                            lastPositions.remove(event.getPointerId(event.actionIndex))
+                            true
+                        }
+                        MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                            lastPositions.clear()
                             true
                         }
                         else -> true
@@ -107,6 +124,7 @@ class FractalDriftView(
                 renderer = scene
                 glView = gl
                 addView(gl, 0, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+                addView(touchOverlay, 1, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
             } catch (t: Throwable) {
                 Log.e("FractalDrift", "Unable to create GLES3 view", t)
                 showFallback("The 3D graphics surface could not be created.", t)
@@ -121,8 +139,27 @@ class FractalDriftView(
     fun onHostResume() {
         if (disposed || hostResumed) return
         hostResumed = true
+        requestPlaybackAnalysisPermission()
         FractalAudioBus.setEnabled(glView != null)
         runCatching { glView?.onResume() }.onFailure { Log.w("FractalDrift", "GL resume failed", it) }
+    }
+
+    /** RECORD_AUDIO is required by Android's Visualizer API for playback-session FFT.
+     * The analyzer attaches only to Stillwater MediaPlayer sessions; it never records mic input.
+     */
+    private fun requestPlaybackAnalysisPermission() {
+        if (Build.VERSION.SDK_INT < 23) return
+        if (context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) return
+        if (audioPermissionRequested) return
+        val activity = findHostActivity(context) ?: return
+        audioPermissionRequested = true
+        activity.requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 4318)
+    }
+
+    private fun findHostActivity(context: Context): Activity? = when (context) {
+        is Activity -> context
+        is ContextWrapper -> findHostActivity(context.baseContext)
+        else -> null
     }
 
     /** Call from the host Activity/Compose lifecycle when the screen is no longer visible. */
