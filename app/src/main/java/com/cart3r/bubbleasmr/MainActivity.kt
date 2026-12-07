@@ -757,6 +757,8 @@ private fun StillwaterApp(audio: AsmrAudioEngine, prefs: android.content.SharedP
         }
     }
 }
+}
+}
 
 @Composable
 private fun MenuBackdrop() {
