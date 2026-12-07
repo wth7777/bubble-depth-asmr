@@ -578,25 +578,34 @@ private class FractalRenderer(private val onFailure: (String, Throwable?) -> Uni
                     vec2 local=(vUv-center)*vec2(uResolution.x/uResolution.y,1.0)/max(radius,0.001);
                     float localR2=dot(local,local);
                     if(localR2<2.15 && fade>0.001){
-                        float miniPower=5.2+s.w*1.15;
+                        float miniPower=5.4+s.w*2.15;
                         vec3 miniRo=vec3(local*1.20,3.35);
                         vec3 miniRd=normalize(vec3(local*0.78,-1.8));
                         float miniTravel=0.0; float miniD=0.0; float orbitTrap=10.0;
                         bool miniHit=false; vec3 miniPoint=miniRo;
                         for(int j=0;j<30;j++){
                             miniPoint=miniRo+miniRd*miniTravel;
-                            miniD=miniBulbDE(miniPoint,miniPower,orbitTrap);
+                            float miniSpin=age*0.48+s.w*6.2831853;
+                            vec3 miniRotPoint=miniPoint;
+                            miniRotPoint.xz=rot(miniRotPoint.xz,miniSpin);
+                            miniRotPoint.xy=rot(miniRotPoint.xy,miniSpin*0.61+0.17*sin(age*0.31));
+                            miniRotPoint.yz=rot(miniRotPoint.yz,miniSpin*0.37);
+                            miniD=miniBulbDE(miniRotPoint,miniPower,orbitTrap);
                             if(miniD<0.0018){miniHit=true;break;}
                             miniTravel+=max(miniD*0.68,0.0035);
                             if(miniTravel>5.0)break;
                         }
                         if(miniHit){
-                            vec3 miniN=miniNormal(miniPoint,miniPower);
+                            vec3 miniN=miniNormal(miniRotPoint,miniPower);
+                            miniN.yz=rot(miniN.yz,-miniSpin*0.37);
+                            miniN.xy=rot(miniN.xy,-miniSpin*0.61-0.17*sin(age*0.31));
+                            miniN.xz=rot(miniN.xz,-miniSpin);
                             vec3 miniLight=normalize(vec3(-0.48,0.72,0.62));
                             float miniDiff=max(dot(miniN,miniLight),0.0);
                             float miniRim=pow(1.0-max(dot(miniN,-miniRd),0.0),2.2);
-                            float orbitColor=orbitTrap*3.2+s.w*0.65+age*0.018;
-                            vec3 miniColor=palette(orbitColor)*(0.26+0.72*miniDiff);
+                            float orbitColor=orbitTrap*4.1+s.w*2.35+age*0.035;
+                            vec3 miniColor=palette(orbitColor)*(0.30+0.78*miniDiff);
+                            miniColor=mix(miniColor,miniColor.bgr,0.22+0.18*sin(s.w*12.0));
                             miniColor+=vec3(0.20,0.58,0.78)*miniRim*0.62;
                             col+=miniColor*fade*0.88;
                         }

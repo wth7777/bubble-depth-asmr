@@ -137,6 +137,7 @@ class FractalPlaybackCaptureService : Service() {
             "AudioRecord initialization failed"
         }
         recorder = record
+        FractalAudioBus.setExternalCaptureActive(true)
         running.set(true)
         record.startRecording()
         check(record.recordingState == AudioRecord.RECORDSTATE_RECORDING) {
@@ -188,6 +189,7 @@ class FractalPlaybackCaptureService : Service() {
     }
 
     private fun stopCaptureResources(stopProjection: Boolean) {
+        FractalAudioBus.setExternalCaptureActive(false)
         running.set(false)
         val activeRecorder = recorder
         recorder = null

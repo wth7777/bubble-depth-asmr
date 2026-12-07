@@ -12,6 +12,7 @@ import kotlin.math.sqrt
  */
 object FractalAudioBus {
     @Volatile private var enabled = false
+    @Volatile private var externalCaptureActive = false
 
     @Volatile private var internalBass = 0f
     @Volatile private var internalMids = 0f
@@ -31,11 +32,18 @@ object FractalAudioBus {
 
     data class Snapshot(val bass: Float, val mids: Float, val highs: Float, val overall: Float)
 
+    /** External capture is exclusive: session-0 output mix must not mask captured music. */
+    fun setExternalCaptureActive(value: Boolean) {
+        externalCaptureActive = value
+        if (value) { outputMixBass=0f; outputMixMids=0f; outputMixHighs=0f; mediaBass=0f; mediaMids=0f; mediaHighs=0f }
+        else { externalBass=0f; externalMids=0f; externalHighs=0f }
+    }
+
     fun setEnabled(value: Boolean) {
         enabled = value
         FractalMediaPlayerAnalyzer.setEnabled(value)
         FractalOutputMixAnalyzer.setEnabled(value)
-        if (!value) clear()
+        if (!value) { externalCaptureActive = false; clear() }
     }
 
     /** Generated/procedural internal AudioTrack analysis. */
@@ -48,7 +56,7 @@ object FractalAudioBus {
 
     /** Dedicated FFT channel for Stillwater's built-in MediaPlayer tracks. */
     fun publishMediaPlayer(bass: Float, mids: Float, highs: Float) {
-        if (!enabled) return
+        if (!enabled || externalCaptureActive) return
         mediaBass = smooth(mediaBass, bass.coerceIn(0f, 1f), 0.28f)
         mediaMids = smooth(mediaMids, mids.coerceIn(0f, 1f), 0.22f)
         mediaHighs = smooth(mediaHighs, highs.coerceIn(0f, 1f), 0.30f)
@@ -56,7 +64,7 @@ object FractalAudioBus {
 
     /** Android output-mix FFT: built-in MediaPlayer tracks plus app AudioTrack output. */
     fun publishOutputMix(bass: Float, mids: Float, highs: Float) {
-        if (!enabled) return
+        if (!enabled || externalCaptureActive) return
         outputMixBass = smooth(outputMixBass, bass.coerceIn(0f, 1f), if (bass > outputMixBass) 0.42f else 0.085f)
         outputMixMids = smooth(outputMixMids, mids.coerceIn(0f, 1f), if (mids > outputMixMids) 0.34f else 0.075f)
         outputMixHighs = smooth(outputMixHighs, highs.coerceIn(0f, 1f), if (highs > outputMixHighs) 0.46f else 0.10f)
@@ -102,31 +110,26 @@ object FractalAudioBus {
     /** Mono signed 16-bit PCM from Android playback capture of other apps. */
     fun publishPcm(samples: ShortArray, count: Int, sampleRate: Int) {
         if (!enabled || count <= 0 || sampleRate <= 0) return
-        val n = min(count, samples.size)
-        if (n == 0) return
-        var energy = 0.0
-        var low = 0.0
-        var high = 0.0
-        var previous = 0.0
-        for (i in 0 until n) {
-            val x = samples[i].toDouble() / 32768.0
-            energy += x * x
-            val delta = x - previous
-            low += abs(x - delta * 0.45)
-            high += abs(delta)
-            previous = x
-        }
-        val rms = sqrt(energy / n).toFloat()
-        externalBass = smooth(externalBass, (low / n * 2.8).toFloat(), 0.18f)
-        externalMids = smooth(externalMids, rms * 3.2f, 0.14f)
-        externalHighs = smooth(externalHighs, (high / n * 1.6).toFloat(), 0.22f)
+        // Reassert selection after app lifecycle pauses/resumes while capture remains active.
+        externalCaptureActive = true
+        val bands = FractalPcmAnalyzer.analyze(samples, count, sampleRate)
+        externalBass = smooth(externalBass, bands.bass, 0.42f)
+        externalMids = smooth(externalMids, bands.mids, 0.30f)
+        externalHighs = smooth(externalHighs, bands.highs, 0.38f)
     }
 
     fun snapshot(): Snapshot {
         if (!enabled) return Snapshot(0f, 0f, 0f, 0f)
-        val bass = combine(combine(combine(internalBass, mediaBass), outputMixBass), externalBass)
-        val mids = combine(combine(combine(internalMids, mediaMids), outputMixMids), externalMids)
-        val highs = combine(combine(combine(internalHighs, mediaHighs), outputMixHighs), externalHighs)
+        val bass: Float
+        val mids: Float
+        val highs: Float
+        if (externalCaptureActive) {
+            bass = externalBass; mids = externalMids; highs = externalHighs
+        } else {
+            bass = combine(combine(internalBass, mediaBass), outputMixBass)
+            mids = combine(combine(internalMids, mediaMids), outputMixMids)
+            highs = combine(combine(internalHighs, mediaHighs), outputMixHighs)
+        }
         return Snapshot(bass, mids, highs, max(bass, max(mids, highs)))
     }
 
