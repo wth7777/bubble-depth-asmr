@@ -73,6 +73,9 @@ class SandDriftView(context: Context) : View(context) {
         strokeJoin = Paint.Join.ROUND
     }
 
+    private val bioTouchPoints = HashMap<Int, Point>()
+    private val bioTouchBloomPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+
     private fun nextFoamRandom(): Float {
         foamRandom = foamRandom * 1664525 + 1013904223
         return ((foamRandom ushr 8) and 0x00FFFFFF) / 16777215f
@@ -262,6 +265,7 @@ class SandDriftView(context: Context) : View(context) {
         grains.clear()
         lastParticleFrameNs = 0L
         lastByPointer.clear()
+        bioTouchPoints.clear()
         previousPinchDistance = Float.NaN
         bioTrail.fill(0f)
         bioImpact.fill(0f)
@@ -324,6 +328,7 @@ class SandDriftView(context: Context) : View(context) {
             bioluminescentNightEnabled = false
             bioParticles.clear()
             bioTrail.fill(0f)
+            bioTouchPoints.clear()
             lastBioParticleUpdateMs = 0L
             lastBioTrailUpdateMs = 0L
             lastBioRenderMs = 0L
@@ -370,56 +375,43 @@ class SandDriftView(context: Context) : View(context) {
         val inWaterOrWash = edge > 0f && (y <= edge + 11f ||
             shorelineWet[(y.toInt().coerceIn(0, gridH - 1)) * gridW + gx] > 0.08f)
         if (inWaterOrWash) {
-            // Broad bright center: the fingertip visibly excites a patch of plankton.
-            exciteBioAt(x, y, strength.coerceAtLeast(0.82f), 13.5f, bioTouch)
-            // A broken, irregular outer ring reads as a real disturbance, not a painted line.
-            val ringRadius = 10.5f
-            val ringWidth = 3.6f
-            val reach = 15
+            val reach = 26
             val cx = x.toInt().coerceIn(1, gridW - 2)
             val cy = y.toInt().coerceIn(1, gridH - 2)
+            val bloomStrength = strength.coerceAtLeast(0.90f)
+
             for (gy in max(1, cy - reach)..min(gridH - 2, cy + reach)) {
                 for (gx in max(1, cx - reach)..min(gridW - 2, cx + reach)) {
                     val dx = gx - x
                     val dy = gy - y
                     val distance = sqrt(dx * dx + dy * dy)
+                    if (distance > reach) continue
 
                     val angle = kotlin.math.atan2(dy, dx)
+                    // Organic, uneven perimeter. The center remains filled,
+                    // rather than forming a hollow ring.
+                    val organicRadius =
+                        18.5f +
+                        kotlin.math.sin(angle * 3f + x * 0.09f) * 2.5f +
+                        kotlin.math.sin(angle * 5f - y * 0.07f) * 1.3f
 
-                    // Three overlapping low-frequency distortions break the perfect-circle shape.
-                    val organicShape =
-                        kotlin.math.sin(angle * 3f + x * 0.31f) * 1.45f +
-                        kotlin.math.sin(angle * 5f - y * 0.23f) * 0.85f
-
-                    val localRingRadius = ringRadius + organicShape
-
-                    val ring = exp(
-                        -(
-                            (distance - localRingRadius) *
-                                (distance - localRingRadius)
-                        ) / (2f * ringWidth * ringWidth)
+                    val normalized = distance / organicRadius.coerceAtLeast(1f)
+                    val radialGlow = exp(
+                        -(normalized * normalized) * 2.15f
                     ).toFloat()
+
                     val hash = ((gx * 73856093) xor (gy * 19349663)) and 255
-                    val broken = 0.22f + 0.78f * (hash / 255f)
+                    val irregular = 0.78f + 0.22f * (hash / 255f)
 
-                    // A soft interior bloom and broken outer perimeter coexist.
-                    // This avoids a hollow perfect ring.
-                    val interior = exp(
-                        -(distance * distance) / (2f * 7.5f * 7.5f)
-                    )
-
-                    val irregularBloom = (
-                        ring * 0.78f + interior * 0.34f
-                    ) * broken
+                    val value = (
+                        bloomStrength * radialGlow * irregular
+                    ).coerceIn(0f, 1f)
 
                     val index = gy * gridW + gx
-
-                    bioTouch[index] = max(
-                        bioTouch[index],
-                        strength * irregularBloom.coerceIn(0f, 1f)
-                    )
+                    bioTouch[index] = max(bioTouch[index], value)
                 }
             }
+
             needsRender = true
         }
     }
@@ -465,6 +457,9 @@ class SandDriftView(context: Context) : View(context) {
         canvas.drawBitmap(bitmap, null, dst, bitmapPaint)
         if (shorelineEnabled) drawShoreline(canvas)
         if (bioluminescentNightEnabled) drawBioluminescentSparkles(canvas)
+        if (bioluminescentNightEnabled) {
+            drawBioluminescentTouchBlooms(canvas)
+        }
         drawSandGrains(canvas)
         canvas.restoreToCount(saveCount)
     }
@@ -481,7 +476,7 @@ class SandDriftView(context: Context) : View(context) {
         // A 9.2-second wave cycle with a slight phase difference
         // across the shoreline creates a traveling, irregular front.
         val rawPhase = t / 9.2f +
-            nx * .08f +
+            nx * .025f +
             .018f * sin(nx * (Math.PI.toFloat() * 2f * 1.4f) + t * .13f)
 
         val phase = ((rawPhase % 1f) + 1f) % 1f
@@ -575,8 +570,8 @@ class SandDriftView(context: Context) : View(context) {
                 val phase = shorelineFoamPhaseAt(x, elapsed)
                 // Strong excitation is confined to the genuine breaking/turning crest.
                 // The retreat limit never creates a second impact or foam event.
-                if (phase in 0.285f..0.355f && incoming > 0.018f) {
-                    val impact = (incoming * 8.8f).coerceIn(0.18f, 1.0f)
+                if (phase in 0.275f..0.365f && incoming > 0.012f) {
+                    val impact = (incoming * 10.0f).coerceIn(0.22f, 1.0f)
                     // Deposit the crash excitation just ahead of the breaking edge.
                     // Screen Y increases toward the exposed beach.
                     val center = (yEdge + 2f).toInt().coerceIn(2, gridH - 15)
@@ -843,14 +838,9 @@ class SandDriftView(context: Context) : View(context) {
         for (y in 1 until gridH - 1 step 3) {
             for (x in 1 until gridW - 1 step 3) {
                 val i = y * gridW + x
-                val edgeY = shorelineCurrentEdge[x]
-                val impactEnergy = if (
-                    edgeY > 0f && y.toFloat() <= edgeY - 0.5f
-                ) {
-                    bioImpact[i]
-                } else {
-                    0f
-                }
+                // Impact excitation is deposited on the beach side and remains
+                // at the location where the breaking event occurred.
+                val impactEnergy = bioImpact[i]
                 val trailEnergy = bioTrail[i]
                 val touchEnergy = bioTouch[i]
                 val energy = max(
@@ -1005,6 +995,79 @@ class SandDriftView(context: Context) : View(context) {
         }
     }
 
+    /** Draw a visible glow that follows each active fingertip during touch. */
+    private fun drawBioluminescentTouchBlooms(canvas: Canvas) {
+        if (!bioluminescentNightEnabled || bioTouchPoints.isEmpty()) return
+
+        val density = resources.displayMetrics.density.coerceAtLeast(1f)
+        val sx = width.toFloat() / (gridW - 1)
+        val sy = height.toFloat() / gridH
+        val radius = 42f * density
+        val now = SystemClock.uptimeMillis() * 0.001f
+
+        for ((pointerId, point) in bioTouchPoints) {
+            val gx = point.x.toInt().coerceIn(0, gridW - 1)
+            val gy = point.y.toInt().coerceIn(0, gridH - 1)
+            val edge = shorelineCurrentEdge[gx]
+
+            val inWaterOrWash = edge > 0f && (
+                point.y <= edge + 11f ||
+                    shorelineWet[gy * gridW + gx] > 0.08f
+            )
+            if (!inWaterOrWash) continue
+
+            val px = point.x * sx
+            val py = point.y * sy
+
+            // Main filled glow: brightest directly around the fingertip.
+            bioTouchBloomPaint.shader = android.graphics.RadialGradient(
+                px,
+                py,
+                radius,
+                intArrayOf(
+                    AndroidColor.argb(78, 22, 205, 255),
+                    AndroidColor.argb(42, 25, 190, 255),
+                    AndroidColor.argb(15, 20, 160, 235),
+                    AndroidColor.TRANSPARENT
+                ),
+                floatArrayOf(0f, 0.38f, 0.72f, 1f),
+                android.graphics.Shader.TileMode.CLAMP
+            )
+            canvas.drawCircle(px, py, radius, bioTouchBloomPaint)
+
+            // Three soft overlapping lobes create a living, irregular perimeter.
+            for (lobe in 0..2) {
+                val angle =
+                    now * 0.32f +
+                    pointerId * 1.71f +
+                    lobe * 2.094f
+
+                val wobble = 0.20f + 0.035f *
+                    kotlin.math.sin(now * 1.4f + lobe * 2.1f)
+
+                val lx = px + kotlin.math.cos(angle) * radius * wobble
+                val ly = py + kotlin.math.sin(angle) * radius * wobble
+                val lobeRadius = radius * 0.62f
+
+                bioTouchBloomPaint.shader = android.graphics.RadialGradient(
+                    lx,
+                    ly,
+                    lobeRadius,
+                    intArrayOf(
+                        AndroidColor.argb(27, 35, 220, 255),
+                        AndroidColor.argb(12, 25, 190, 255),
+                        AndroidColor.TRANSPARENT
+                    ),
+                    floatArrayOf(0f, 0.55f, 1f),
+                    android.graphics.Shader.TileMode.CLAMP
+                )
+                canvas.drawCircle(lx, ly, lobeRadius, bioTouchBloomPaint)
+            }
+        }
+
+        bioTouchBloomPaint.shader = null
+    }
+
     private fun drawBioluminescentWaveEdge(
         canvas: Canvas,
         edge: FloatArray,
@@ -1015,17 +1078,17 @@ class SandDriftView(context: Context) : View(context) {
         val scaleY = height.toFloat() / gridH
         // No permanent neon outline: only recently excited crest cells emit light.
         for (x in 2 until gridW - 2 step 2) {
-            val y = edge[x].toInt().coerceIn(1, gridH - 2)
+            val y = (edge[x] + 2f).toInt().coerceIn(1, gridH - 10)
             val idx = y * gridW + x
             val excitation = max(
-                max(bioImpact[idx], bioImpact[idx - gridW]),
-                bioImpact[idx - 2 * gridW]
+                max(bioImpact[idx], bioImpact[idx + 3 * gridW]),
+                bioImpact[idx + 7 * gridW]
             ).coerceIn(0f, 1f)
             if (excitation < 0.035f) continue
             val flicker = 0.58f + 0.42f * sin(x * 2.17f + SystemClock.uptimeMillis() * 0.012f)
             val a = (excitation * flicker).coerceIn(0f, 1f)
             val px = x * scaleX
-            val py = edge[x] * scaleY
+            val py = (edge[x] + 3f) * scaleY
             val radius = (0.7f + excitation * 2.5f) * density
             bioPaint.color = AndroidColor.argb((a * 76f).toInt(), 28, 214, 255)
             canvas.drawCircle(px, py, radius * 3.6f, bioPaint)
@@ -1527,7 +1590,7 @@ sedimentDelta[donor] -= carried
         val nx = x.toFloat() / (gridW - 1)
 
         val rawPhase = nowSeconds / 9.2f +
-            nx * .08f +
+            nx * .025f +
             .018f * sin(
                 nx * (Math.PI.toFloat() * 2f * 1.4f) +
                     nowSeconds * .13f
@@ -1551,19 +1614,19 @@ sedimentDelta[donor] -= carried
 
             // Foam is emitted near the end of the advancing phase,
             // before the wave changes direction.
-            val inFoamWindow = phase >= .285f && phase <= .355f
+            val inFoamWindow = phase >= .275f && phase <= .365f
             val stillAdvancing = shorelineEdgeDelta[x] > .001f
 
             if (
                 !shorelineFoamCycleSpawned[x] &&
                     inFoamWindow &&
                     stillAdvancing &&
-                    advance >= .055f
+                    advance >= .035f
             ) {
                 shorelineFoamCycleSpawned[x] = true
 
                 val spawnCount =
-                    (advance * 3.8f).toInt().coerceIn(3, 8)
+                    (advance * 6.0f).toInt().coerceIn(5, 12)
 
                 repeat(spawnCount) {
                     if (shorelineFoam.size >= 850) return@repeat
@@ -1582,14 +1645,14 @@ sedimentDelta[donor] -= carried
                             ),
                             y = (
                                 shorelineCurrentEdge[x] +
-                                    0.8f +
-                                    nextFoamRandom() * 5.8f +
-                                    spreadY * 0.18f
+                                    0.5f +
+                                    nextFoamRandom() * 2.5f +
+                                    spreadY * 0.12f
                             ).coerceIn(1f, (gridH - 2).toFloat()),
-                            vx = direction * (0.45f + nextFoamRandom() * 0.45f),
-                            vy = 0.35f + nextFoamRandom() * 0.45f,
+                            vx = direction * (1.0f + nextFoamRandom() * 1.6f),
+                            vy = 8.0f + nextFoamRandom() * 4.5f,
                             age = 0f,
-                            lifetime = 1.0f + nextFoamRandom() * 1.0f,
+                            lifetime = 1.15f + nextFoamRandom() * 0.75f,
                             radius = 0.72f + nextFoamRandom() * 1.85f,
                             seed = foamRandom
                         )
@@ -1613,23 +1676,32 @@ sedimentDelta[donor] -= carried
             val y = particle.y.toInt().coerceIn(1, gridH - 2)
             val i = y * gridW + x
 
-            val edge = shorelineCurrentEdge[x]
-
-            if (particle.age >= 0.12f && particle.y > edge + 0.5f) {
+            // The foam is already deposited on the beach-facing side.
+            // Give it a real forward launch before it settles.
+            // Do not use the moving water edge to strand it.
+            if (!particle.stranded && particle.age >= 0.42f) {
                 particle.stranded = true
             }
 
             if (particle.stranded) {
+                // Once the forward burst is complete, the foam stays where it landed.
                 particle.vx *= kotlin.math.exp(-dt * 3.0f)
                 particle.vy *= kotlin.math.exp(-dt * 3.5f)
             } else {
-                particle.vx += waterFlowX[i] * dt * 0.75f
-                particle.vy += waterFlowY[i] * dt * 0.75f
+                // A little residual current influence, but the initial beachward
+                // momentum remains the dominant force.
+                particle.vx += waterFlowX[i] * dt * 0.18f
+                particle.vy += waterFlowY[i] * dt * 0.18f
 
-                particle.vx = particle.vx.coerceIn(-1.8f, 1.8f)
-                particle.vy = particle.vy.coerceIn(-1.8f, 1.8f)
-                particle.x += particle.vx * dt * 3.2f
-                particle.y += particle.vy * dt * 3.2f
+                particle.vx = particle.vx.coerceIn(-3.0f, 3.0f)
+                particle.vy = particle.vy.coerceIn(0.5f, 13.0f)
+
+                particle.x += particle.vx * dt * 3.6f
+                particle.y += particle.vy * dt * 4.2f
+
+                // Air/water resistance gradually removes the launch momentum.
+                particle.vx *= kotlin.math.exp(-dt * 1.8f)
+                particle.vy *= kotlin.math.exp(-dt * 2.3f)
             }
 
             particle.x = particle.x.coerceIn(1f, (gridW - 2).toFloat())
@@ -1877,6 +1949,9 @@ sedimentDelta[donor] -= carried
                 val id = event.getPointerId(index)
                 val p = toGrid(event.getX(index), event.getY(index))
                 lastByPointer[id] = Point(p.x, p.y)
+                if (bioluminescentNightEnabled) {
+                    bioTouchPoints[id] = Point(p.x, p.y)
+                }
                 exciteBioTouch(p.x, p.y, 0.92f)
                 sculptPress(p.x, p.y, event.getPressure(index).coerceIn(.35f, 1.2f))
                 emitSandGrains(event.getX(index), event.getY(index), 0f, 0f)
@@ -1895,6 +1970,9 @@ sedimentDelta[donor] -= carried
                     val previous = lastByPointer[id]
                     if (previous == null) {
                         lastByPointer[id] = Point(current.x, current.y)
+                        if (bioluminescentNightEnabled) {
+                            bioTouchPoints[id] = Point(current.x, current.y)
+                        }
                         sculptPress(current.x, current.y, event.getPressure(index).coerceIn(.35f, 1.2f))
                         continue
                     }
@@ -1930,6 +2008,7 @@ sedimentDelta[donor] -= carried
             MotionEvent.ACTION_POINTER_UP -> {
                 val liftedId = event.getPointerId(event.actionIndex)
                 lastByPointer.remove(liftedId)
+                bioTouchPoints.remove(liftedId)
                 // Keep the other pointers' last positions intact so all remaining
                 // fingers continue their own paths without a jump or lost capture.
                 resetPinchBaseline(event, ignoreIndex = event.actionIndex)
@@ -1939,6 +2018,7 @@ sedimentDelta[donor] -= carried
 
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                 lastByPointer.clear()
+                bioTouchPoints.clear()
                 previousPinchDistance = Float.NaN
                 stopSandSound()
                 needsRender = true
