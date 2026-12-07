@@ -583,10 +583,13 @@ private class FractalRenderer(private val onFailure: (String, Throwable?) -> Uni
                         vec3 miniRd=normalize(vec3(local*0.78,-1.8));
                         float miniTravel=0.0; float miniD=0.0; float orbitTrap=10.0;
                         bool miniHit=false; vec3 miniPoint=miniRo;
+                        // Keep the rotated sample in the enclosing mini-fractal scope:
+                        // it is needed after the march to calculate the surface normal.
+                        vec3 miniRotPoint=miniRo;
+                        float miniSpin=age*0.48+s.w*6.2831853;
                         for(int j=0;j<30;j++){
                             miniPoint=miniRo+miniRd*miniTravel;
-                            float miniSpin=age*0.48+s.w*6.2831853;
-                            vec3 miniRotPoint=miniPoint;
+                            miniRotPoint=miniPoint;
                             miniRotPoint.xz=rot(miniRotPoint.xz,miniSpin);
                             miniRotPoint.xy=rot(miniRotPoint.xy,miniSpin*0.61+0.17*sin(age*0.31));
                             miniRotPoint.yz=rot(miniRotPoint.yz,miniSpin*0.37);
