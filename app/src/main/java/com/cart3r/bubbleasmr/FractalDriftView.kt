@@ -149,7 +149,8 @@ class FractalDriftView(
         glView = null
         renderer = null
         FractalAudioBus.setEnabled(false)
-        fallback.text = "LUMINOUS REALMS\n\n$message\n\nBubble Drift and Sand Drift remain available."
+        val detail = error?.let { "\n\nDiagnostic: ${it.javaClass.simpleName}: ${it.message ?: "no exception message"}" }.orEmpty()
+        fallback.text = "LUMINOUS REALMS\n\n$message$detail\n\nBubble Drift and Sand Drift remain available."
         fallback.visibility = VISIBLE
     }
 
@@ -233,15 +234,28 @@ private class FractalRenderer(private val onFailure: (String, Throwable?) -> Uni
     private data class Seed(val x: Float, val y: Float, val born: Float, val kind: Float)
 
     override fun onSurfaceCreated(gl: GL10?, config: EGLConfig?) {
+        var stage = "querying OpenGL device information"
         try {
+            val vendor = GLES30.glGetString(GLES30.GL_VENDOR) ?: "unknown"
+            val rendererName = GLES30.glGetString(GLES30.GL_RENDERER) ?: "unknown"
+            val version = GLES30.glGetString(GLES30.GL_VERSION) ?: "unknown"
+            val shadingVersion = GLES30.glGetString(GLES30.GL_SHADING_LANGUAGE_VERSION) ?: "unknown"
+            Log.i("FractalDrift", "GL_DEVICE vendor=$vendor renderer=$rendererName version=$version shading=$shadingVersion")
+            stage = "setting initial GL state"
             GLES30.glClearColor(0.015f, 0.025f, 0.055f, 1f)
             GLES30.glDisable(GLES30.GL_DEPTH_TEST)
+            stage = "compiling vertex and fragment shaders and linking program"
             program = linkProgram(VERTEX, FRAGMENT)
+            stage = "checking linked fractal program"
+            check(program != 0) { "Shader linker returned program 0" }
+            val glError = GLES30.glGetError()
+            check(glError == GLES30.GL_NO_ERROR) { "OpenGL error after shader setup: 0x${glError.toString(16)}" }
             startNs = System.nanoTime()
         } catch (t: Throwable) {
             program = 0
-            Log.e("FractalDrift", "Fractal shader/context initialization failed", t)
-            onFailure("The fractal renderer could not initialize on this device.", t)
+            val detail = "Fractal initialization failed during $stage: ${t.javaClass.simpleName}: ${t.message ?: "no exception message"}"
+            Log.e("FractalDrift", detail + "\n" + Log.getStackTraceString(t), t)
+            onFailure(detail, t)
         }
     }
 
@@ -303,18 +317,20 @@ private class FractalRenderer(private val onFailure: (String, Throwable?) -> Uni
     private fun uniform2f(n:String,a:Float,b:Float)=GLES30.glUniform2f(GLES30.glGetUniformLocation(program,n),a,b)
     private fun uniform3f(n:String,a:Float,b:Float,c:Float)=GLES30.glUniform3f(GLES30.glGetUniformLocation(program,n),a,b,c)
 
-    private fun compile(type: Int, src: String): Int {
+    private fun compile(type: Int, src: String, label: String): Int {
         val shader = GLES30.glCreateShader(type)
-        check(shader != 0) { "glCreateShader returned 0 for type=$type" }
+        check(shader != 0) { "$label shader: glCreateShader returned 0 (GL error 0x${GLES30.glGetError().toString(16)})" }
         GLES30.glShaderSource(shader, src)
         GLES30.glCompileShader(shader)
         val status = IntArray(1)
         GLES30.glGetShaderiv(shader, GLES30.GL_COMPILE_STATUS, status, 0)
         if (status[0] == 0) {
             val info = GLES30.glGetShaderInfoLog(shader)
+            val log = "$label shader compilation failed. GL error=0x${GLES30.glGetError().toString(16)}. Compiler log: $info"
             GLES30.glDeleteShader(shader)
-            throw IllegalStateException("Fractal shader compile failed: $info")
+            throw IllegalStateException(log)
         }
+        Log.i("FractalDrift", "$label shader compiled successfully")
         return shader
     }
 
@@ -323,18 +339,19 @@ private class FractalRenderer(private val onFailure: (String, Throwable?) -> Uni
         var fragmentShader = 0
         var linkedProgram = 0
         try {
-            vertexShader = compile(GLES30.GL_VERTEX_SHADER, vertexSource)
-            fragmentShader = compile(GLES30.GL_FRAGMENT_SHADER, fragmentSource)
+            vertexShader = compile(GLES30.GL_VERTEX_SHADER, vertexSource, "Vertex")
+            fragmentShader = compile(GLES30.GL_FRAGMENT_SHADER, fragmentSource, "Fragment")
             linkedProgram = GLES30.glCreateProgram()
-            check(linkedProgram != 0) { "glCreateProgram returned 0" }
+            check(linkedProgram != 0) { "glCreateProgram returned 0 (GL error 0x${GLES30.glGetError().toString(16)})" }
             GLES30.glAttachShader(linkedProgram, vertexShader)
             GLES30.glAttachShader(linkedProgram, fragmentShader)
             GLES30.glLinkProgram(linkedProgram)
             val status = IntArray(1)
             GLES30.glGetProgramiv(linkedProgram, GLES30.GL_LINK_STATUS, status, 0)
             if (status[0] == 0) {
-                throw IllegalStateException("Fractal program link failed: ${GLES30.glGetProgramInfoLog(linkedProgram)}")
+                throw IllegalStateException("Fractal program link failed. GL error=0x${GLES30.glGetError().toString(16)}. Linker log: ${GLES30.glGetProgramInfoLog(linkedProgram)}")
             }
+            Log.i("FractalDrift", "Fractal shader program linked successfully (program=$linkedProgram)")
             return linkedProgram
         } catch (t: Throwable) {
             if (linkedProgram != 0) GLES30.glDeleteProgram(linkedProgram)
