@@ -146,6 +146,16 @@ private fun StillwaterApp(audio: AsmrAudioEngine, prefs: android.content.SharedP
     var sandView by remember { mutableStateOf<SandDriftView?>(null) }
     var sandSiftVolume by remember { mutableStateOf(prefs.getFloat("sand_sift_volume", 0.72f)) }
     var shorelineEnabled by remember { mutableStateOf(prefs.getBoolean("sand_shoreline_enabled", false)) }
+    var bioluminescentNightEnabled by remember {
+        mutableStateOf(
+            prefs.getBoolean("sand_bioluminescent_night", false)
+        )
+    }
+    var sandWaveVolume by remember {
+        mutableStateOf(
+            prefs.getFloat("sand_wave_volume", 0.36f)
+        )
+    }
     val healingVolumes = remember { mutableStateListOf(*(0..3).map { prefs.getFloat("healing_volume_$it", 0.72f) }.toTypedArray()) }
     val oggVolumes = remember { mutableStateListOf(*(0..6).map { prefs.getFloat("atmosphere_volume_$it", 0.72f) }.toTypedArray()) }
     val oggEnabled = remember { mutableStateListOf(*(0..6).map { prefs.getBoolean("atmosphere_enabled_$it", false) }.toTypedArray()) }
@@ -171,11 +181,23 @@ private fun StillwaterApp(audio: AsmrAudioEngine, prefs: android.content.SharedP
                         sandView = view
                         view.setSandSoundVolume(sandSiftVolume * ambientVolume.coerceIn(0f, 1f))
                         view.setShorelineEnabled(shorelineEnabled)
+                        view.setBioluminescentNightEnabled(
+                            bioluminescentNightEnabled
+                        )
+                        view.setWaveAmbienceVolume(
+                            sandWaveVolume * ambientVolume.coerceIn(0f, 1f)
+                        )
                     } },
                     update = { view ->
                         if (sandView !== view) sandView = view
                         view.setSandSoundVolume(sandSiftVolume * ambientVolume.coerceIn(0f, 1f))
                         view.setShorelineEnabled(shorelineEnabled)
+                        view.setBioluminescentNightEnabled(
+                            bioluminescentNightEnabled
+                        )
+                        view.setWaveAmbienceVolume(
+                            sandWaveVolume * ambientVolume.coerceIn(0f, 1f)
+                        )
                     }
                 )
                 Box(Modifier.fillMaxWidth().padding(16.dp), contentAlignment = Alignment.TopStart) {
@@ -183,6 +205,31 @@ private fun StillwaterApp(audio: AsmrAudioEngine, prefs: android.content.SharedP
                         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             GlassButton("‹  MENU") { playing = false; sandView?.setSandSoundEnabled(false); sandView = null }
                             GlassButton("SMOOTH SAND") { sandView?.resetSurface() }
+                            GlassButton(
+                                if (bioluminescentNightEnabled) {
+                                    "DAY SHORE"
+                                } else {
+                                    "NIGHT GLOW"
+                                }
+                            ) {
+                                val next = !bioluminescentNightEnabled
+
+                                bioluminescentNightEnabled = next
+
+                                if (next) {
+                                    shorelineEnabled = true
+                                    prefs.edit()
+                                        .putBoolean("sand_shoreline_enabled", true)
+                                        .apply()
+                                    sandView?.setShorelineEnabled(true)
+                                }
+
+                                prefs.edit()
+                                    .putBoolean("sand_bioluminescent_night", next)
+                                    .apply()
+
+                                sandView?.setBioluminescentNightEnabled(next)
+                            }
                         }
                     }
                 }
@@ -352,8 +399,13 @@ private fun StillwaterApp(audio: AsmrAudioEngine, prefs: android.content.SharedP
                                         .clickable {
                                             audio.playUiClick()
                                             shorelineEnabled = false
-                                            prefs.edit().putBoolean("sand_shoreline_enabled", false).apply()
+                                            bioluminescentNightEnabled = false
+                                            prefs.edit()
+                                                .putBoolean("sand_shoreline_enabled", false)
+                                                .putBoolean("sand_bioluminescent_night", false)
+                                                .apply()
                                             sandView?.setShorelineEnabled(false)
+                                            sandView?.setBioluminescentNightEnabled(false)
                                         }
                                         .padding(12.dp),
                                     verticalAlignment = Alignment.CenterVertically
@@ -382,8 +434,13 @@ private fun StillwaterApp(audio: AsmrAudioEngine, prefs: android.content.SharedP
                                         .clickable {
                                             audio.playUiClick()
                                             shorelineEnabled = true
-                                            prefs.edit().putBoolean("sand_shoreline_enabled", true).apply()
+                                            bioluminescentNightEnabled = false
+                                            prefs.edit()
+                                                .putBoolean("sand_shoreline_enabled", true)
+                                                .putBoolean("sand_bioluminescent_night", false)
+                                                .apply()
                                             sandView?.setShorelineEnabled(true)
+                                            sandView?.setBioluminescentNightEnabled(false)
                                         }
                                         .padding(12.dp),
                                     verticalAlignment = Alignment.CenterVertically
@@ -400,6 +457,65 @@ private fun StillwaterApp(audio: AsmrAudioEngine, prefs: android.content.SharedP
                                         Text("SELECTED", color = Teal, fontSize = 9.sp, letterSpacing = 1.sp)
                                     }
                                 }
+
+                                Row(
+                                    Modifier.fillMaxWidth()
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .background(
+                                            if (bioluminescentNightEnabled)
+                                                Color(0xFF16404A)
+                                            else
+                                                Color(0x16000000)
+                                        )
+                                        .border(
+                                            1.dp,
+                                            if (bioluminescentNightEnabled)
+                                                Color(0xFF55DCCF).copy(alpha = 0.65f)
+                                            else
+                                                Color(0x22FFFFFF),
+                                            RoundedCornerShape(14.dp)
+                                        )
+                                        .clickable {
+                                            audio.playUiClick()
+
+                                            shorelineEnabled = true
+                                            bioluminescentNightEnabled = true
+
+                                            prefs.edit()
+                                                .putBoolean("sand_shoreline_enabled", true)
+                                                .putBoolean("sand_bioluminescent_night", true)
+                                                .apply()
+
+                                            sandView?.setShorelineEnabled(true)
+                                            sandView?.setBioluminescentNightEnabled(true)
+                                        }
+                                        .padding(12.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(Modifier.weight(1f)) {
+                                        Text(
+                                            "Bioluminescent Night",
+                                            color = Pearl,
+                                            fontSize = 14.sp,
+                                            fontWeight = FontWeight.Medium
+                                        )
+
+                                        Text(
+                                            "Glowing plankton, luminous waves and midnight-blue water",
+                                            color = Mist.copy(alpha = 0.78f),
+                                            fontSize = 11.sp
+                                        )
+                                    }
+
+                                    if (bioluminescentNightEnabled) {
+                                        Text(
+                                            "SELECTED",
+                                            color = Color(0xFF70E7DC),
+                                            fontSize = 9.sp,
+                                            letterSpacing = 1.sp
+                                        )
+                                    }
+                                }
                             }
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Text("SAND SOUND CONTROLS", color = Gold, fontSize = 11.sp, letterSpacing = 2.sp, fontWeight = FontWeight.SemiBold)
@@ -409,12 +525,30 @@ private fun StillwaterApp(audio: AsmrAudioEngine, prefs: android.content.SharedP
                             VolumeControl("Sound mix", ambientVolume, onPreview = audio::previewSlider) {
                                 ambientVolume = it; audio.ambientVolume = it
                                 sandView?.setSandSoundVolume(sandSiftVolume * it.coerceIn(0f, 1f))
+                                sandView?.setWaveAmbienceVolume(
+                                    sandWaveVolume * it.coerceIn(0f, 1f)
+                                )
                                 prefs.edit().putFloat("ambient", it).apply()
                             }
                             VolumeControl("Sand sift", sandSiftVolume, onPreview = audio::previewSlider) {
                                 sandSiftVolume = it
                                 sandView?.setSandSoundVolume(sandSiftVolume * ambientVolume.coerceIn(0f, 1f))
                                 prefs.edit().putFloat("sand_sift_volume", it).apply()
+                            }
+                            VolumeControl(
+                                "Ocean waves",
+                                sandWaveVolume,
+                                onPreview = audio::previewSlider
+                            ) {
+                                sandWaveVolume = it
+
+                                sandView?.setWaveAmbienceVolume(
+                                    it * ambientVolume.coerceIn(0f, 1f)
+                                )
+
+                                prefs.edit()
+                                    .putFloat("sand_wave_volume", it)
+                                    .apply()
                             }
                         }
                     }

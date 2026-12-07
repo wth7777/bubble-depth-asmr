@@ -14,6 +14,8 @@ internal class SandDriftAudioEngine {
     private val sampleRate = 24000
     private val blockFrames = 512
     @Volatile private var volume = 0.82f
+    @Volatile private var waveEnabled = false
+    @Volatile private var waveVolume = 0.36f
     @Volatile private var targetIntensity = 0f
     @Volatile private var stopping = false
     @Volatile private var track: AudioTrack? = null
@@ -22,7 +24,22 @@ internal class SandDriftAudioEngine {
 
     fun setVolume(value: Float) {
         volume = value.coerceIn(0f, 1f)
-        runCatching { track?.setVolume(volume) }
+    }
+
+    fun setWaveAmbience(enabled: Boolean, volume: Float) {
+        waveVolume = volume.coerceIn(0f, 1f)
+        waveEnabled = enabled && waveVolume > 0.001f
+
+        if (waveEnabled) {
+            runCatching {
+                track?.setVolume(1f)
+                if (track?.playState != AudioTrack.PLAYSTATE_PLAYING) {
+                    track?.play()
+                }
+            }
+
+            ensureStarted()
+        }
     }
 
     fun startOrUpdate(intensity: Float) {
@@ -59,7 +76,7 @@ internal class SandDriftAudioEngine {
                     Log.e("StillwaterSand", "AudioTrack did not initialize")
                     return
                 }
-                created.setVolume(volume)
+                created.setVolume(1f)
                 created.play()
                 track = created
                 stopping = false
@@ -76,46 +93,181 @@ internal class SandDriftAudioEngine {
 
     private fun writeLoop(player: AudioTrack) {
         runCatching { Process.setThreadPriority(Process.THREAD_PRIORITY_AUDIO) }
+
         val samples = ShortArray(blockFrames)
         val random = Random(System.nanoTime())
+
         var low = 0.0
         var mid = 0.0
         var high = 0.0
+
+        var waveLow = 0.0
+        var waveMid = 0.0
+        var waveHigh = 0.0
+
         var envelope = 0f
-        var phase = 0.0
+        var waveEnvelope = 0f
+
+        var sandPhase = 0.0
+        var wavePhase = 0.0
+
         var quietBlocks = 0
+
         try {
             while (!stopping && track === player) {
-                val target = if (volume <= 0f) 0f else targetIntensity
-                val step = if (target > envelope) 0.62f else 0.34f // ~attack 50ms / release 280ms
-                envelope += (target - envelope) * step
+                val target = if (volume <= 0f) {
+                    0f
+                } else {
+                    targetIntensity
+                }
+
+                val sandStep = if (target > envelope) {
+                    0.62f
+                } else {
+                    0.34f
+                }
+
+                envelope += (target - envelope) * sandStep
+
+                val waveTarget = if (waveEnabled) {
+                    waveVolume
+                } else {
+                    0f
+                }
+
+                val waveStep = if (waveTarget > waveEnvelope) {
+                    0.0025f
+                } else {
+                    0.0008f
+                }
+
+                waveEnvelope +=
+                    (waveTarget - waveEnvelope) * waveStep
+
                 for (i in samples.indices) {
                     val white = random.nextDouble(-1.0, 1.0)
+
+                    // Existing granular sand sound.
                     low += (white - low) * 0.004
                     mid += (white - mid) * 0.045
                     high += (white - high) * 0.30
-                    phase += 2.0 * PI * 0.11 / sampleRate
-                    val swish = 0.84 + 0.10 * sin(phase) + 0.06 * sin(phase * 1.73 + 1.2)
-                    val granular = (low * 0.20 + (mid - low) * 0.40 + (high - mid) * 0.72)
-                    val softGrain = if (random.nextFloat() > 0.9990f) random.nextDouble(-0.12, 0.12) else 0.0
-                    // Audible but gentle: continuous fine grains, filtered air, and a low sand body.
-                    val sample = ((granular * swish + softGrain) * envelope * 0.76)
-                        .coerceIn(-0.82, 0.82)
-                    samples[i] = (sample * Short.MAX_VALUE).toInt().toShort()
+                    sandPhase +=
+                        2.0 * PI * 0.11 / sampleRate
+
+                    val sandSwish =
+                        0.84 +
+                        0.10 * sin(sandPhase) +
+                        0.06 * sin(sandPhase * 1.73 + 1.2)
+
+                    val granular =
+                        low * 0.20 +
+                        (mid - low) * 0.40 +
+                        (high - mid) * 0.72
+
+                    val softGrain = if (
+                        random.nextFloat() > 0.9990f
+                    ) {
+                        random.nextDouble(-0.12, 0.12)
+                    } else {
+                        0.0
+                    }
+
+                    val sandSample =
+                        (granular * sandSwish + softGrain) *
+                        envelope *
+                        volume *
+                        0.76
+
+                    // Independent, soft ocean-wave noise.
+                    val waveWhite =
+                        random.nextDouble(-1.0, 1.0)
+
+                    waveLow +=
+                        (waveWhite - waveLow) * 0.003
+
+                    waveMid +=
+                        (waveWhite - waveMid) * 0.028
+
+                    waveHigh +=
+                        (waveWhite - waveHigh) * 0.18
+
+                    // Approximately the same 9.2-second rhythm as the water.
+                    wavePhase +=
+                        2.0 * PI * (1.0 / 9.2) / sampleRate
+
+                    val waveCycle =
+                        (0.5 + 0.5 * sin(wavePhase))
+                            .coerceIn(0.0, 1.0)
+
+                    val swell =
+                        0.22 + 0.78 * waveCycle * waveCycle
+
+                    val waveBody =
+                        waveLow * 0.80 +
+                        (waveMid - waveLow) * 0.45 +
+                        (waveHigh - waveMid) * 0.06
+
+                    val waveSample =
+                        waveBody *
+                        swell *
+                        waveEnvelope *
+                        1.65
+
+                    val combined =
+                        (sandSample + waveSample)
+                            .coerceIn(-0.82, 0.82)
+
+                    samples[i] =
+                        (combined * Short.MAX_VALUE)
+                            .toInt()
+                            .toShort()
                 }
-                val written = player.write(samples, 0, samples.size)
+
+                val written = player.write(
+                    samples,
+                    0,
+                    samples.size
+                )
+
                 if (written < 0) {
-                    Log.e("StillwaterSand", "AudioTrack write failed: $written")
+                    Log.e(
+                        "StillwaterSand",
+                        "AudioTrack write failed: $written"
+                    )
                     break
                 }
-                if (target <= 0f && envelope < 0.002f) quietBlocks++ else quietBlocks = 0
-                if (quietBlocks >= 3 && targetIntensity <= 0f) {
-                    runCatching { player.pause(); player.flush() }
+
+                if (
+                    target <= 0f &&
+                        waveTarget <= 0.001f &&
+                        envelope < 0.002f &&
+                        waveEnvelope < 0.002f
+                ) {
+                    quietBlocks++
+                } else {
+                    quietBlocks = 0
+                }
+
+                if (
+                    quietBlocks >= 4 &&
+                    targetIntensity <= 0f &&
+                    !waveEnabled
+                ) {
+                    runCatching {
+                        player.pause()
+                        player.flush()
+                    }
                     break
                 }
             }
         } catch (error: Exception) {
-            if (!stopping) Log.e("StillwaterSand", "Sand audio writer stopped unexpectedly", error)
+            if (!stopping) {
+                Log.e(
+                    "StillwaterSand",
+                    "Sand audio writer stopped unexpectedly",
+                    error
+                )
+            }
         }
     }
 
@@ -125,7 +277,14 @@ internal class SandDriftAudioEngine {
 
     fun stopImmediately() {
         targetIntensity = 0f
-        runCatching { track?.setVolume(0f); track?.pause(); track?.flush() }
+        waveEnabled = false
+        waveVolume = 0f
+
+        runCatching {
+            track?.setVolume(0f)
+            track?.pause()
+            track?.flush()
+        }
     }
 
     fun release() {
