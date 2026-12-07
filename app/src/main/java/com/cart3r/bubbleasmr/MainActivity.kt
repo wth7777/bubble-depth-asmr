@@ -422,7 +422,7 @@ private fun StillwaterApp(audio: AsmrAudioEngine, prefs: android.content.SharedP
                             }
                         }
                         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            DriftModeChoice("FRACTAL DRIFT", expandedDrift == "fractal", Lavender, Modifier.fillMaxWidth()) {
+                            DriftModeChoice("LUMINOUS REALMS", expandedDrift == "fractal", Lavender, Modifier.fillMaxWidth()) {
                                 audio.playUiClick()
                                 selectedDrift = "fractal"
                                 prefs.edit().putString("selected_drift", "fractal").apply()
@@ -703,8 +703,8 @@ private fun StillwaterApp(audio: AsmrAudioEngine, prefs: android.content.SharedP
                         }
                     }
                     GlassPanel {
-                        Text("FRACTAL DRIFT", color = Gold, fontSize = 11.sp, letterSpacing = 2.sp, fontWeight = FontWeight.SemiBold)
-                        Text("A living 3D fractal that responds to touch and sound.", color = Mist.copy(alpha = .82f), fontSize = 11.sp)
+                        Text("LUMINOUS REALMS", color = Gold, fontSize = 11.sp, letterSpacing = 2.sp, fontWeight = FontWeight.SemiBold)
+                        Text("A living mathematical dreamscape shaped by touch and sound.", color = Mist.copy(alpha = .82f), fontSize = 11.sp)
                         Row(modifier = Modifier.fillMaxWidth()) {
                             GlassButton("REACT TO MUSIC FROM OTHER APPS") {
                                 onRequestExternalMusic()

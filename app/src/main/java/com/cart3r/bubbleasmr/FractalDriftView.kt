@@ -290,12 +290,12 @@ private class FractalRenderer(private val onFailure: (String, Throwable?) -> Uni
         uniform1f("uTime",t); uniform2f("uResolution",width.toFloat(),height.toFloat())
         uniform3f("uAudio",a.bass,a.mids,a.highs)
         uniform1f("uMood",mood.toFloat())
-        val packed=FloatArray(48)
-        for (i in 0 until 12) packed[i*4+2] = -1f
+        val packed=FloatArray(16)
+        for (i in 0 until 4) packed[i*4+2] = -1f
         synchronized(seeds) {
-            seeds.forEachIndexed { i,s -> packed[i*4]=s.x; packed[i*4+1]=s.y; packed[i*4+2]=t-s.born; packed[i*4+3]=s.kind }
+            seeds.take(4).forEachIndexed { i,s -> packed[i*4]=s.x; packed[i*4+1]=s.y; packed[i*4+2]=t-s.born; packed[i*4+3]=s.kind }
         }
-        GLES30.glUniform4fv(GLES30.glGetUniformLocation(program,"uSeeds[0]"),12,packed,0)
+        GLES30.glUniform4fv(GLES30.glGetUniformLocation(program,"uSeeds[0]"),4,packed,0)
         GLES30.glDrawArrays(GLES30.GL_TRIANGLE_STRIP,0,4)
             GLES30.glDisableVertexAttribArray(pos)
         } catch (t: Throwable) {
@@ -312,7 +312,7 @@ private class FractalRenderer(private val onFailure: (String, Throwable?) -> Uni
             program = 0
         }
     }
-    fun addSeed(x:Float,y:Float) { synchronized(seeds) { if(seeds.size>=12) seeds.removeAt(0); seeds.add(Seed(x.coerceIn(0f,1f),y.coerceIn(0f,1f),(System.nanoTime()-startNs)/1e9f,Random.nextFloat())) } }
+    fun addSeed(x:Float,y:Float) { synchronized(seeds) { if(seeds.size>=4) seeds.removeAt(0); seeds.add(Seed(x.coerceIn(0f,1f),y.coerceIn(0f,1f),(System.nanoTime()-startNs)/1e9f,Random.nextFloat())) } }
     private fun uniform1f(n:String,v:Float)=GLES30.glUniform1f(GLES30.glGetUniformLocation(program,n),v)
     private fun uniform2f(n:String,a:Float,b:Float)=GLES30.glUniform2f(GLES30.glGetUniformLocation(program,n),a,b)
     private fun uniform3f(n:String,a:Float,b:Float,c:Float)=GLES30.glUniform3f(GLES30.glGetUniformLocation(program,n),a,b,c)
@@ -391,7 +391,7 @@ private class FractalRenderer(private val onFailure: (String, Throwable?) -> Uni
             precision highp int;
             in vec2 vUv; out vec4 fragColor;
             uniform float uTime; uniform vec2 uResolution; uniform vec3 uAudio; uniform float uMood;
-            uniform vec4 uSeeds[12];
+            uniform vec4 uSeeds[4];
             const float PI=3.14159265359;
             vec2 rot(vec2 p,float a){float c=cos(a),s=sin(a);return mat2(c,-s,s,c)*p;}
             float bulbDE(vec3 p){
@@ -408,7 +408,50 @@ private class FractalRenderer(private val onFailure: (String, Throwable?) -> Uni
                 }
                 return 0.5*log(max(r,0.00001))*r/max(dr,0.00001);
             }
-            vec3 normalAt(vec3 p){float e=0.0015; return normalize(vec3(bulbDE(p+vec3(e,0,0))-bulbDE(p-vec3(e,0,0)),bulbDE(p+vec3(0,e,0))-bulbDE(p-vec3(0,e,0)),bulbDE(p+vec3(0,0,e))-bulbDE(p-vec3(0,0,e))));}
+            float miniBulbDE(vec3 p,float power){
+                vec3 z=p; float dr=1.0; float r=0.0;
+                for(int j=0;j<5;j++){
+                    r=length(z); if(r>2.6) break;
+                    float theta=acos(clamp(z.z/max(r,0.00001),-1.0,1.0));
+                    float phi=atan(z.y,z.x);
+                    dr=pow(max(r,0.00001),power-1.0)*power*dr+1.0;
+                    float zr=pow(max(r,0.00001),power);
+                    theta*=power; phi*=power;
+                    z=zr*vec3(sin(theta)*cos(phi),sin(phi)*sin(theta),cos(theta))+p;
+                }
+                return 0.5*log(max(r,0.00001))*r/max(dr,0.00001);
+            }
+            float sceneDE(vec3 p){
+                float d=bulbDE(p);
+                float spin=uTime*0.075+uAudio.y*0.035;
+                for(int i=0;i<4;i++){
+                    vec4 s=uSeeds[i];
+                    if(s.z<0.0||s.z>8.5) continue;
+                    float age=s.z;
+                    float merge=smoothstep(1.0,7.7,age);
+                    vec3 origin=vec3((s.x-0.5)*(uResolution.x/uResolution.y)*3.18,
+                                     (0.5-s.y)*3.18,0.12);
+                    origin.xz=rot(origin.xz,-spin);
+                    vec3 arc=vec3(sin(age*1.25+s.w*6.28),
+                                  cos(age*1.05+s.w*4.0),
+                                  sin(age*0.82+s.w*2.0))*0.105*sin(merge*PI);
+                    vec3 center=mix(origin,vec3(0.0,0.0,0.62),merge)+arc;
+                    float growth=smoothstep(0.0,0.72,age);
+                    float fade=1.0-smoothstep(7.0,8.5,age);
+                    float scale=mix(0.045,0.19,growth)*fade;
+                    float mini=miniBulbDE((p-center)/max(scale,0.001),5.0+s.w*1.15)*scale;
+                    d=min(d,mini);
+                }
+                return d;
+            }
+            vec3 normalAt(vec3 p){
+                float e=0.0015;
+                return normalize(vec3(
+                    sceneDE(p+vec3(e,0,0))-sceneDE(p-vec3(e,0,0)),
+                    sceneDE(p+vec3(0,e,0))-sceneDE(p-vec3(0,e,0)),
+                    sceneDE(p+vec3(0,0,e))-sceneDE(p-vec3(0,0,e))
+                ));
+            }
             vec3 palette(float x){
                 vec3 a=uMood<0.5?vec3(0.025,0.10,0.19):(uMood<1.5?vec3(0.18,0.10,0.20):(uMood<2.5?vec3(0.24,0.20,0.28):vec3(0.025,0.17,0.12)));
                 vec3 b=uMood<0.5?vec3(0.08,0.72,0.76):(uMood<1.5?vec3(0.88,0.63,0.34):(uMood<2.5?vec3(0.55,0.76,0.88):vec3(0.28,0.76,0.48)));
@@ -421,7 +464,7 @@ private class FractalRenderer(private val onFailure: (String, Throwable?) -> Uni
                 vec3 ro=vec3(0.0,0.0,4.4/breath); vec3 rd=normalize(vec3(uv*1.30,-1.8));
                 float spin=t*0.075+uAudio.y*0.035; ro.xz=rot(ro.xz,spin); rd.xz=rot(rd.xz,spin);
                 float travel=0.0; float d=0.0; bool hit=false; vec3 p;
-                for(int i=0;i<112;i++){p=ro+rd*travel; d=bulbDE(p); if(d<0.0012){hit=true;break;} travel+=max(d*0.72,0.001); if(travel>9.0)break;}
+                for(int i=0;i<88;i++){p=ro+rd*travel; d=sceneDE(p); if(d<0.0012){hit=true;break;} travel+=max(d*0.72,0.001); if(travel>9.0)break;}
                 vec3 col=vec3(0.008,0.015,0.035);
                 float neb=0.5+0.5*sin(uv.x*5.0+sin(uv.y*4.0+t*0.035))*cos(uv.y*6.0-t*0.025);
                 col+=vec3(0.018,0.035,0.075)*pow(neb,3.0);
@@ -434,18 +477,7 @@ private class FractalRenderer(private val onFailure: (String, Throwable?) -> Uni
                     col+=palette(detail+0.3)*rim*(0.42+uAudio.z*0.45);
                     col+=vec3(0.20,0.42,0.62)*pow(max(dot(reflect(-light,n),-rd),0.0),18.0)*0.35;
                 }
-                // Touch-born mathematical seeds grow, arc inward, and dissolve into the core.
-                for(int i=0;i<12;i++){
-                    vec4 s=uSeeds[i]; if(s.z<0.0||s.z>8.5)continue;
-                    float age=s.z; vec2 q=vUv-s.xy; float drift=age*0.045;
-                    q.x+=sin(age*1.3+s.w*6.28)*drift; q.y+=cos(age*1.1+s.w*4.0)*drift*0.6;
-                    float radius=0.012+0.030*smoothstep(0.0,1.1,age);
-                    float angle=atan(q.y,q.x); float pattern=abs(sin(angle*(5.0+s.w*7.0)+length(q)*180.0-age*2.2));
-                    float seed=exp(-length(q)*length(q)/(radius*radius))*(1.0-smoothstep(0.2,0.92,pattern));
-                    float fade=1.0-smoothstep(5.8,8.5,age);
-                    col+=palette(s.w+age*0.035)*seed*fade*(0.55+uAudio.z*0.35);
-                    float halo=exp(-length(q)*65.0)*0.10*fade; col+=vec3(0.15,0.55,0.72)*halo;
-                }
+                // Touch-born forms are now part of the 3D scene distance field above.
                 float vignette=1.0-smoothstep(0.35,0.95,length(uv));
                 col*=0.62+0.38*vignette;
                 col+=vec3(0.035,0.07,0.12)*uAudio.z*0.12;

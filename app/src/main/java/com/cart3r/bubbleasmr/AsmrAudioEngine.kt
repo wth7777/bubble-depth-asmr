@@ -160,6 +160,7 @@ class AsmrAudioEngine(context: Context) {
                     if (!loop.started && current != null && loop.currentPrepared && loop.nextPrepared) {
                         try {
                             current.start()
+                            FractalMediaPlayerAnalyzer.attach(appContext, current)
                             loop.started = true
                         } catch (error: IllegalStateException) {
                             Log.e("StillwaterAudio", "Unable to start ${ambientResourceNames[index]}", error)
@@ -183,8 +184,10 @@ class AsmrAudioEngine(context: Context) {
                         startAmbientLocked(index)
                         return@synchronized
                     }
+                    FractalMediaPlayerAnalyzer.detach(finished)
                     loop.current = promoted
                     loop.currentPrepared = true
+                    FractalMediaPlayerAnalyzer.attach(appContext, promoted)
                     loop.next = null
                     loop.nextPrepared = false
                     loop.started = true
@@ -220,7 +223,12 @@ class AsmrAudioEngine(context: Context) {
             if (isNext) {
                 val current = loop.current
                 if (current != null && loop.currentPrepared && !loop.started) {
-                    runCatching { current.isLooping = true; current.start(); loop.started = true }
+                    runCatching {
+                        current.isLooping = true
+                        current.start()
+                        FractalMediaPlayerAnalyzer.attach(appContext, current)
+                        loop.started = true
+                    }
                 } else if (current != null && loop.started) {
                     runCatching { current.isLooping = true }
                 }
@@ -239,6 +247,8 @@ class AsmrAudioEngine(context: Context) {
         val loop = ambientLoops[index]
         val current = loop.current
         val next = loop.next
+        FractalMediaPlayerAnalyzer.detach(current)
+        if (next !== current) FractalMediaPlayerAnalyzer.detach(next)
         // Clear references first so asynchronous prepared/completion callbacks become stale.
         loop.current = null
         loop.next = null
