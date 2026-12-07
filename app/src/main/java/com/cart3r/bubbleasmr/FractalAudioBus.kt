@@ -21,6 +21,10 @@ object FractalAudioBus {
     @Volatile private var mediaMids = 0f
     @Volatile private var mediaHighs = 0f
 
+    @Volatile private var outputMixBass = 0f
+    @Volatile private var outputMixMids = 0f
+    @Volatile private var outputMixHighs = 0f
+
     @Volatile private var externalBass = 0f
     @Volatile private var externalMids = 0f
     @Volatile private var externalHighs = 0f
@@ -30,6 +34,7 @@ object FractalAudioBus {
     fun setEnabled(value: Boolean) {
         enabled = value
         FractalMediaPlayerAnalyzer.setEnabled(value)
+        FractalOutputMixAnalyzer.setEnabled(value)
         if (!value) clear()
     }
 
@@ -47,6 +52,20 @@ object FractalAudioBus {
         mediaBass = smooth(mediaBass, bass.coerceIn(0f, 1f), 0.28f)
         mediaMids = smooth(mediaMids, mids.coerceIn(0f, 1f), 0.22f)
         mediaHighs = smooth(mediaHighs, highs.coerceIn(0f, 1f), 0.30f)
+    }
+
+    /** Android output-mix FFT: built-in MediaPlayer tracks plus app AudioTrack output. */
+    fun publishOutputMix(bass: Float, mids: Float, highs: Float) {
+        if (!enabled) return
+        outputMixBass = smooth(outputMixBass, bass.coerceIn(0f, 1f), if (bass > outputMixBass) 0.42f else 0.085f)
+        outputMixMids = smooth(outputMixMids, mids.coerceIn(0f, 1f), if (mids > outputMixMids) 0.34f else 0.075f)
+        outputMixHighs = smooth(outputMixHighs, highs.coerceIn(0f, 1f), if (highs > outputMixHighs) 0.46f else 0.10f)
+    }
+
+    fun clearOutputMix() {
+        outputMixBass = 0f
+        outputMixMids = 0f
+        outputMixHighs = 0f
     }
 
     fun clearMediaPlayer() {
@@ -105,15 +124,16 @@ object FractalAudioBus {
 
     fun snapshot(): Snapshot {
         if (!enabled) return Snapshot(0f, 0f, 0f, 0f)
-        val bass = combine(combine(internalBass, mediaBass), externalBass)
-        val mids = combine(combine(internalMids, mediaMids), externalMids)
-        val highs = combine(combine(internalHighs, mediaHighs), externalHighs)
+        val bass = combine(combine(combine(internalBass, mediaBass), outputMixBass), externalBass)
+        val mids = combine(combine(combine(internalMids, mediaMids), outputMixMids), externalMids)
+        val highs = combine(combine(combine(internalHighs, mediaHighs), outputMixHighs), externalHighs)
         return Snapshot(bass, mids, highs, max(bass, max(mids, highs)))
     }
 
     private fun clear() {
         internalBass = 0f; internalMids = 0f; internalHighs = 0f
         mediaBass = 0f; mediaMids = 0f; mediaHighs = 0f
+        outputMixBass = 0f; outputMixMids = 0f; outputMixHighs = 0f
         externalBass = 0f; externalMids = 0f; externalHighs = 0f
     }
 

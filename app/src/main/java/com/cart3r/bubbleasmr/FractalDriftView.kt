@@ -21,13 +21,13 @@ import android.app.Activity
 import android.content.ContextWrapper
 import android.content.pm.PackageManager
 import android.os.Build
-import android.view.View
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sin
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.FloatBuffer
+import java.util.concurrent.ConcurrentLinkedQueue
 import javax.microedition.khronos.opengles.GL10
 import kotlin.random.Random
 
@@ -62,69 +62,18 @@ class FractalDriftView(
             showFallback("This device does not report OpenGL ES 3.0 support.")
         } else {
             try {
-                val gl = GLSurfaceView(context)
                 val scene = FractalRenderer { message, error ->
                     mainHandler.post { showFallback(message, error) }
                 }
+                val gl = TouchGLSurfaceView(context) { x, y -> scene.enqueueSeed(x, y) }
                 gl.setEGLContextClientVersion(3)
                 gl.setEGLConfigChooser(Es3ConfigChooser())
                 gl.preserveEGLContextOnPause = false
                 gl.setRenderer(scene)
                 gl.renderMode = GLSurfaceView.RENDERMODE_CONTINUOUSLY
-                // Capture touches on a transparent overlay above GLSurfaceView. SurfaceView
-                // touch dispatch can become unreliable after pointer/surface transitions.
-                val lastPositions = HashMap<Int, Pair<Float, Float>>()
-                val seedSpacingPx = 24f * resources.displayMetrics.density
-                val touchOverlay = View(context).apply {
-                    isClickable = true
-                    setBackgroundColor(Color.TRANSPARENT)
-                }
-                val spawnSeed: (Float, Float) -> Unit = { px, py ->
-                    val x = (px / touchOverlay.width.coerceAtLeast(1)).coerceIn(0f, 1f)
-                    val y = (py / touchOverlay.height.coerceAtLeast(1)).coerceIn(0f, 1f)
-                    gl.queueEvent { scene.addSeed(x, y) }
-                }
-                touchOverlay.setOnTouchListener { _, event ->
-                    when (event.actionMasked) {
-                        MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> {
-                            val i = event.actionIndex
-                            val id = event.getPointerId(i)
-                            val px = event.getX(i)
-                            val py = event.getY(i)
-                            lastPositions[id] = px to py
-                            spawnSeed(px, py)
-                            true
-                        }
-                        MotionEvent.ACTION_MOVE -> {
-                            for (i in 0 until event.pointerCount) {
-                                val id = event.getPointerId(i)
-                                val px = event.getX(i)
-                                val py = event.getY(i)
-                                val previous = lastPositions[id]
-                                val dx = if (previous == null) Float.MAX_VALUE else px - previous.first
-                                val dy = if (previous == null) Float.MAX_VALUE else py - previous.second
-                                if (previous == null || dx * dx + dy * dy >= seedSpacingPx * seedSpacingPx) {
-                                    lastPositions[id] = px to py
-                                    spawnSeed(px, py)
-                                }
-                            }
-                            true
-                        }
-                        MotionEvent.ACTION_POINTER_UP -> {
-                            lastPositions.remove(event.getPointerId(event.actionIndex))
-                            true
-                        }
-                        MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                            lastPositions.clear()
-                            true
-                        }
-                        else -> true
-                    }
-                }
                 renderer = scene
                 glView = gl
                 addView(gl, 0, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
-                addView(touchOverlay, 1, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
             } catch (t: Throwable) {
                 Log.e("FractalDrift", "Unable to create GLES3 view", t)
                 showFallback("The 3D graphics surface could not be created.", t)
@@ -140,12 +89,13 @@ class FractalDriftView(
         if (disposed || hostResumed) return
         hostResumed = true
         requestPlaybackAnalysisPermission()
+        FractalOutputMixAnalyzer.configure(context)
         FractalAudioBus.setEnabled(glView != null)
         runCatching { glView?.onResume() }.onFailure { Log.w("FractalDrift", "GL resume failed", it) }
     }
 
-    /** RECORD_AUDIO is required by Android's Visualizer API for playback-session FFT.
-     * The analyzer attaches only to Stillwater MediaPlayer sessions; it never records mic input.
+    /** RECORD_AUDIO is required by Android's Visualizer API for output-mix FFT.
+     * This is playback visualization only; it never records microphone input.
      */
     private fun requestPlaybackAnalysisPermission() {
         if (Build.VERSION.SDK_INT < 23) return
@@ -284,6 +234,74 @@ class FractalDriftView(
     }
 }
 
+private class TouchGLSurfaceView(
+    context: Context,
+    private val onSeed: (Float, Float) -> Unit
+) : GLSurfaceView(context) {
+    private val lastPositions = HashMap<Int, Pair<Float, Float>>()
+    private val spacingPx = 24f * resources.displayMetrics.density
+
+    init {
+        isClickable = true
+        isFocusable = true
+    }
+
+    override fun onTouchEvent(event: MotionEvent): Boolean {
+        parent?.requestDisallowInterceptTouchEvent(true)
+        fun emit(px: Float, py: Float) {
+            val nx = (px / width.coerceAtLeast(1)).coerceIn(0f, 1f)
+            val ny = (py / height.coerceAtLeast(1)).coerceIn(0f, 1f)
+            onSeed(nx, ny)
+        }
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> {
+                val i = event.actionIndex
+                val id = event.getPointerId(i)
+                val px = event.getX(i)
+                val py = event.getY(i)
+                lastPositions[id] = px to py
+                emit(px, py)
+                return true
+            }
+            MotionEvent.ACTION_MOVE -> {
+                for (i in 0 until event.pointerCount) {
+                    val id = event.getPointerId(i)
+                    val px = event.getX(i)
+                    val py = event.getY(i)
+                    val previous = lastPositions[id]
+                    if (previous == null) {
+                        lastPositions[id] = px to py
+                        emit(px, py)
+                        continue
+                    }
+                    val dx = px - previous.first
+                    val dy = py - previous.second
+                    val distance = kotlin.math.sqrt(dx * dx + dy * dy)
+                    if (distance >= spacingPx) {
+                        val segments = (distance / spacingPx).toInt().coerceIn(1, 24)
+                        for (step in 1..segments) {
+                            val fraction = (step * spacingPx / distance).coerceAtMost(1f)
+                            emit(previous.first + dx * fraction, previous.second + dy * fraction)
+                        }
+                        val consumed = (segments * spacingPx / distance).coerceAtMost(1f)
+                        lastPositions[id] = (previous.first + dx * consumed) to (previous.second + dy * consumed)
+                    }
+                }
+                return true
+            }
+            MotionEvent.ACTION_POINTER_UP -> {
+                lastPositions.remove(event.getPointerId(event.actionIndex))
+                return true
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                lastPositions.clear()
+                return true
+            }
+        }
+        return true
+    }
+}
+
 private class FractalRenderer(private val onFailure: (String, Throwable?) -> Unit) : GLSurfaceView.Renderer {
     @Volatile var audioReactive = true
     @Volatile var mood = 0
@@ -292,6 +310,8 @@ private class FractalRenderer(private val onFailure: (String, Throwable?) -> Uni
     private var width = 1
     private var height = 1
     private val seeds = ArrayList<Seed>(12)
+    private val pendingSeeds = ConcurrentLinkedQueue<SeedRequest>()
+    private data class SeedRequest(val x: Float, val y: Float)
     private val quad: FloatBuffer = ByteBuffer.allocateDirect(8 * 4).order(ByteOrder.nativeOrder()).asFloatBuffer().apply {
         put(floatArrayOf(-1f,-1f, 1f,-1f, -1f,1f, 1f,1f)); position(0)
     }
@@ -344,6 +364,13 @@ private class FractalRenderer(private val onFailure: (String, Throwable?) -> Uni
             if (program == 0) return
         val t=(System.nanoTime()-startNs)/1_000_000_000f
         val a=if(audioReactive) FractalAudioBus.snapshot() else FractalAudioBus.Snapshot(0f,0f,0f,0f)
+        while (true) {
+            val request = pendingSeeds.poll() ?: break
+            synchronized(seeds) {
+                if (seeds.size >= 8) seeds.removeAt(0)
+                seeds.add(Seed(request.x, request.y, t, Random.nextFloat()))
+            }
+        }
         synchronized(seeds) { seeds.removeAll { t-it.born > 8.5f } }
         GLES30.glUseProgram(program)
         quad.position(0)
@@ -376,7 +403,9 @@ private class FractalRenderer(private val onFailure: (String, Throwable?) -> Uni
             program = 0
         }
     }
-    fun addSeed(x:Float,y:Float) { synchronized(seeds) { if(seeds.size>=8) seeds.removeAt(0); seeds.add(Seed(x.coerceIn(0f,1f),y.coerceIn(0f,1f),(System.nanoTime()-startNs)/1e9f,Random.nextFloat())) } }
+    fun enqueueSeed(x: Float, y: Float) {
+        pendingSeeds.offer(SeedRequest(x.coerceIn(0f, 1f), y.coerceIn(0f, 1f)))
+    }
     private fun uniform1f(n:String,v:Float)=GLES30.glUniform1f(GLES30.glGetUniformLocation(program,n),v)
     private fun uniform2f(n:String,a:Float,b:Float)=GLES30.glUniform2f(GLES30.glGetUniformLocation(program,n),a,b)
     private fun uniform3f(n:String,a:Float,b:Float,c:Float)=GLES30.glUniform3f(GLES30.glGetUniformLocation(program,n),a,b,c)
@@ -460,7 +489,8 @@ private class FractalRenderer(private val onFailure: (String, Throwable?) -> Uni
             vec2 rot(vec2 p,float a){float c=cos(a),s=sin(a);return mat2(c,-s,s,c)*p;}
             float bulbDE(vec3 p){
                 vec3 z=p; float dr=1.0; float r=0.0;
-                float power=8.0+0.20*sin(uTime*0.11)+uAudio.y*0.18;
+                float midPulse=smoothstep(0.02,0.42,uAudio.y);
+                float power=8.0+0.20*sin(uTime*0.11)+midPulse*0.62;
                 for(int i=0;i<9;i++){
                     r=length(z); if(r>3.2) break;
                     float theta=acos(clamp(z.z/max(r,0.00001),-1.0,1.0));
@@ -472,10 +502,12 @@ private class FractalRenderer(private val onFailure: (String, Throwable?) -> Uni
                 }
                 return 0.5*log(max(r,0.00001))*r/max(dr,0.00001);
             }
-            float miniBulbDE(vec3 p,float power){
-                vec3 z=p; float dr=1.0; float r=0.0;
-                for(int j=0;j<5;j++){
-                    r=length(z); if(r>2.6) break;
+            float miniBulbDE(vec3 p,float power,out float trap){
+                vec3 z=p; float dr=1.0; float r=0.0; trap=10.0;
+                for(int j=0;j<6;j++){
+                    r=length(z);
+                    trap=min(trap,min(abs(z.x),min(abs(z.y),abs(z.z))));
+                    if(r>2.8) break;
                     float theta=acos(clamp(z.z/max(r,0.00001),-1.0,1.0));
                     float phi=atan(z.y,z.x);
                     dr=pow(max(r,0.00001),power-1.0)*power*dr+1.0;
@@ -485,40 +517,19 @@ private class FractalRenderer(private val onFailure: (String, Throwable?) -> Uni
                 }
                 return 0.5*log(max(r,0.00001))*r/max(dr,0.00001);
             }
-            float sceneDE(vec3 p){
-                float d=bulbDE(p);
-                float spin=uTime*0.075+uAudio.y*0.035;
-                for(int i=0;i<8;i++){
-                    vec4 s=uSeeds[i];
-                    if(s.z<0.0||s.z>8.5) continue;
-                    float age=s.z;
-                    float merge=smoothstep(1.0,7.7,age);
-                    // Place touch seeds on a camera-facing plane in front of the core.
-                    // The scale matches the ray projection at z=1.55, so screen touch
-                    // coordinates map back to the correct world-space position.
-                    float touchDepth=4.4-1.55;
-                    float touchScale=1.30*touchDepth/1.8;
-                    vec3 origin=vec3((s.x-0.5)*(uResolution.x/uResolution.y)*touchScale,
-                                     (0.5-s.y)*touchScale,1.55);
-                    origin.xz=rot(origin.xz,-spin);
-                    vec3 arc=vec3(sin(age*1.25+s.w*6.28),
-                                  cos(age*1.05+s.w*4.0),
-                                  sin(age*0.82+s.w*2.0))*0.105*sin(merge*PI);
-                    vec3 center=mix(origin,vec3(0.0,0.0,0.62),merge)+arc;
-                    float growth=smoothstep(0.0,0.72,age);
-                    float fade=1.0-smoothstep(7.0,8.5,age);
-                    float scale=mix(0.045,0.19,growth)*fade;
-                    float mini=miniBulbDE((p-center)/max(scale,0.001),5.0+s.w*1.15)*scale;
-                    d=min(d,mini);
-                }
-                return d;
+            vec3 miniNormal(vec3 p,float power){
+                float e=0.0022; float a; float b; float c; float d; float f; float g;
+                float nx=miniBulbDE(p+vec3(e,0,0),power,a)-miniBulbDE(p-vec3(e,0,0),power,b);
+                float ny=miniBulbDE(p+vec3(0,e,0),power,c)-miniBulbDE(p-vec3(0,e,0),power,d);
+                float nz=miniBulbDE(p+vec3(0,0,e),power,f)-miniBulbDE(p-vec3(0,0,e),power,g);
+                return normalize(vec3(nx,ny,nz));
             }
             vec3 normalAt(vec3 p){
                 float e=0.0015;
                 return normalize(vec3(
-                    sceneDE(p+vec3(e,0,0))-sceneDE(p-vec3(e,0,0)),
-                    sceneDE(p+vec3(0,e,0))-sceneDE(p-vec3(0,e,0)),
-                    sceneDE(p+vec3(0,0,e))-sceneDE(p-vec3(0,0,e))
+                    bulbDE(p+vec3(e,0,0))-bulbDE(p-vec3(e,0,0)),
+                    bulbDE(p+vec3(0,e,0))-bulbDE(p-vec3(0,e,0)),
+                    bulbDE(p+vec3(0,0,e))-bulbDE(p-vec3(0,0,e))
                 ));
             }
             vec3 palette(float x){
@@ -529,11 +540,14 @@ private class FractalRenderer(private val onFailure: (String, Throwable?) -> Uni
             }
             void main(){
                 vec2 uv=(vUv-0.5)*vec2(uResolution.x/uResolution.y,1.0);
-                float t=uTime; float breath=1.0+0.035*sin(t*0.42)+uAudio.x*0.055;
+                float t=uTime; float bassPulse=smoothstep(0.02,0.42,uAudio.x);
+                float midPulse=smoothstep(0.02,0.42,uAudio.y);
+                float highPulse=smoothstep(0.015,0.38,uAudio.z);
+                float breath=1.0+0.035*sin(t*0.42)+bassPulse*0.075;
                 vec3 ro=vec3(0.0,0.0,4.4/breath); vec3 rd=normalize(vec3(uv*1.30,-1.8));
-                float spin=t*0.075+uAudio.y*0.035; ro.xz=rot(ro.xz,spin); rd.xz=rot(rd.xz,spin);
+                float spin=t*0.075+midPulse*0.095; ro.xz=rot(ro.xz,spin); rd.xz=rot(rd.xz,spin);
                 float travel=0.0; float d=0.0; bool hit=false; vec3 p;
-                for(int i=0;i<88;i++){p=ro+rd*travel; d=sceneDE(p); if(d<0.0012){hit=true;break;} travel+=max(d*0.72,0.001); if(travel>9.0)break;}
+                for(int i=0;i<88;i++){p=ro+rd*travel; d=bulbDE(p); if(d<0.0012){hit=true;break;} travel+=max(d*0.72,0.001); if(travel>9.0)break;}
                 vec3 col=vec3(0.008,0.015,0.035);
                 float neb=0.5+0.5*sin(uv.x*5.0+sin(uv.y*4.0+t*0.035))*cos(uv.y*6.0-t*0.025);
                 col+=vec3(0.018,0.035,0.075)*pow(neb,3.0);
@@ -543,10 +557,54 @@ private class FractalRenderer(private val onFailure: (String, Throwable?) -> Uni
                     float ao=clamp(1.0-travel*0.045,0.35,1.0);
                     float detail=0.5+0.5*sin(17.0*p.x+11.0*p.y+8.0*p.z+sin(t*0.17));
                     col=palette(detail+length(p)*0.12)* (0.20+0.76*diff)*ao;
-                    col+=palette(detail+0.3)*rim*(0.42+uAudio.z*0.45);
+                    col+=palette(detail+0.3)*rim*(0.42+highPulse*0.82);
                     col+=vec3(0.20,0.42,0.62)*pow(max(dot(reflect(-light,n),-rd),0.0),18.0)*0.35;
                 }
-                // Touch-born forms are now part of the 3D scene distance field above.
+                // Localized 3D mini-Mandelbulbs: each touch raymarch is evaluated only
+                // inside its small screen-space footprint, not at every main-scene step.
+                for(int i=0;i<8;i++){
+                    vec4 s=uSeeds[i];
+                    if(s.z<0.0||s.z>8.5) continue;
+                    float age=s.z;
+                    float merge=smoothstep(0.8,7.8,age);
+                    vec2 start=vec2(s.x,1.0-s.y); // Android top-left coordinates -> GL bottom-left UV.
+                    vec2 radial=start-vec2(0.5);
+                    vec2 tangent=vec2(-radial.y,radial.x);
+                    vec2 center=mix(start,vec2(0.5),merge)+tangent*(0.16*sin(PI*merge));
+                    center+=vec2(sin(age*1.2+s.w*6.28),cos(age*1.1+s.w*4.0))*0.010*(1.0-merge);
+                    float growth=smoothstep(0.0,0.78,age);
+                    float fade=1.0-smoothstep(6.1,8.5,age);
+                    float radius=(0.018+0.032*growth)*(1.0-0.30*merge)*fade;
+                    vec2 local=(vUv-center)*vec2(uResolution.x/uResolution.y,1.0)/max(radius,0.001);
+                    float localR2=dot(local,local);
+                    if(localR2<2.15 && fade>0.001){
+                        float miniPower=5.2+s.w*1.15;
+                        vec3 miniRo=vec3(local*1.20,3.35);
+                        vec3 miniRd=normalize(vec3(local*0.78,-1.8));
+                        float miniTravel=0.0; float miniD=0.0; float orbitTrap=10.0;
+                        bool miniHit=false; vec3 miniPoint=miniRo;
+                        for(int j=0;j<30;j++){
+                            miniPoint=miniRo+miniRd*miniTravel;
+                            miniD=miniBulbDE(miniPoint,miniPower,orbitTrap);
+                            if(miniD<0.0018){miniHit=true;break;}
+                            miniTravel+=max(miniD*0.68,0.0035);
+                            if(miniTravel>5.0)break;
+                        }
+                        if(miniHit){
+                            vec3 miniN=miniNormal(miniPoint,miniPower);
+                            vec3 miniLight=normalize(vec3(-0.48,0.72,0.62));
+                            float miniDiff=max(dot(miniN,miniLight),0.0);
+                            float miniRim=pow(1.0-max(dot(miniN,-miniRd),0.0),2.2);
+                            float orbitColor=orbitTrap*3.2+s.w*0.65+age*0.018;
+                            vec3 miniColor=palette(orbitColor)*(0.26+0.72*miniDiff);
+                            miniColor+=vec3(0.20,0.58,0.78)*miniRim*0.62;
+                            col+=miniColor*fade*0.88;
+                        }
+                        float halo=exp(-localR2*2.0)*0.032*fade;
+                        col+=vec3(0.12,0.43,0.68)*halo*(0.65+highPulse*0.6);
+                    }
+                }
+                col+=vec3(0.025,0.075,0.12)*highPulse*0.08;
                 float vignette=1.0-smoothstep(0.35,0.95,length(uv));
                 col*=0.62+0.38*vignette;
                 col+=vec3(0.035,0.07,0.12)*uAudio.z*0.12;
