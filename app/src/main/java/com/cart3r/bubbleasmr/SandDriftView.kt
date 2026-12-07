@@ -383,12 +383,41 @@ class SandDriftView(context: Context) : View(context) {
                     val dx = gx - x
                     val dy = gy - y
                     val distance = sqrt(dx * dx + dy * dy)
-                    val ring = exp(-((distance - ringRadius) * (distance - ringRadius) /
-                        (2f * ringWidth * ringWidth)).toDouble()).toFloat()
+
+                    val angle = kotlin.math.atan2(dy, dx)
+
+                    // Three overlapping low-frequency distortions break the perfect-circle shape.
+                    val organicShape =
+                        kotlin.math.sin(angle * 3f + x * 0.31f) * 1.45f +
+                        kotlin.math.sin(angle * 5f - y * 0.23f) * 0.85f
+
+                    val localRingRadius = ringRadius + organicShape
+
+                    val ring = exp(
+                        -(
+                            (distance - localRingRadius) *
+                                (distance - localRingRadius)
+                        ) / (2f * ringWidth * ringWidth)
+                    ).toFloat()
                     val hash = ((gx * 73856093) xor (gy * 19349663)) and 255
-                    val broken = 0.28f + 0.72f * (hash / 255f)
+                    val broken = 0.22f + 0.78f * (hash / 255f)
+
+                    // A soft interior bloom and broken outer perimeter coexist.
+                    // This avoids a hollow perfect ring.
+                    val interior = exp(
+                        -(distance * distance) / (2f * 7.5f * 7.5f)
+                    )
+
+                    val irregularBloom = (
+                        ring * 0.78f + interior * 0.34f
+                    ) * broken
+
                     val index = gy * gridW + gx
-                    bioTouch[index] = max(bioTouch[index], strength * 0.88f * ring * broken)
+
+                    bioTouch[index] = max(
+                        bioTouch[index],
+                        strength * irregularBloom.coerceIn(0f, 1f)
+                    )
                 }
             }
             needsRender = true
@@ -405,7 +434,7 @@ class SandDriftView(context: Context) : View(context) {
         val dt = ((now - lastBioExcitationUpdateMs) * 0.001f).coerceIn(0.001f, 0.12f)
         if (dt < 0.045f) return
         lastBioExcitationUpdateMs = now
-        val impactFade = exp(-dt / 0.78f)
+        val impactFade = exp(-dt / 1.05f)
         val touchFade = exp(-dt / 1.15f)
         var active = false
         for (i in bioImpact.indices) {
@@ -548,13 +577,15 @@ class SandDriftView(context: Context) : View(context) {
                 // The retreat limit never creates a second impact or foam event.
                 if (phase in 0.285f..0.355f && incoming > 0.018f) {
                     val impact = (incoming * 8.8f).coerceIn(0.18f, 1.0f)
-                    val center = yEdge.toInt().coerceIn(2, gridH - 3)
-                    for (offset in -12..10) {
+                    // Deposit the crash excitation just ahead of the breaking edge.
+                    // Screen Y increases toward the exposed beach.
+                    val center = (yEdge + 2f).toInt().coerceIn(2, gridH - 15)
+                    for (offset in 0..12) {
                         val gy = center + offset
                         val band = when {
-                            offset in -3..2 -> 1f
-                            offset < -3 -> 0.62f
-                            else -> 0.42f
+                            offset in 0..3 -> 1f
+                            offset in 4..8 -> 0.72f
+                            else -> 0.40f
                         }
                         val irregular = 0.68f + 0.32f * nextBioRandom()
                         val idx = gy * gridW + x
@@ -1019,10 +1050,9 @@ class SandDriftView(context: Context) : View(context) {
         }
 
         for (particle in shorelineFoam) {
+            // Deposited foam remains at its original impact location.
+            // Do not clip it against the newly moving shoreline edge.
             val x = particle.x.toInt().coerceIn(0, gridW - 1)
-            val edgeY = edge[x]
-
-            if (particle.y > edgeY - 0.5f) continue
 
             val life = (1f - particle.age / particle.lifetime).coerceIn(0f, 1f)
             val alpha = (190f * life * life).toInt().coerceIn(0, 190)
@@ -1544,21 +1574,22 @@ sedimentDelta[donor] -= carried
                     val spreadY = nextFoamRandom() * nextFoamRandom() * 11.0f
                     val direction = nextFoamRandom() - 0.5f
 
-                    val edgeY = shorelineCurrentEdge[x]
-                    val waterwardOffset = 1.5f + nextFoamRandom() * 10.5f
-                    val foamY = (edgeY - waterwardOffset)
-                        .coerceIn(1f, (gridH - 2).toFloat())
                     shorelineFoam.add(
                         ShoreFoamParticle(
                             x = (x + spreadX).coerceIn(
                                 1f,
                                 (gridW - 2).toFloat()
                             ),
-                            y = foamY,
-                            vx = direction * 0.7f,
-                            vy = -(0.10f + nextFoamRandom() * 0.30f),
+                            y = (
+                                shorelineCurrentEdge[x] +
+                                    0.8f +
+                                    nextFoamRandom() * 5.8f +
+                                    spreadY * 0.18f
+                            ).coerceIn(1f, (gridH - 2).toFloat()),
+                            vx = direction * (0.45f + nextFoamRandom() * 0.45f),
+                            vy = 0.35f + nextFoamRandom() * 0.45f,
                             age = 0f,
-                            lifetime = 1.35f + nextFoamRandom() * 1.45f,
+                            lifetime = 1.0f + nextFoamRandom() * 1.0f,
                             radius = 0.72f + nextFoamRandom() * 1.85f,
                             seed = foamRandom
                         )
@@ -1584,18 +1615,22 @@ sedimentDelta[donor] -= carried
 
             val edge = shorelineCurrentEdge[x]
 
-            if (particle.y > edge + 0.5f) {
-                iterator.remove()
-                continue
+            if (particle.age >= 0.12f && particle.y > edge + 0.5f) {
+                particle.stranded = true
             }
 
-            particle.vx += waterFlowX[i] * dt * 0.75f
-            particle.vy += waterFlowY[i] * dt * 0.75f
+            if (particle.stranded) {
+                particle.vx *= kotlin.math.exp(-dt * 3.0f)
+                particle.vy *= kotlin.math.exp(-dt * 3.5f)
+            } else {
+                particle.vx += waterFlowX[i] * dt * 0.75f
+                particle.vy += waterFlowY[i] * dt * 0.75f
 
-            particle.vx = particle.vx.coerceIn(-1.8f, 1.8f)
-            particle.vy = particle.vy.coerceIn(-1.8f, 1.8f)
-            particle.x += particle.vx * dt * 3.2f
-            particle.y += particle.vy * dt * 3.2f
+                particle.vx = particle.vx.coerceIn(-1.8f, 1.8f)
+                particle.vy = particle.vy.coerceIn(-1.8f, 1.8f)
+                particle.x += particle.vx * dt * 3.2f
+                particle.y += particle.vy * dt * 3.2f
+            }
 
             particle.x = particle.x.coerceIn(1f, (gridW - 2).toFloat())
             particle.y = particle.y.coerceIn(1f, (gridH - 2).toFloat())
@@ -1802,6 +1837,31 @@ sedimentDelta[donor] -= carried
                     }
                 }
 
+                // Blend the bottom of the night sky into the first sand rows.
+                // This removes the hard horizontal bitmap seam without moving the horizon.
+                if (bioluminescentNightEnabled) {
+                    val horizonStart = (gridH * 0.135f).toInt()
+                    val blendRows = 7
+
+                    if (y in horizonStart until horizonStart + blendRows) {
+                        val blend = (
+                            (y - horizonStart + 1).toFloat() / blendRows
+                        ).coerceIn(0f, 1f)
+
+                        val skyProgress = 1f
+                        val skyNoise = texture[i] * 8f
+
+                        val skyR = (3f + skyNoise).coerceIn(1f, 9f)
+                        val skyG = (7f + skyProgress * 7f + skyNoise).coerceIn(4f, 18f)
+                        val skyB = (17f + skyProgress * 13f + skyNoise).coerceIn(12f, 34f)
+
+                        val skyWeight = 1f - blend
+
+                        r = skyR * skyWeight + r * blend
+                        g = skyG * skyWeight + g * blend
+                        b = skyB * skyWeight + b * blend
+                    }
+                }
                 pixels[i] = (0xFF shl 24) or (r.toInt().coerceIn(0, 255) shl 16) or
                     (g.toInt().coerceIn(0, 255) shl 8) or b.toInt().coerceIn(0, 255)
             }
