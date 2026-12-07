@@ -108,6 +108,10 @@ class SandDriftView(context: Context) : View(context) {
     private val gridW = 288
     private val gridH = 480
     private val bioTrail = FloatArray(gridW * gridH)
+    // Short-lived excitation from wave impact and direct finger disturbance.
+    private val bioImpact = FloatArray(gridW * gridH)
+    private val bioTouch = FloatArray(gridW * gridH)
+    private var lastBioExcitationUpdateMs = 0L
     private val heights = FloatArray(gridW * gridH)
     private val pixels = IntArray(gridW * gridH)
     private val texture = FloatArray(gridW * gridH)
@@ -260,6 +264,9 @@ class SandDriftView(context: Context) : View(context) {
         lastByPointer.clear()
         previousPinchDistance = Float.NaN
         bioTrail.fill(0f)
+        bioImpact.fill(0f)
+        bioTouch.fill(0f)
+        lastBioExcitationUpdateMs = 0L
         lastBioParticleUpdateMs = 0L
         lastBioTrailUpdateMs = 0L
         lastBioRenderMs = 0L
@@ -333,6 +340,60 @@ class SandDriftView(context: Context) : View(context) {
             bioWaveVolume
         )
     }
+    /** Deposit a localized, short-lived plankton excitation in simulation coordinates. */
+    private fun exciteBioAt(x: Float, y: Float, strength: Float, radius: Float, field: FloatArray) {
+        if (!bioluminescentNightEnabled || width <= 0 || height <= 0) return
+        val cx = x.toInt().coerceIn(1, gridW - 2)
+        val cy = y.toInt().coerceIn(1, gridH - 2)
+        val r = radius.toInt().coerceAtLeast(1)
+        val r2 = radius * radius
+        for (gy in max(1, cy - r)..min(gridH - 2, cy + r)) {
+            for (gx in max(1, cx - r)..min(gridW - 2, cx + r)) {
+                val dx = gx - x
+                val dy = gy - y
+                val d2 = dx * dx + dy * dy
+                if (d2 > r2) continue
+                val falloff = 1f - d2 / r2
+                val irregular = 0.72f + 0.28f * (((gx * 73856093) xor (gy * 19349663)) and 255) / 255f
+                val index = gy * gridW + gx
+                field[index] = max(field[index], strength * falloff * falloff * irregular)
+            }
+        }
+        needsRender = true
+    }
+
+    /** Touch only excites plankton in the water or in recently wetted shoreline sand. */
+    private fun exciteBioTouch(x: Float, y: Float, strength: Float) {
+        if (!bioluminescentNightEnabled) return
+        val gx = x.toInt().coerceIn(0, gridW - 1)
+        val edge = shorelineCurrentEdge[gx]
+        val inWaterOrWash = edge > 0f && (y <= edge + 11f ||
+            shorelineWet[(y.toInt().coerceIn(0, gridH - 1)) * gridW + gx] > 0.08f)
+        if (inWaterOrWash) exciteBioAt(x, y, strength, 7.5f, bioTouch)
+    }
+
+    /** Decay independent excitation fields without touching shoreline moisture or terrain. */
+    private fun updateBioExcitation(now: Long) {
+        if (!bioluminescentNightEnabled) return
+        if (lastBioExcitationUpdateMs == 0L) {
+            lastBioExcitationUpdateMs = now
+            return
+        }
+        val dt = ((now - lastBioExcitationUpdateMs) * 0.001f).coerceIn(0.001f, 0.12f)
+        if (dt < 0.045f) return
+        lastBioExcitationUpdateMs = now
+        val impactFade = exp(-dt / 0.78f)
+        val touchFade = exp(-dt / 1.65f)
+        var active = false
+        for (i in bioImpact.indices) {
+            val a = bioImpact[i] * impactFade
+            val b = bioTouch[i] * touchFade
+            bioImpact[i] = if (a > 0.012f) a else 0f
+            bioTouch[i] = if (b > 0.012f) b else 0f
+            if (bioImpact[i] > 0f || bioTouch[i] > 0f) active = true
+        }
+        if (active) needsRender = true
+    }
 
     /** Crabs can connect this to the app's master sound mix. */
     fun setSandSoundVolume(volume: Float) = sandAudio.setVolume(volume)
@@ -351,6 +412,7 @@ class SandDriftView(context: Context) : View(context) {
         canvas.drawColor(AndroidColor.rgb(188, 145, 91), PorterDuff.Mode.SRC)
         canvas.drawBitmap(bitmap, null, dst, bitmapPaint)
         if (shorelineEnabled) drawShoreline(canvas)
+        if (bioluminescentNightEnabled) drawBioluminescentSparkles(canvas)
         drawSandGrains(canvas)
         canvas.restoreToCount(saveCount)
     }
@@ -456,6 +518,24 @@ class SandDriftView(context: Context) : View(context) {
                 }
             }
 
+            if (bioluminescentNightEnabled && previous.isFinite()) {
+                val incoming = (yEdge - previous).coerceAtLeast(0f)
+                // Excitation peaks when the advancing water accelerates into its crest.
+                if (incoming > 0.035f) {
+                    val impact = (incoming * 7.5f).coerceIn(0.10f, 0.92f)
+                    val center = yEdge.toInt().coerceIn(2, gridH - 3)
+                    for (offset in -5..3) {
+                        val gy = center + offset
+                        val band = when {
+                            offset in -2..1 -> 1f
+                            offset < -2 -> 0.72f
+                            else -> 0.48f
+                        }
+                        val idx = gy * gridW + x
+                        bioImpact[idx] = max(bioImpact[idx], impact * band)
+                    }
+                }
+            }
             if (previous.isFinite() && yEdge < previous - .12f) {
                 // The wave is retreating. Leave a damp band behind.
                 val from = max(0, yEdge.toInt())
@@ -538,6 +618,8 @@ class SandDriftView(context: Context) : View(context) {
                 lastBioRenderMs = now
             }
         }
+
+        updateBioExcitation(now)
 
         // Update per-cell shoreline moisture at 10 Hz; re-wetting resets individual cells.
         if (lastShorelineWetUpdateMs == 0L) {
@@ -677,6 +759,37 @@ class SandDriftView(context: Context) : View(context) {
         postInvalidateOnAnimation()
     }
 
+    /** Sparse, independently twinkling plankton flashes on the retreating wet film and touch wake. */
+    private fun drawBioluminescentSparkles(canvas: Canvas) {
+        val now = SystemClock.uptimeMillis()
+        val sx = width.toFloat() / (gridW - 1)
+        val sy = height.toFloat() / gridH
+        val density = resources.displayMetrics.density.coerceAtLeast(1f)
+        val time = now * 0.001f
+        for (y in 1 until gridH - 1 step 3) {
+            for (x in 1 until gridW - 1 step 3) {
+                val i = y * gridW + x
+                val energy = max(bioTrail[i], max(bioImpact[i], bioTouch[i]))
+                if (energy < 0.045f) continue
+                val hash = ((i * 1103515245 + 12345) ushr 16) and 0x7fff
+                val phase = (hash % 6283) * 0.001f
+                val twinkle = (0.24f + 0.76f * abs(sin(time * (2.0f + (hash % 9) * 0.19f) + phase)))
+                val brightness = (energy * twinkle).coerceIn(0f, 1f)
+                val px = x * sx
+                val py = y * sy
+                val radius = (0.42f + (hash % 5) * 0.12f) * density
+                bioPaint.color = AndroidColor.argb((brightness * 62f).toInt(), 20, 190, 255)
+                canvas.drawCircle(px, py, radius * 3.1f, bioPaint)
+                bioPaint.color = AndroidColor.argb((brightness * 210f).toInt(), 110, 244, 255)
+                canvas.drawCircle(px, py, radius, bioPaint)
+                if (brightness > 0.58f && hash % 4 == 0) {
+                    bioPaint.color = AndroidColor.argb((brightness * 125f).toInt(), 205, 255, 255)
+                    canvas.drawCircle(px, py, radius * 0.38f, bioPaint)
+                }
+            }
+        }
+    }
+
     private fun drawNightSky(canvas: Canvas, elapsed: Float, density: Float) {
         if (!bioluminescentNightEnabled) return
 
@@ -763,10 +876,10 @@ class SandDriftView(context: Context) : View(context) {
 
             // Soft surrounding halo.
             bioPaint.color = AndroidColor.argb(
-                (12f + intensity * 22f).toInt(),
-                35,
-                220,
-                225
+                (2f + intensity * 5f).toInt(),
+                24,
+                150,
+                190
             )
 
             canvas.drawCircle(
@@ -778,10 +891,10 @@ class SandDriftView(context: Context) : View(context) {
 
             // Small luminous plankton core.
             bioPaint.color = AndroidColor.argb(
-                (35f + intensity * 115f).toInt(),
-                90,
-                255,
-                239
+                (5f + intensity * 13f).toInt(),
+                75,
+                190,
+                210
             )
 
             canvas.drawCircle(
@@ -799,43 +912,27 @@ class SandDriftView(context: Context) : View(context) {
         density: Float
     ) {
         if (!bioluminescentNightEnabled) return
-
-        bioGlowPath.reset()
-
         val scaleX = width.toFloat() / (gridW - 1)
         val scaleY = height.toFloat() / gridH
-
-        for (x in 0 until gridW) {
+        // No permanent neon outline: only recently excited crest cells emit light.
+        for (x in 2 until gridW - 2 step 2) {
+            val y = edge[x].toInt().coerceIn(1, gridH - 2)
+            val idx = y * gridW + x
+            val excitation = max(
+                max(bioImpact[idx], bioImpact[idx - gridW]),
+                max(bioImpact[idx + gridW], bioImpact[idx - 2 * gridW])
+            ).coerceIn(0f, 1f)
+            if (excitation < 0.035f) continue
+            val flicker = 0.58f + 0.42f * sin(x * 2.17f + SystemClock.uptimeMillis() * 0.012f)
+            val a = (excitation * flicker).coerceIn(0f, 1f)
             val px = x * scaleX
             val py = edge[x] * scaleY
-
-            if (x == 0) {
-                bioGlowPath.moveTo(px, py)
-            } else {
-                bioGlowPath.lineTo(px, py)
-            }
+            val radius = (0.7f + excitation * 2.1f) * density
+            bioPaint.color = AndroidColor.argb((a * 72f).toInt(), 28, 214, 255)
+            canvas.drawCircle(px, py, radius * 3.2f, bioPaint)
+            bioPaint.color = AndroidColor.argb((a * 210f).toInt(), 104, 246, 255)
+            canvas.drawCircle(px, py, radius, bioPaint)
         }
-
-        // Broad, barely visible cyan halo.
-        bioGlowPaint.color = AndroidColor.argb(
-            22, 34, 245, 229
-        )
-        bioGlowPaint.strokeWidth = 9f * density
-        canvas.drawPath(bioGlowPath, bioGlowPaint)
-
-        // Main bioluminescent edge.
-        bioGlowPaint.color = AndroidColor.argb(
-            68, 50, 255, 232
-        )
-        bioGlowPaint.strokeWidth = 3.2f * density
-        canvas.drawPath(bioGlowPath, bioGlowPaint)
-
-        // Fine luminous core.
-        bioGlowPaint.color = AndroidColor.argb(
-            112, 137, 255, 243
-        )
-        bioGlowPaint.strokeWidth = 1.0f * density
-        canvas.drawPath(bioGlowPath, bioGlowPaint)
     }
 
     private fun drawShorelineFoam(
@@ -868,8 +965,13 @@ class SandDriftView(context: Context) : View(context) {
             val radius = particle.radius * density
 
             foamFillPaint.alpha = alpha
+            if (bioluminescentNightEnabled) {
+                bioPaint.color = AndroidColor.argb((alpha * 0.28f).toInt(), 20, 205, 255)
+                canvas.drawCircle(px, py, radius * 2.8f, bioPaint)
+                bioPaint.color = AndroidColor.argb((alpha * 0.82f).toInt(), 94, 244, 255)
+                canvas.drawCircle(px, py, radius * 1.12f, bioPaint)
+            }
             canvas.drawCircle(px, py, radius, foamFillPaint)
-
             val variation = ((particle.seed ushr 8) and 255) / 255f
 
             if (variation > 0.24f) {
@@ -1590,10 +1692,7 @@ particle.x += particle.vx * dt * 3.2f
                 if (bioluminescentNightEnabled) {
                     val trailGlow = bioTrail[i].coerceIn(0f, 1f)
 
-                    val wetGlow = max(
-                        trailGlow,
-                        shoreDamp * 0.10f
-                    )
+                    val wetGlow = trailGlow
 
                     val nightFactor = if (shoreDamp > 0.10f) {
                         0.21f
@@ -1630,6 +1729,7 @@ particle.x += particle.vx * dt * 3.2f
                 val id = event.getPointerId(index)
                 val p = toGrid(event.getX(index), event.getY(index))
                 lastByPointer[id] = Point(p.x, p.y)
+                exciteBioTouch(p.x, p.y, 0.92f)
                 sculptPress(p.x, p.y, event.getPressure(index).coerceIn(.35f, 1.2f))
                 emitSandGrains(event.getX(index), event.getY(index), 0f, 0f)
                 resetPinchBaseline(event)
@@ -1659,6 +1759,8 @@ particle.x += particle.vx * dt * 3.2f
                         val t = step.toFloat() / steps
                         val x = previous.x + dx * t
                         val y = previous.y + dy * t
+                        val movementStrength = (0.54f + distance * 0.035f).coerceIn(0.54f, 1f)
+                        exciteBioTouch(x, y, movementStrength)
                         sculptDrag(x, y, dx, dy, event.getPressure(index).coerceIn(.35f, 1.2f))
                     }
                     emitSandGrains(event.getX(index), event.getY(index), dx * width / (gridW - 1), dy * height / (gridH - 1))
