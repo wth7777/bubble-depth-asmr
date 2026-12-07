@@ -673,6 +673,7 @@ class AsmrAudioEngine(context: Context) {
                 buffer[i * 2 + 1] = tanh(right).toFloat()
                 clock += 1.0 / sampleRate
             }
+            FractalAudioBus.publishInternalPcm(buffer)
             if ((track?.write(buffer, 0, buffer.size, AudioTrack.WRITE_BLOCKING) ?: -1) < 0) break
         }
     }

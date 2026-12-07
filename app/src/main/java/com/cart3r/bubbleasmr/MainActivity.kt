@@ -1,11 +1,13 @@
 package com.cart3r.bubbleasmr
 
+import android.media.projection.MediaProjectionManager
 import android.os.Bundle
 import android.view.View
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.compose.BackHandler
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -85,7 +87,7 @@ class MainActivity : ComponentActivity() {
         audio.enabledSoundMask = prefs.getInt("sound_mask", 0) and 0x3FFF0
         prefs.edit().putInt("sound_mask", audio.enabledSoundMask).apply()
         audio.start()
-        setContent { StillwaterApp(audio, prefs) }
+        setContent { StillwaterApp(audio, prefs, ::requestExternalMusicCapture, ::stopExternalMusicCapture) }
     }
 
     /** Preserve the user's old Summer Love and Air Pass switches/levels across the new seven-pad layout. */
@@ -145,6 +147,24 @@ class MainActivity : ComponentActivity() {
         edit.putBoolean("healing_frequencies_migrated_v12419", true).apply()
     }
 
+    private val playbackCaptureLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        if (result.resultCode == RESULT_OK && result.data != null) {
+            FractalExternalMusicCapture.start(this, result.resultCode, result.data!!)
+        }
+    }
+
+    private fun requestExternalMusicCapture() {
+        if (android.os.Build.VERSION.SDK_INT < 29) return
+        val manager = getSystemService(MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+        playbackCaptureLauncher.launch(manager.createScreenCaptureIntent())
+    }
+
+    private fun stopExternalMusicCapture() {
+        FractalExternalMusicCapture.stop(this)
+    }
+
     private fun hideSystemUi() {
         @Suppress("DEPRECATION")
         window.decorView.systemUiVisibility = (View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY or
@@ -153,11 +173,11 @@ class MainActivity : ComponentActivity() {
             View.SYSTEM_UI_FLAG_LAYOUT_STABLE)
     }
     override fun onWindowFocusChanged(hasFocus: Boolean) { super.onWindowFocusChanged(hasFocus); if (hasFocus) hideSystemUi() }
-    override fun onDestroy() { if (::audio.isInitialized) audio.close(); super.onDestroy() }
+    override fun onDestroy() { stopExternalMusicCapture(); if (::audio.isInitialized) audio.close(); super.onDestroy() }
 }
 
 @Composable
-private fun StillwaterApp(audio: AsmrAudioEngine, prefs: android.content.SharedPreferences) {
+private fun StillwaterApp(audio: AsmrAudioEngine, prefs: android.content.SharedPreferences, onRequestExternalMusic: () -> Unit, onStopExternalMusic: () -> Unit) {
     var playing by remember { mutableStateOf(false) }
     var showSettings by remember { mutableStateOf(false) }
     var hapticTestStatus by remember { mutableStateOf("Run a motor test to separate real vibration from speaker bass.") }
@@ -231,7 +251,21 @@ private fun StillwaterApp(audio: AsmrAudioEngine, prefs: android.content.SharedP
         onPrimary = Night, onBackground = Pearl, onSurface = Pearl
     )) {
         Box(Modifier.fillMaxSize().background(Night)) {
-            if (playing && selectedDrift == "sand") {
+            if (playing && selectedDrift == "fractal") {
+                AndroidView(
+                    modifier = Modifier.fillMaxSize(),
+                    factory = { context -> FractalDriftView(context) },
+                    update = { it.setAudioReactive(true) }
+                )
+                Box(Modifier.fillMaxWidth().padding(16.dp), contentAlignment = Alignment.TopStart) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        GlassButton("‹  MENU") {
+                            onStopExternalMusic()
+                            playing = false
+                        }
+                    }
+                }
+            } else if (playing && selectedDrift == "sand") {
                 AndroidView(
                     modifier = Modifier.fillMaxSize(),
                     factory = { context -> SandDriftView(context).also { view ->
@@ -310,6 +344,14 @@ private fun StillwaterApp(audio: AsmrAudioEngine, prefs: android.content.SharedP
                                 selectedDrift = "sand"
                                 prefs.edit().putString("selected_drift", "sand").apply()
                                 expandedDrift = if (expandedDrift == "sand") null else "sand"
+                            }
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            DriftModeChoice("FRACTAL DRIFT", expandedDrift == "fractal", Lavender, Modifier.fillMaxWidth()) {
+                                audio.playUiClick()
+                                selectedDrift = "fractal"
+                                prefs.edit().putString("selected_drift", "fractal").apply()
+                                expandedDrift = if (expandedDrift == "fractal") null else "fractal"
                             }
                         }
                     }
@@ -585,7 +627,18 @@ private fun StillwaterApp(audio: AsmrAudioEngine, prefs: android.content.SharedP
                             }
                         }
                     }
+                    GlassPanel {
+                        Text("FRACTAL DRIFT", color = Gold, fontSize = 11.sp, letterSpacing = 2.sp, fontWeight = FontWeight.SemiBold)
+                        Text("A living 3D fractal that responds to touch and sound.", color = Mist.copy(alpha = .82f), fontSize = 11.sp)
+                        Row(modifier = Modifier.fillMaxWidth()) {
+                            GlassButton("REACT TO MUSIC FROM OTHER APPS") {
+                                onRequestExternalMusic()
+                            }
+                            GlassButton("STOP EXTERNAL MUSIC") {
+                                onStopExternalMusic()
+                            }
                         }
+                        Text("External capture requires Android 10+ and depends on the other app allowing capture. Internal audio remains available.", color = Mist.copy(alpha = .62f), fontSize = 9.sp)
                     }
                     GlassPanel {
                         Text("HEALING FREQUENCIES", color = Gold, fontSize = 11.sp, letterSpacing = 2.sp, fontWeight = FontWeight.SemiBold)
