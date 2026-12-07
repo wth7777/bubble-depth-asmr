@@ -205,31 +205,7 @@ private fun StillwaterApp(audio: AsmrAudioEngine, prefs: android.content.SharedP
                         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             GlassButton("‹  MENU") { playing = false; sandView?.setSandSoundEnabled(false); sandView = null }
                             GlassButton("SMOOTH SAND") { sandView?.resetSurface() }
-                            GlassButton(
-                                if (bioluminescentNightEnabled) {
-                                    "DAY SHORE"
-                                } else {
-                                    "NIGHT GLOW"
-                                }
-                            ) {
-                                val next = !bioluminescentNightEnabled
 
-                                bioluminescentNightEnabled = next
-
-                                if (next) {
-                                    shorelineEnabled = true
-                                    prefs.edit()
-                                        .putBoolean("sand_shoreline_enabled", true)
-                                        .apply()
-                                    sandView?.setShorelineEnabled(true)
-                                }
-
-                                prefs.edit()
-                                    .putBoolean("sand_bioluminescent_night", next)
-                                    .apply()
-
-                                sandView?.setBioluminescentNightEnabled(next)
-                            }
                         }
                     }
                 }

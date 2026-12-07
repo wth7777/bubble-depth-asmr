@@ -53,7 +53,7 @@ class SandDriftView(context: Context) : View(context) {
 
     private var bioluminescentNightEnabled = false
 
-    private val bioParticles = ArrayList<BioPlanktonParticle>(460)
+    private val bioParticles = ArrayList<BioPlanktonParticle>(540)
 
     private var bioRandom = 0x2C9277B5
 
@@ -85,7 +85,7 @@ class SandDriftView(context: Context) : View(context) {
 
     private fun seedBioParticles() {
         bioParticles.clear()
-        repeat(420) {
+        repeat(500) {
             val x = nextBioRandom() * (gridW - 1)
             val y = gridH * (
                 0.145f + nextBioRandom() * 0.245f
@@ -549,7 +549,7 @@ class SandDriftView(context: Context) : View(context) {
                 if (phase in 0.285f..0.355f && incoming > 0.018f) {
                     val impact = (incoming * 8.8f).coerceIn(0.18f, 1.0f)
                     val center = yEdge.toInt().coerceIn(2, gridH - 3)
-                    for (offset in -9..7) {
+                    for (offset in -12..10) {
                         val gy = center + offset
                         val band = when {
                             offset in -3..2 -> 1f
@@ -983,9 +983,9 @@ class SandDriftView(context: Context) : View(context) {
             val a = (excitation * flicker).coerceIn(0f, 1f)
             val px = x * scaleX
             val py = edge[x] * scaleY
-            val radius = (0.7f + excitation * 2.1f) * density
-            bioPaint.color = AndroidColor.argb((a * 72f).toInt(), 28, 214, 255)
-            canvas.drawCircle(px, py, radius * 3.2f, bioPaint)
+            val radius = (0.7f + excitation * 2.5f) * density
+            bioPaint.color = AndroidColor.argb((a * 76f).toInt(), 28, 214, 255)
+            canvas.drawCircle(px, py, radius * 3.6f, bioPaint)
             bioPaint.color = AndroidColor.argb((a * 210f).toInt(), 104, 246, 255)
             canvas.drawCircle(px, py, radius, bioPaint)
         }
@@ -1526,8 +1526,9 @@ sedimentDelta[donor] -= carried
                     if (shorelineFoam.size >= 850) return@repeat
 
                     // Uneven, wider foam clusters instead of a narrow bead-like line.
-                    val spreadX = (nextFoamRandom() - 0.5f) * 11.5f
-                    val spreadY = nextFoamRandom() * nextFoamRandom() * 9.0f
+                    // Wider, irregular foam footprint around the genuine breaking shoreline.
+                    val spreadX = (nextFoamRandom() - 0.5f) * 14.0f
+                    val spreadY = nextFoamRandom() * nextFoamRandom() * 11.0f
                     val direction = nextFoamRandom() - 0.5f
 
                     shorelineFoam.add(
@@ -1743,7 +1744,13 @@ particle.x += particle.vx * dt * 3.2f
                     shorelineWet[i].coerceIn(0f, 1f) * exposedAmount
                 )
                 // A thin, warm umber darkening: visibly wet, but still recognisably sand.
-                val wetShade = shoreDamp * .27f
+                // Day retains natural wet-sand darkening.
+                // Night uses one consistent base sand exposure.
+                val wetShade = if (bioluminescentNightEnabled) {
+                    0f
+                } else {
+                    shoreDamp * .27f
+                }
                 r *= 1f - wetShade
                 g *= 1f - wetShade * .82f
                 b *= 1f - wetShade * .62f
@@ -1753,23 +1760,34 @@ particle.x += particle.vx * dt * 3.2f
 
                     val wetGlow = trailGlow
 
-                    val nightFactor = if (shoreDamp > 0.10f) {
-                        0.225f
-                    } else {
-                        0.145f
-                    }
+                    // Same underlying night exposure for dry and wet sand.
+                    // Wetness remains visible through subtle reflective highlights.
+                    val nightFactor = 0.165f
 
                     r *= nightFactor
                     g *= nightFactor
                     b *= nightFactor
-                    // Very faint diffuse moonlight, without a visible moon or spotlight.
+                    // Soft directional moonlight coming from above the viewing perspective.
+                    // Broad illumination, not a visible spotlight or artificial beam.
                     val moonX = x.toFloat() / (gridW - 1)
                     val moonY = y.toFloat() / (gridH - 1)
-                    val moonFalloff = (1f - moonX * 0.48f) * (0.72f + moonY * 0.28f)
-                    val moonlight = 2.2f * moonFalloff * (1f - shoreDamp * 0.22f)
-                    r += moonlight * 0.78f
-                    g += moonlight * 0.88f
-                    b += moonlight * 1.08f
+
+                    // A broad upper-left illumination gradient.
+                    val moonDirection = (
+                        0.88f +
+                            (1f - moonX) * 0.18f +
+                            (1f - moonY) * 0.12f
+                    ).coerceIn(0.88f, 1.18f)
+
+                    // Gentle reflected light, slightly stronger on damp exposed sand.
+                    val moonReflection = (
+                        3.4f * moonDirection *
+                            (1f + shoreDamp * 0.12f)
+                    )
+
+                    r += moonReflection * 0.78f
+                    g += moonReflection * 0.91f
+                    b += moonReflection * 1.12f
 
                     r += wetGlow * 4f
                     g += wetGlow * 43f
