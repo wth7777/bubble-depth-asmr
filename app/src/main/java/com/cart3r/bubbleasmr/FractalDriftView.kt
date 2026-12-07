@@ -1,47 +1,225 @@
 package com.cart3r.bubbleasmr
 
+import android.app.ActivityManager
 import android.content.Context
-import android.opengl.GLES30
+import android.graphics.Color
 import android.opengl.GLSurfaceView
-import android.opengl.Matrix
+import android.util.Log
+import android.view.Gravity
 import android.view.MotionEvent
+import android.widget.FrameLayout
+import android.widget.TextView
+import android.opengl.GLES30
+import android.opengl.EGL14
+import android.os.Handler
+import android.os.Looper
+import android.view.ViewGroup
+import javax.microedition.khronos.egl.EGL10
+import javax.microedition.khronos.egl.EGLConfig
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sin
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.FloatBuffer
-import javax.microedition.khronos.egl.EGLConfig
 import javax.microedition.khronos.opengles.GL10
 import kotlin.random.Random
 
-/** Full-screen, self-contained GLES3 Mandelbulb scene. No Compose Canvas or bitmap fractal. */
-class FractalDriftView(context: Context) : GLSurfaceView(context) {
-    private val scene = FractalRenderer()
+/**
+ * Safe host for the GLES3 scene. It probes ES3 before starting GLSurfaceView's GL thread,
+ * catches renderer/shader failures, and exposes explicit host lifecycle methods for Compose.
+ */
+class FractalDriftView(
+    context: Context,
+    private val onDisposed: ((FractalDriftView) -> Unit)? = null
+) : FrameLayout(context) {
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val fallback = TextView(context).apply {
+        text = "LUMINOUS REALMS\n\nThis device could not start the 3D fractal renderer.\nYour other Drift modes are unaffected."
+        setTextColor(Color.rgb(218, 224, 245))
+        textSize = 15f
+        gravity = Gravity.CENTER
+        setPadding(36, 36, 36, 36)
+        setBackgroundColor(Color.rgb(7, 13, 31))
+    }
+    private var glView: GLSurfaceView? = null
+    private var renderer: FractalRenderer? = null
+    private var disposed = false
+    private var hostResumed = false
+
     init {
-        setEGLContextClientVersion(3)
-        preserveEGLContextOnPause = true
-        setRenderer(scene)
-        renderMode = RENDERMODE_CONTINUOUSLY
-        setOnTouchListener { _, event ->
-            when (event.actionMasked) {
-                MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> {
-                    val x = event.getX(event.actionIndex) / width.coerceAtLeast(1)
-                    val y = event.getY(event.actionIndex) / height.coerceAtLeast(1)
-                    queueEvent { scene.addSeed(x, y) }
-                    true
+        setBackgroundColor(Color.rgb(7, 13, 31))
+        addView(fallback, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        fallback.visibility = GONE
+        if (!supportsGles3(context)) {
+            showFallback("This device does not report OpenGL ES 3.0 support.")
+        } else {
+            try {
+                val gl = GLSurfaceView(context)
+                val scene = FractalRenderer { message, error ->
+                    mainHandler.post { showFallback(message, error) }
                 }
-                else -> true
+                gl.setEGLContextClientVersion(3)
+                gl.setEGLConfigChooser(Es3ConfigChooser())
+                gl.preserveEGLContextOnPause = false
+                gl.setRenderer(scene)
+                gl.renderMode = GLSurfaceView.RENDERMODE_CONTINUOUSLY
+                gl.setOnTouchListener { _, event ->
+                    when (event.actionMasked) {
+                        MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> {
+                            val x = event.getX(event.actionIndex) / gl.width.coerceAtLeast(1)
+                            val y = event.getY(event.actionIndex) / gl.height.coerceAtLeast(1)
+                            gl.queueEvent { scene.addSeed(x, y) }
+                            true
+                        }
+                        MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL,
+                        MotionEvent.ACTION_POINTER_UP, MotionEvent.ACTION_MOVE -> true
+                        else -> true
+                    }
+                }
+                renderer = scene
+                glView = gl
+                addView(gl, 0, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+            } catch (t: Throwable) {
+                Log.e("FractalDrift", "Unable to create GLES3 view", t)
+                showFallback("The 3D graphics surface could not be created.", t)
             }
         }
     }
-    override fun onPause() { super.onPause() }
-    override fun onResume() { super.onResume() }
-    fun setAudioReactive(value: Boolean) { scene.audioReactive = value }
-    fun setMood(value: Int) { scene.mood = value.coerceIn(0, 3) }
+
+    fun setAudioReactive(value: Boolean) { renderer?.audioReactive = value }
+    fun setMood(value: Int) { renderer?.mood = value.coerceIn(0, 3) }
+
+    /** Call from the host Activity/Compose lifecycle when the screen becomes visible. */
+    fun onHostResume() {
+        if (disposed || hostResumed) return
+        hostResumed = true
+        FractalAudioBus.setEnabled(glView != null)
+        runCatching { glView?.onResume() }.onFailure { Log.w("FractalDrift", "GL resume failed", it) }
+    }
+
+    /** Call from the host Activity/Compose lifecycle when the screen is no longer visible. */
+    fun onHostPause() {
+        if (!hostResumed) return
+        hostResumed = false
+        FractalAudioBus.setEnabled(false)
+        runCatching { glView?.onPause() }.onFailure { Log.w("FractalDrift", "GL pause failed", it) }
+    }
+
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        if (windowVisibility == VISIBLE) onHostResume()
+    }
+
+    override fun onWindowVisibilityChanged(visibility: Int) {
+        super.onWindowVisibilityChanged(visibility)
+        if (visibility == VISIBLE) onHostResume() else onHostPause()
+    }
+
+    override fun onDetachedFromWindow() {
+        // Detachment can be temporary (window visibility/configuration changes).
+        // Pause here; AndroidView.onRelease calls dispose() when Compose discards this view.
+        onHostPause()
+        super.onDetachedFromWindow()
+    }
+
+    /** Call when the AndroidView leaves composition permanently. */
+    fun dispose() {
+        if (disposed) return
+        disposed = true
+        FractalAudioBus.setEnabled(false)
+        val gl = glView
+        val scene = renderer
+        if (gl != null && scene != null) {
+            runCatching { gl.queueEvent { scene.release() } }
+            runCatching { gl.onPause() }
+        }
+        glView = null
+        renderer = null
+        removeAllViews()
+        onDisposed?.invoke(this)
+    }
+
+    private fun showFallback(message: String, error: Throwable? = null) {
+        Log.e("FractalDrift", message, error)
+        glView?.let { gl ->
+            runCatching { gl.onPause() }
+            removeView(gl)
+        }
+        glView = null
+        renderer = null
+        FractalAudioBus.setEnabled(false)
+        fallback.text = "LUMINOUS REALMS\n\n$message\n\nBubble Drift and Sand Drift remain available."
+        fallback.visibility = VISIBLE
+    }
+
+    private class Es3ConfigChooser : GLSurfaceView.EGLConfigChooser {
+        override fun chooseConfig(egl: EGL10, display: javax.microedition.khronos.egl.EGLDisplay): javax.microedition.khronos.egl.EGLConfig {
+            val attrs = intArrayOf(
+                EGL10.EGL_RED_SIZE, 8,
+                EGL10.EGL_GREEN_SIZE, 8,
+                EGL10.EGL_BLUE_SIZE, 8,
+                EGL10.EGL_ALPHA_SIZE, 8,
+                EGL10.EGL_DEPTH_SIZE, 0,
+                EGL10.EGL_STENCIL_SIZE, 0,
+                EGL10.EGL_RENDERABLE_TYPE, EGL_OPENGL_ES3_BIT_KHR,
+                EGL10.EGL_SURFACE_TYPE, EGL10.EGL_WINDOW_BIT,
+                EGL10.EGL_NONE
+            )
+            val count = IntArray(1)
+            check(egl.eglChooseConfig(display, attrs, null, 0, count) && count[0] > 0) {
+                "No EGL config supports OpenGL ES 3.0 window surfaces"
+            }
+            val configs = arrayOfNulls<javax.microedition.khronos.egl.EGLConfig>(count[0])
+            check(egl.eglChooseConfig(display, attrs, configs, configs.size, count) && count[0] > 0) {
+                "Unable to choose an OpenGL ES 3.0 EGL config"
+            }
+            return requireNotNull(configs[0])
+        }
+    }
+
+    companion object {
+        private const val EGL_OPENGL_ES3_BIT_KHR = 0x0040
+
+        private fun supportsGles3(context: Context): Boolean {
+            val manager = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
+            val reported = manager?.deviceConfigurationInfo?.reqGlEsVersion ?: 0
+            if (reported < 0x00030000) return false
+            // Probe a real ES3 context before GLSurfaceView creates its worker thread.
+            var display: android.opengl.EGLDisplay = EGL14.EGL_NO_DISPLAY
+            var eglContext: android.opengl.EGLContext = EGL14.EGL_NO_CONTEXT
+            try {
+                display = EGL14.eglGetDisplay(EGL14.EGL_DEFAULT_DISPLAY)
+                if (display == EGL14.EGL_NO_DISPLAY) return false
+                val versions = IntArray(2)
+                if (!EGL14.eglInitialize(display, versions, 0, versions, 1)) return false
+                val configAttrs = intArrayOf(
+                    EGL14.EGL_RENDERABLE_TYPE, EGL_OPENGL_ES3_BIT_KHR,
+                    EGL14.EGL_SURFACE_TYPE, EGL14.EGL_WINDOW_BIT,
+                    EGL14.EGL_RED_SIZE, 8, EGL14.EGL_GREEN_SIZE, 8,
+                    EGL14.EGL_BLUE_SIZE, 8, EGL14.EGL_ALPHA_SIZE, 8,
+                    EGL14.EGL_NONE
+                )
+                val configs = arrayOfNulls<android.opengl.EGLConfig>(1)
+                val count = IntArray(1)
+                if (!EGL14.eglChooseConfig(display, configAttrs, 0, configs, 0, 1, count, 0) || count[0] == 0) return false
+                val contextAttrs = intArrayOf(EGL14.EGL_CONTEXT_CLIENT_VERSION, 3, EGL14.EGL_NONE)
+                eglContext = EGL14.eglCreateContext(display, configs[0], EGL14.EGL_NO_CONTEXT, contextAttrs, 0)
+                return eglContext != EGL14.EGL_NO_CONTEXT && eglContext != null
+            } catch (t: Throwable) {
+                Log.w("FractalDrift", "OpenGL ES 3.0 probe failed", t)
+                return false
+            } finally {
+                if (display != EGL14.EGL_NO_DISPLAY) {
+                    if (eglContext != EGL14.EGL_NO_CONTEXT && eglContext != null) EGL14.eglDestroyContext(display, eglContext)
+                    EGL14.eglTerminate(display)
+                }
+            }
+        }
+    }
 }
 
-private class FractalRenderer : GLSurfaceView.Renderer {
+private class FractalRenderer(private val onFailure: (String, Throwable?) -> Unit) : GLSurfaceView.Renderer {
     @Volatile var audioReactive = true
     @Volatile var mood = 0
     private var program = 0
@@ -55,21 +233,44 @@ private class FractalRenderer : GLSurfaceView.Renderer {
     private data class Seed(val x: Float, val y: Float, val born: Float, val kind: Float)
 
     override fun onSurfaceCreated(gl: GL10?, config: EGLConfig?) {
-        GLES30.glClearColor(0.015f,0.025f,0.055f,1f)
-        GLES30.glDisable(GLES30.GL_DEPTH_TEST)
-        program = linkProgram(VERTEX, FRAGMENT)
-        startNs = System.nanoTime()
+        try {
+            GLES30.glClearColor(0.015f, 0.025f, 0.055f, 1f)
+            GLES30.glDisable(GLES30.GL_DEPTH_TEST)
+            program = linkProgram(VERTEX, FRAGMENT)
+            startNs = System.nanoTime()
+        } catch (t: Throwable) {
+            program = 0
+            Log.e("FractalDrift", "Fractal shader/context initialization failed", t)
+            onFailure("The fractal renderer could not initialize on this device.", t)
+        }
     }
-    override fun onSurfaceChanged(gl: GL10?, w: Int, h: Int) { width=max(1,w); height=max(1,h); GLES30.glViewport(0,0,width,height) }
+
+    override fun onSurfaceChanged(gl: GL10?, w: Int, h: Int) {
+        width = max(1, w)
+        height = max(1, h)
+        try {
+            GLES30.glViewport(0, 0, width, height)
+        } catch (t: Throwable) {
+            if (!drawFailureReported) {
+                drawFailureReported = true
+                Log.e("FractalDrift", "Fractal surface setup failed", t)
+                onFailure("The fractal surface could not be configured.", t)
+            }
+        }
+    }
+    private var drawFailureReported = false
+
     override fun onDrawFrame(gl: GL10?) {
-        GLES30.glClear(GLES30.GL_COLOR_BUFFER_BIT)
-        if (program == 0) return
+        try {
+            GLES30.glClear(GLES30.GL_COLOR_BUFFER_BIT)
+            if (program == 0) return
         val t=(System.nanoTime()-startNs)/1_000_000_000f
         val a=if(audioReactive) FractalAudioBus.snapshot() else FractalAudioBus.Snapshot(0f,0f,0f,0f)
         synchronized(seeds) { seeds.removeAll { t-it.born > 8.5f } }
         GLES30.glUseProgram(program)
         quad.position(0)
         val pos=GLES30.glGetAttribLocation(program,"aPosition")
+        check(pos >= 0) { "Required fractal vertex attribute aPosition is missing" }
         GLES30.glEnableVertexAttribArray(pos)
         GLES30.glVertexAttribPointer(pos,2,GLES30.GL_FLOAT,false,0,quad)
         uniform1f("uTime",t); uniform2f("uResolution",width.toFloat(),height.toFloat())
@@ -82,15 +283,67 @@ private class FractalRenderer : GLSurfaceView.Renderer {
         }
         GLES30.glUniform4fv(GLES30.glGetUniformLocation(program,"uSeeds[0]"),12,packed,0)
         GLES30.glDrawArrays(GLES30.GL_TRIANGLE_STRIP,0,4)
-        GLES30.glDisableVertexAttribArray(pos)
+            GLES30.glDisableVertexAttribArray(pos)
+        } catch (t: Throwable) {
+            if (!drawFailureReported) {
+                drawFailureReported = true
+                Log.e("FractalDrift", "Fractal frame rendering failed", t)
+                onFailure("The fractal renderer encountered a graphics error.", t)
+            }
+        }
+    }
+    fun release() {
+        if (program != 0) {
+            GLES30.glDeleteProgram(program)
+            program = 0
+        }
     }
     fun addSeed(x:Float,y:Float) { synchronized(seeds) { if(seeds.size>=12) seeds.removeAt(0); seeds.add(Seed(x.coerceIn(0f,1f),y.coerceIn(0f,1f),(System.nanoTime()-startNs)/1e9f,Random.nextFloat())) } }
     private fun uniform1f(n:String,v:Float)=GLES30.glUniform1f(GLES30.glGetUniformLocation(program,n),v)
     private fun uniform2f(n:String,a:Float,b:Float)=GLES30.glUniform2f(GLES30.glGetUniformLocation(program,n),a,b)
     private fun uniform3f(n:String,a:Float,b:Float,c:Float)=GLES30.glUniform3f(GLES30.glGetUniformLocation(program,n),a,b,c)
 
-    private fun compile(type:Int,src:String):Int { val s=GLES30.glCreateShader(type); GLES30.glShaderSource(s,src); GLES30.glCompileShader(s); val ok=IntArray(1); GLES30.glGetShaderiv(s,GLES30.GL_COMPILE_STATUS,ok,0); if(ok[0]==0){ val log=GLES30.glGetShaderInfoLog(s); GLES30.glDeleteShader(s); throw IllegalStateException("Fractal shader compile failed: $log") }; return s }
-    private fun linkProgram(v:String,f:String):Int { val vs=compile(GLES30.GL_VERTEX_SHADER,v); val fs=compile(GLES30.GL_FRAGMENT_SHADER,f); val p=GLES30.glCreateProgram(); GLES30.glAttachShader(p,vs); GLES30.glAttachShader(p,fs); GLES30.glLinkProgram(p); val ok=IntArray(1); GLES30.glGetProgramiv(p,GLES30.GL_LINK_STATUS,ok,0); GLES30.glDeleteShader(vs); GLES30.glDeleteShader(fs); if(ok[0]==0) throw IllegalStateException("Fractal program link failed: ${GLES30.glGetProgramInfoLog(p)}"); return p }
+    private fun compile(type: Int, src: String): Int {
+        val shader = GLES30.glCreateShader(type)
+        check(shader != 0) { "glCreateShader returned 0 for type=$type" }
+        GLES30.glShaderSource(shader, src)
+        GLES30.glCompileShader(shader)
+        val status = IntArray(1)
+        GLES30.glGetShaderiv(shader, GLES30.GL_COMPILE_STATUS, status, 0)
+        if (status[0] == 0) {
+            val info = GLES30.glGetShaderInfoLog(shader)
+            GLES30.glDeleteShader(shader)
+            throw IllegalStateException("Fractal shader compile failed: $info")
+        }
+        return shader
+    }
+
+    private fun linkProgram(vertexSource: String, fragmentSource: String): Int {
+        var vertexShader = 0
+        var fragmentShader = 0
+        var linkedProgram = 0
+        try {
+            vertexShader = compile(GLES30.GL_VERTEX_SHADER, vertexSource)
+            fragmentShader = compile(GLES30.GL_FRAGMENT_SHADER, fragmentSource)
+            linkedProgram = GLES30.glCreateProgram()
+            check(linkedProgram != 0) { "glCreateProgram returned 0" }
+            GLES30.glAttachShader(linkedProgram, vertexShader)
+            GLES30.glAttachShader(linkedProgram, fragmentShader)
+            GLES30.glLinkProgram(linkedProgram)
+            val status = IntArray(1)
+            GLES30.glGetProgramiv(linkedProgram, GLES30.GL_LINK_STATUS, status, 0)
+            if (status[0] == 0) {
+                throw IllegalStateException("Fractal program link failed: ${GLES30.glGetProgramInfoLog(linkedProgram)}")
+            }
+            return linkedProgram
+        } catch (t: Throwable) {
+            if (linkedProgram != 0) GLES30.glDeleteProgram(linkedProgram)
+            throw t
+        } finally {
+            if (vertexShader != 0) GLES30.glDeleteShader(vertexShader)
+            if (fragmentShader != 0) GLES30.glDeleteShader(fragmentShader)
+        }
+    }
 
     companion object {
         private const val VERTEX = """

@@ -1,9 +1,14 @@
 package com.cart3r.bubbleasmr
 
+import android.Manifest
+import android.content.Intent
+import android.content.pm.PackageManager
 import android.media.projection.MediaProjectionManager
+import android.os.Build
 import android.os.Bundle
 import android.view.View
 import android.view.WindowManager
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.compose.BackHandler
@@ -45,6 +50,12 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.platform.LocalContext
 import kotlin.math.sin
 
+private tailrec fun android.content.Context.findMainActivity(): MainActivity? = when (this) {
+    is MainActivity -> this
+    is android.content.ContextWrapper -> baseContext.findMainActivity()
+    else -> null
+}
+
 private val Night = Color(0xFF091522)
 private val Deep = Color(0xFF102638)
 private val Pearl = Color(0xFFF4E8D2)
@@ -73,6 +84,7 @@ private fun Modifier.topCenterIllumination(tint: Color, enabled: Boolean = true)
 class MainActivity : ComponentActivity() {
     private lateinit var audio: AsmrAudioEngine
     private val prefs by lazy { getSharedPreferences("stillwater_preferences", MODE_PRIVATE) }
+    private var activeFractalDriftView: FractalDriftView? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -147,22 +159,72 @@ class MainActivity : ComponentActivity() {
         edit.putBoolean("healing_frequencies_migrated_v12419", true).apply()
     }
 
+    private val recordAudioPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            launchExternalPlaybackConsent()
+        } else {
+            Toast.makeText(this, "Allow audio permission to react to music from other apps.", Toast.LENGTH_LONG).show()
+        }
+    }
+
     private val playbackCaptureLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult()
     ) { result ->
-        if (result.resultCode == RESULT_OK && result.data != null) {
-            FractalExternalMusicCapture.start(this, result.resultCode, result.data!!)
+        val data = result.data
+        if (result.resultCode == RESULT_OK && data != null) {
+            val started = FractalExternalMusicCapture.start(this, result.resultCode, data)
+            if (!started) {
+                Toast.makeText(this, "External music capture could not start.", Toast.LENGTH_LONG).show()
+            }
         }
     }
 
     private fun requestExternalMusicCapture() {
-        if (android.os.Build.VERSION.SDK_INT < 29) return
+        if (Build.VERSION.SDK_INT < 29) {
+            Toast.makeText(this, "External app music capture requires Android 10 or newer.", Toast.LENGTH_LONG).show()
+            return
+        }
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            recordAudioPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+        } else {
+            launchExternalPlaybackConsent()
+        }
+    }
+
+    private fun launchExternalPlaybackConsent() {
         val manager = getSystemService(MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
         playbackCaptureLauncher.launch(manager.createScreenCaptureIntent())
     }
 
     private fun stopExternalMusicCapture() {
         FractalExternalMusicCapture.stop(this)
+    }
+
+    internal fun registerFractalDriftView(view: FractalDriftView) {
+        activeFractalDriftView = view
+        if (lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)) {
+            view.onHostResume()
+        } else {
+            view.onHostPause()
+        }
+    }
+
+    internal fun unregisterFractalDriftView(view: FractalDriftView) {
+        if (activeFractalDriftView === view) activeFractalDriftView = null
+    }
+
+    override fun onResume() {
+        super.onResume()
+        activeFractalDriftView?.onHostResume()
+    }
+
+    override fun onPause() {
+        activeFractalDriftView?.onHostPause()
+        // Do NOT stop the external playback-capture foreground service here.
+        // The user must be able to switch to Spotify/another player while capture continues.
+        super.onPause()
     }
 
     private fun hideSystemUi() {
@@ -254,8 +316,21 @@ private fun StillwaterApp(audio: AsmrAudioEngine, prefs: android.content.SharedP
             if (playing && selectedDrift == "fractal") {
                 AndroidView(
                     modifier = Modifier.fillMaxSize(),
-                    factory = { context -> FractalDriftView(context) },
-                    update = { it.setAudioReactive(true) }
+                    factory = { context ->
+                        val activity = context.findMainActivity()
+                        FractalDriftView(context) { disposedView ->
+                            activity?.unregisterFractalDriftView(disposedView)
+                        }.also { view ->
+                            activity?.registerFractalDriftView(view)
+                        }
+                    },
+                    update = { view ->
+                        view.setAudioReactive(true)
+                    },
+                    onRelease = { view ->
+                        view.dispose()
+                        onStopExternalMusic()
+                    }
                 )
                 Box(Modifier.fillMaxWidth().padding(16.dp), contentAlignment = Alignment.TopStart) {
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
