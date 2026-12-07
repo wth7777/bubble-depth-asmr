@@ -14,16 +14,23 @@ import java.util.WeakHashMap
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.sqrt
 
-/** Playback-only FFT analysis for Stillwater's own MediaPlayer audio sessions. */
+/** Playback-only FFT analysis for Stillwater's own MediaPlayer sessions. */
 internal object FractalMediaPlayerAnalyzer {
     private const val TAG = "FractalMediaPlayer"
     private const val TARGET_CAPTURE_RATE = 20_000
     private const val DEFAULT_SAMPLE_RATE_HZ = 44_100f
+    private const val REPORT_INTERVAL_MS = 2_500L
 
     private data class Bands(val bass: Float, val mids: Float, val highs: Float)
+    private data class SessionState(
+        val visualizer: Visualizer,
+        @Volatile var callbacks: Long = 0,
+        @Volatile var lastReportMs: Long = 0,
+        @Volatile var lastBands: Bands = Bands(0f, 0f, 0f)
+    )
 
     private val lock = Any()
-    private val visualizers = ConcurrentHashMap<Int, Visualizer>()
+    private val sessions = ConcurrentHashMap<Int, SessionState>()
     private val levels = HashMap<Int, Bands>()
     private val pending = Collections.synchronizedMap(WeakHashMap<MediaPlayer, Context>())
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -40,47 +47,72 @@ internal object FractalMediaPlayerAnalyzer {
         }
     }
 
+    /** Call after MediaPlayer.onPrepared, not merely after setDataSource/prepareAsync. */
     fun attach(context: Context, player: MediaPlayer) {
-        if (Build.VERSION.SDK_INT < 23) return
+        if (Build.VERSION.SDK_INT < 23) {
+            Log.w(TAG, "Visualizer playback analysis requires API 23+")
+            return
+        }
         val appContext = context.applicationContext
         if (appContext.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             pending[player] = appContext
-            Log.i(TAG, "Waiting for RECORD_AUDIO permission to analyze built-in playback (no microphone recording)")
+            Log.i(TAG, "WAITING_PERMISSION player=${playerIdentity(player)}; RECORD_AUDIO is required for playback visualization only")
+            scheduleRetry()
+            return
+        }
+        val sessionId = runCatching { player.audioSessionId }.getOrDefault(0)
+        if (sessionId <= 0) {
+            pending[player] = appContext
+            Log.w(TAG, "WAITING_SESSION player=${playerIdentity(player)} session=$sessionId; will retry")
             scheduleRetry()
             return
         }
         pending.remove(player)
-        val sessionId = runCatching { player.audioSessionId }.getOrDefault(0)
-        if (sessionId <= 0 || visualizers.containsKey(sessionId)) return
+        if (sessions.containsKey(sessionId)) {
+            Log.d(TAG, "ALREADY_ATTACHED player=${playerIdentity(player)} session=$sessionId")
+            return
+        }
 
         var candidate: Visualizer? = null
         try {
             candidate = Visualizer(sessionId)
             val range = Visualizer.getCaptureSizeRange()
-            candidate.captureSize = minOf(range[1], maxOf(range[0], 1024))
+            val captureSize = minOf(range[1], maxOf(range[0], 1024))
+            candidate.captureSize = captureSize
             runCatching { candidate.setScalingMode(Visualizer.SCALING_MODE_NORMALIZED) }
+            val state = SessionState(candidate)
             candidate.setDataCaptureListener(object : Visualizer.OnDataCaptureListener {
                 override fun onWaveFormDataCapture(v: Visualizer?, waveform: ByteArray?, samplingRate: Int) = Unit
 
                 override fun onFftDataCapture(v: Visualizer?, fft: ByteArray?, samplingRate: Int) {
-                    if (!enabled || fft == null || fft.size < 8 || !visualizers.containsKey(sessionId)) return
-                    val sampleRate = if (samplingRate > 100_000) samplingRate / 1000f else DEFAULT_SAMPLE_RATE_HZ
-                    val bands = analyzeFft(fft, sampleRate)
+                    if (!enabled || fft == null || fft.size < 8) return
+                    val active = sessions[sessionId] ?: return
+                    val sampleRateHz = if (samplingRate > 100_000) samplingRate / 1000f else DEFAULT_SAMPLE_RATE_HZ
+                    val bands = analyzeFft(fft, sampleRateHz)
+                    active.callbacks++
+                    active.lastBands = bands
                     synchronized(lock) {
                         levels[sessionId] = bands
                         publishAggregateLocked()
                     }
+                    val now = android.os.SystemClock.elapsedRealtime()
+                    if (now - active.lastReportMs >= REPORT_INTERVAL_MS) {
+                        active.lastReportMs = now
+                        Log.i(TAG, "FFT_OK session=$sessionId callbacks=${active.callbacks} rateHz=$sampleRateHz bytes=${fft.size} bass=${bands.bass} mids=${bands.mids} highs=${bands.highs}")
+                    }
                 }
             }, minOf(TARGET_CAPTURE_RATE, Visualizer.getMaxCaptureRate()), false, true)
-            candidate.enabled = enabled
-            val previous = visualizers.putIfAbsent(sessionId, candidate)
+
+            val previous = sessions.putIfAbsent(sessionId, state)
             if (previous != null) {
                 runCatching { candidate.release() }
-            } else {
-                Log.i(TAG, "Attached MediaPlayer FFT to session $sessionId (enabled=$enabled)")
+                Log.d(TAG, "SESSION_COLLISION player=${playerIdentity(player)} session=$sessionId; existing analyzer retained")
+                return
             }
+            candidate.enabled = enabled
+            Log.i(TAG, "ATTACHED player=${playerIdentity(player)} session=$sessionId enabled=$enabled captureSize=$captureSize captureRate=${minOf(TARGET_CAPTURE_RATE, Visualizer.getMaxCaptureRate())}")
         } catch (t: Throwable) {
-            Log.w(TAG, "Could not attach playback FFT to session $sessionId", t)
+            Log.e(TAG, "ATTACH_FAILED player=${playerIdentity(player)} session=$sessionId error=${t.javaClass.simpleName}:${t.message}", t)
             runCatching { candidate?.release() }
         }
     }
@@ -89,24 +121,27 @@ internal object FractalMediaPlayerAnalyzer {
         if (player == null) return
         pending.remove(player)
         val sessionId = runCatching { player.audioSessionId }.getOrDefault(0)
-        val visualizer = visualizers.remove(sessionId)
+        val state = sessions.remove(sessionId)
         synchronized(lock) {
             levels.remove(sessionId)
             publishAggregateLocked()
         }
-        if (visualizer != null) {
-            runCatching { visualizer.enabled = false }
-            runCatching { visualizer.release() }
-            Log.i(TAG, "Detached MediaPlayer FFT from session $sessionId")
+        if (state != null) {
+            runCatching { state.visualizer.enabled = false }
+            runCatching { state.visualizer.release() }
+            Log.i(TAG, "DETACHED player=${playerIdentity(player)} session=$sessionId callbacks=${state.callbacks}")
+        } else {
+            Log.d(TAG, "DETACH_NOOP player=${playerIdentity(player)} session=$sessionId")
         }
     }
 
     fun setEnabled(value: Boolean) {
         enabled = value
-        visualizers.values.forEach { effect ->
-            runCatching { effect.enabled = value }
-                .onFailure { Log.w(TAG, "Could not change Visualizer enabled state", it) }
+        sessions.values.forEach { state ->
+            runCatching { state.visualizer.enabled = value }
+                .onFailure { Log.w(TAG, "ENABLE_FAILED error=${it.javaClass.simpleName}:${it.message}") }
         }
+        Log.i(TAG, "ANALYZER_ENABLED=$value activeSessions=${sessions.size} pendingPlayers=${pending.size}")
         if (value) {
             val waiting = synchronized(pending) { pending.entries.map { it.key to it.value } }
             waiting.forEach { (player, context) -> attach(context, player) }
@@ -126,6 +161,8 @@ internal object FractalMediaPlayerAnalyzer {
         retryPosted = true
         mainHandler.postDelayed(retryPending, 700L)
     }
+
+    private fun playerIdentity(player: MediaPlayer): String = Integer.toHexString(System.identityHashCode(player))
 
     private fun analyzeFft(fft: ByteArray, sampleRateHz: Float): Bands {
         val binHz = sampleRateHz / fft.size.toFloat()
@@ -150,11 +187,7 @@ internal object FractalMediaPlayerAnalyzer {
             if (count == 0) return 0f
             return (sqrt(power / count).toFloat() / 128f * gain).coerceIn(0f, 1f)
         }
-        return Bands(
-            normalized(bassPower, bassCount, 3.2f),
-            normalized(midPower, midCount, 4.2f),
-            normalized(highPower, highCount, 5.0f)
-        )
+        return Bands(normalized(bassPower, bassCount, 3.2f), normalized(midPower, midCount, 4.2f), normalized(highPower, highCount, 5.0f))
     }
 
     private fun publishAggregateLocked() {
