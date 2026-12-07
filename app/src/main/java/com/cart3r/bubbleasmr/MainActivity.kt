@@ -77,11 +77,12 @@ class MainActivity : ComponentActivity() {
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         hideSystemUi()
         migrateLegacyAmbiencePreferences()
+        migrateLegacyHealingPreferences()
         audio = AsmrAudioEngine(this)
         audio.ambientVolume = prefs.getFloat("ambient", 0.58f)
         audio.hissVolume = prefs.getFloat("air", 0.20f)
         audio.popVolume = prefs.getFloat("pop", 0.62f)
-        audio.enabledSoundMask = prefs.getInt("sound_mask", 0) and 0x0F
+        audio.enabledSoundMask = prefs.getInt("sound_mask", 0) and 0x3FFF0
         prefs.edit().putInt("sound_mask", audio.enabledSoundMask).apply()
         audio.start()
         setContent { StillwaterApp(audio, prefs) }
@@ -104,6 +105,44 @@ class MainActivity : ComponentActivity() {
             edit.putFloat("atmosphere_volume_6", prefs.getFloat("ogg_volume_3", 0.72f))
         }
         edit.putBoolean("ambience_preferences_migrated_v1233", true).apply()
+    }
+
+    /** One-time migration of legacy healing-frequency settings (4-channel index model)
+     *  to per-frequency preference keys. Old index 0 -> 174 Hz, index 1 -> 285 Hz,
+     *  index 3 -> 528 Hz. Old index 2 (432 Hz) is NOT migrated. Existing new-style
+     *  preferences are never overwritten. */
+    private fun migrateLegacyHealingPreferences() {
+        if (prefs.getBoolean("healing_frequencies_migrated_v12419", false)) return
+        val soundMask = prefs.getInt("sound_mask", 0)
+        val edit = prefs.edit()
+
+        // Old index 0 -> 174 Hz
+        if (!prefs.contains("healing_frequency_volume_174") && prefs.contains("healing_volume_0")) {
+            edit.putFloat("healing_frequency_volume_174", prefs.getFloat("healing_volume_0", 0.72f))
+        }
+        if (!prefs.contains("healing_frequency_enabled_174")) {
+            edit.putBoolean("healing_frequency_enabled_174", (soundMask and (1 shl 0)) != 0)
+        }
+
+        // Old index 1 -> 285 Hz
+        if (!prefs.contains("healing_frequency_volume_285") && prefs.contains("healing_volume_1")) {
+            edit.putFloat("healing_frequency_volume_285", prefs.getFloat("healing_volume_1", 0.72f))
+        }
+        if (!prefs.contains("healing_frequency_enabled_285")) {
+            edit.putBoolean("healing_frequency_enabled_285", (soundMask and (1 shl 1)) != 0)
+        }
+
+        // Old index 2 -> 432 Hz: NOT migrated (removed from collection)
+
+        // Old index 3 -> 528 Hz
+        if (!prefs.contains("healing_frequency_volume_528") && prefs.contains("healing_volume_3")) {
+            edit.putFloat("healing_frequency_volume_528", prefs.getFloat("healing_volume_3", 0.72f))
+        }
+        if (!prefs.contains("healing_frequency_enabled_528")) {
+            edit.putBoolean("healing_frequency_enabled_528", (soundMask and (1 shl 3)) != 0)
+        }
+
+        edit.putBoolean("healing_frequencies_migrated_v12419", true).apply()
     }
 
     private fun hideSystemUi() {
@@ -156,11 +195,25 @@ private fun StillwaterApp(audio: AsmrAudioEngine, prefs: android.content.SharedP
             prefs.getFloat("sand_wave_volume", 0.36f)
         )
     }
-    val healingVolumes = remember { mutableStateListOf(*(0..3).map { prefs.getFloat("healing_volume_$it", 0.72f) }.toTypedArray()) }
+    val healingFreqs = listOf(174, 285, 396, 417, 528, 639, 741, 852, 963, 1074, 1152, 1174, 2172)
+    val healingVolumes = remember { mutableStateListOf(*(0..12).map { i -> prefs.getFloat("healing_frequency_volume_${healingFreqs[i]}", 0.72f) }.toTypedArray()) }
+    var healingEnabledMask by remember { mutableStateOf(
+        (0..12).fold(0) { acc, i ->
+            if (prefs.getBoolean("healing_frequency_enabled_${healingFreqs[i]}", false)) acc or (1 shl i) else acc
+        }
+    ) and 0x1FFF}
     val oggVolumes = remember { mutableStateListOf(*(0..6).map { prefs.getFloat("atmosphere_volume_$it", 0.72f) }.toTypedArray()) }
     val oggEnabled = remember { mutableStateListOf(*(0..6).map { prefs.getBoolean("atmosphere_enabled_$it", false) }.toTypedArray()) }
     LaunchedEffect(Unit) {
         healingVolumes.forEachIndexed { index, level -> audio.setHealingVolume(index, level) }
+        for (index in 0..12) {
+            val enabled = (healingEnabledMask and (1 shl index)) != 0
+            audio.setHealingEnabled(index, enabled)
+            prefs.edit().putBoolean("healing_frequency_enabled_${healingFreqs[index]}", enabled).apply()
+        }
+        healingVolumes.forEachIndexed { index, level ->
+            prefs.edit().putFloat("healing_frequency_volume_${healingFreqs[index]}", level).apply()
+        }
         oggVolumes.forEachIndexed { index, level -> audio.setOggVolume(index, level) }
         oggEnabled.forEachIndexed { index, enabled -> audio.setOggEnabled(index, enabled) }
     }
@@ -533,29 +586,53 @@ private fun StillwaterApp(audio: AsmrAudioEngine, prefs: android.content.SharedP
                     GlassPanel {
                         Text("HEALING FREQUENCIES", color = Gold, fontSize = 11.sp, letterSpacing = 2.sp, fontWeight = FontWeight.SemiBold)
                         Text("Soft tonal layers to shape your listening mood", color = Mist.copy(alpha = .82f), fontSize = 11.sp)
-                        Text("Traditional wellness associations, not proven medical treatments.", color = Mist.copy(alpha = .62f), fontSize = 9.sp)
                         val healingPads = listOf(
-                            Triple("174 Hz", "Grounding • ease & comfort", 0),
-                            Triple("285 Hz", "Renewal • restoration", 1),
-                            Triple("432 Hz", "Harmony • calm & balance", 2),
-                            Triple("528 Hz", "Love • positivity & change", 3)
+                            Triple("174 Hz", "Foundation Frequency • Grounding", 0),
+                            Triple("285 Hz", "Healing Frequency • Restoration", 1),
+                            Triple("396 Hz", "Liberating Frequency • Root Chakra", 2),
+                            Triple("417 Hz", "Resonating Frequency • Sacral Chakra", 3),
+                            Triple("528 Hz", "Love Frequency • Solar Plexus Chakra", 4),
+                            Triple("639 Hz", "Connecting Frequency • Heart Chakra", 5),
+                            Triple("741 Hz", "Awakening Frequency • Throat Chakra", 6),
+                            Triple("852 Hz", "Intuition Frequency • Third Eye Chakra", 7),
+                            Triple("963 Hz", "Frequency of the Universe • Crown Chakra", 8),
+                            Triple("1074 Hz", "Spiritual Frequency • Awareness", 9),
+                            Triple("1152 Hz", "Spiritual Purification • Clarity", 10),
+                            Triple("1174 Hz", "Balance Frequency • Equilibrium", 11),
+                            Triple("2172 Hz", "Spiritual Enlightenment • Connection", 12)
+                        )
+                        val healingTints = listOf(
+                            Gold, Teal, Lavender, Color(0xFF9BC7D8),
+                            Color(0xFFD4A373), Color(0xFF96CEB4), Color(0xFFEE6C4D),
+                            Color(0xFFC39BD3), Color(0xFF76C7C0), Color(0xFFDDA0DD),
+                            Color(0xFF98D8C8), Color(0xFFF7DC6F), Color(0xFFBB8FCE)
                         )
                         for (rowStart in healingPads.indices step 2) {
-                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.Top) {
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.Top) {
                                 for (index in rowStart until minOf(rowStart + 2, healingPads.size)) {
                                     val pad = healingPads[index]
                                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                                        SoundPad(pad.first, pad.second, enabledSoundMask and (1 shl pad.third) != 0,
-                                            listOf(Gold, Teal, Lavender, Color(0xFF9BC7D8))[pad.third], Modifier.fillMaxWidth().height(76.dp)) {
+                                        SoundPad(pad.first, pad.second,
+                                            (healingEnabledMask and (1 shl pad.third)) != 0,
+                                            healingTints[pad.third], Modifier.fillMaxWidth().height(76.dp)) {
                                             audio.playUiClick()
-                                            enabledSoundMask = enabledSoundMask xor (1 shl pad.third)
-                                            audio.enabledSoundMask = enabledSoundMask
-                                            prefs.edit().putInt("sound_mask", enabledSoundMask).apply()
+                                            audio.setHealingEnabled(pad.third, !((healingEnabledMask and (1 shl pad.third)) != 0))
+                                            healingEnabledMask = if ((healingEnabledMask and (1 shl pad.third)) != 0) {
+                                                healingEnabledMask and (1 shl pad.third).inv()
+                                            } else {
+                                                healingEnabledMask or (1 shl pad.third)
+                                            }
+                                            audio.healingEnabledMask = healingEnabledMask
+                                            val freq = healingFreqs[pad.third]
+                                            prefs.edit()
+                                                .putBoolean("healing_frequency_enabled_$freq", (healingEnabledMask and (1 shl pad.third)) != 0)
+                                                .apply()
                                         }
                                         VolumeControl("${pad.first} volume", healingVolumes[pad.third], onPreview = audio::previewSlider) { level ->
                                             healingVolumes[pad.third] = level
                                             audio.setHealingVolume(pad.third, level)
-                                            prefs.edit().putFloat("healing_volume_${pad.third}", level).apply()
+                                            val freq = healingFreqs[pad.third]
+                                            prefs.edit().putFloat("healing_frequency_volume_$freq", level).apply()
                                         }
                                     }
                                 }

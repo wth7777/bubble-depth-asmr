@@ -29,12 +29,16 @@ class SandDriftView(context: Context) : View(context) {
     private data class ShoreFoamParticle(
         var x: Float,
         var y: Float,
-        var vx: Float,
-        var vy: Float,
         var age: Float,
         val lifetime: Float,
         val radius: Float,
         val seed: Int,
+        val launchStartX: Float,
+        val launchStartY: Float,
+        val targetX: Float,
+        val targetY: Float,
+        val launchDuration: Float,
+        val fadeStartAge: Float,
         var stranded: Boolean = false
     )
     private data class BioPlanktonParticle(
@@ -73,8 +77,10 @@ class SandDriftView(context: Context) : View(context) {
         strokeJoin = Paint.Join.ROUND
     }
 
-    private val bioTouchPoints = HashMap<Int, Point>()
     private val bioTouchBloomPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+
+    private val bioTouchPoints = HashMap<Int, Point>()
+    private val lastBioTouchExcitation = HashMap<Int, Point>()
 
     private fun nextFoamRandom(): Float {
         foamRandom = foamRandom * 1664525 + 1013904223
@@ -114,6 +120,8 @@ class SandDriftView(context: Context) : View(context) {
     // Short-lived excitation from wave impact and direct finger disturbance.
     private val bioImpact = FloatArray(gridW * gridH)
     private val bioTouch = FloatArray(gridW * gridH)
+    // Tracks which pointer last excited each cell, for overlap suppression.
+    private val bioTouchPointer = IntArray(gridW * gridH) { -1 }
     private var lastBioExcitationUpdateMs = 0L
     private val heights = FloatArray(gridW * gridH)
     private val pixels = IntArray(gridW * gridH)
@@ -266,8 +274,10 @@ class SandDriftView(context: Context) : View(context) {
         lastParticleFrameNs = 0L
         lastByPointer.clear()
         bioTouchPoints.clear()
+        lastBioTouchExcitation.clear()
         previousPinchDistance = Float.NaN
         bioTrail.fill(0f)
+        bioTouchPointer.fill(-1)
         bioImpact.fill(0f)
         bioTouch.fill(0f)
         lastBioExcitationUpdateMs = 0L
@@ -329,9 +339,11 @@ class SandDriftView(context: Context) : View(context) {
             bioParticles.clear()
             bioTrail.fill(0f)
             bioTouchPoints.clear()
+            lastBioTouchExcitation.clear()
             lastBioParticleUpdateMs = 0L
             lastBioTrailUpdateMs = 0L
             lastBioRenderMs = 0L
+            bioTouchPointer.fill(-1)
         }
 
         needsRender = true
@@ -368,17 +380,26 @@ class SandDriftView(context: Context) : View(context) {
     }
 
     /** Touch only excites plankton in the water or in recently wetted shoreline sand. */
-    private fun exciteBioTouch(x: Float, y: Float, strength: Float) {
+    private fun exciteBioTouch(pointerId: Int, x: Float, y: Float, strength: Float) {
         if (!bioluminescentNightEnabled) return
+
+        // Check if we excited near this location recently for this pointer
+        val lastPos = lastBioTouchExcitation[pointerId]
+        if (lastPos != null) {
+            val dx = x - lastPos.x
+            val dy = y - lastPos.y
+            if (sqrt(dx * dx + dy * dy) < 8.5f) return
+        }
+
         val gx = x.toInt().coerceIn(0, gridW - 1)
         val edge = shorelineCurrentEdge[gx]
         val inWaterOrWash = edge > 0f && (y <= edge + 11f ||
             shorelineWet[(y.toInt().coerceIn(0, gridH - 1)) * gridW + gx] > 0.08f)
         if (inWaterOrWash) {
-            val reach = 26
+            val reach = 9
             val cx = x.toInt().coerceIn(1, gridW - 2)
             val cy = y.toInt().coerceIn(1, gridH - 2)
-            val bloomStrength = strength.coerceAtLeast(0.90f)
+            val bloomStrength = strength.coerceIn(0.42f, 0.52f)
 
             for (gy in max(1, cy - reach)..min(gridH - 2, cy + reach)) {
                 for (gx in max(1, cx - reach)..min(gridW - 2, cx + reach)) {
@@ -388,8 +409,6 @@ class SandDriftView(context: Context) : View(context) {
                     if (distance > reach) continue
 
                     val angle = kotlin.math.atan2(dy, dx)
-                    // Organic, uneven perimeter. The center remains filled,
-                    // rather than forming a hollow ring.
                     val organicRadius =
                         18.5f +
                         kotlin.math.sin(angle * 3f + x * 0.09f) * 2.5f +
@@ -408,10 +427,34 @@ class SandDriftView(context: Context) : View(context) {
                     ).coerceIn(0f, 1f)
 
                     val index = gy * gridW + gx
-                    bioTouch[index] = max(bioTouch[index], value)
+                    // Geometric overlap suppression: check whether any other
+                    // currently active pointer's touch field also covers this
+                    // cell. If so, suppress the overlap region so two nearby
+                    // fingers do not build up a single solid bright patch.
+                    // Outer portions of each field remain at full strength.
+                    var overlapFactor = 1.0f
+                    for ((otherId, otherPoint) in bioTouchPoints) {
+                        if (otherId == pointerId) continue
+                        val qDx = gx - otherPoint.x
+                        val qDy = gy - otherPoint.y
+                        val qDistance = sqrt(qDx * qDx + qDy * qDy)
+                        if (qDistance <= reach) {
+                            // This cell lies within another pointer's field too.
+                            // Suppress proportional to how strongly the other
+                            // pointer glows here (stronger near its center).
+                            val qNormalized = qDistance / reach.coerceAtLeast(1f)
+                            val qGlow = exp(-(qNormalized * qNormalized) * 2.15f).toFloat()
+                            overlapFactor = min(overlapFactor, 1.0f - qGlow * 0.65f)
+                        }
+                    }
+                    val suppressedValue = (value * overlapFactor.coerceIn(0.35f, 1.0f))
+                        .coerceIn(0f, 1f)
+                    bioTouch[index] = max(bioTouch[index], suppressedValue)
+                    bioTouchPointer[index] = pointerId
                 }
             }
 
+            lastBioTouchExcitation[pointerId] = Point(x, y)
             needsRender = true
         }
     }
@@ -1117,8 +1160,13 @@ class SandDriftView(context: Context) : View(context) {
             // Do not clip it against the newly moving shoreline edge.
             val x = particle.x.toInt().coerceIn(0, gridW - 1)
 
-            val life = (1f - particle.age / particle.lifetime).coerceIn(0f, 1f)
-            val alpha = (190f * life * life).toInt().coerceIn(0, 190)
+            val fadeProgress = (
+                (particle.age - particle.fadeStartAge) /
+                    (particle.lifetime - particle.fadeStartAge).coerceAtLeast(0.01f)
+            ).coerceIn(0f, 1f)
+            val easedFade = fadeProgress * fadeProgress * (3f - 2f * fadeProgress)
+            val life = 1f - easedFade
+            val alpha = (190f * life).toInt().coerceIn(0, 190)
 
             if (alpha < 3) continue
 
@@ -1637,24 +1685,39 @@ sedimentDelta[donor] -= carried
                     val spreadY = nextFoamRandom() * nextFoamRandom() * 11.0f
                     val direction = nextFoamRandom() - 0.5f
 
+                    val spawnX = (x + spreadX).coerceIn(1f, (gridW - 2).toFloat())
+                    val spawnY = (
+                        shorelineCurrentEdge[x] +
+                            0.5f +
+                            nextFoamRandom() * 2.5f +
+                        spreadY * 0.12f
+                    ).coerceIn(1f, (gridH - 2).toFloat())
+
+                    val travelDist = 5f + nextFoamRandom() * 20f
+                    val driftAngle = nextFoamRandom() * kotlin.math.PI * 2f
+                    val targetX = (spawnX + kotlin.math.cos(driftAngle) * travelDist).coerceIn(1f, (gridW - 2).toFloat())
+                    val targetY = (spawnY + kotlin.math.sin(driftAngle) * travelDist).coerceIn(1f, (gridH - 2).toFloat())
+                    val launchDuration = 0.40f + nextFoamRandom() * 0.25f
+                    val restingTime = 1.4f + nextFoamRandom() * 1.8f
+                    val fadeTime = 0.85f + nextFoamRandom() * 1.0f
+                    val fadeStartAge = launchDuration + restingTime
+                    val totalLifetime = fadeStartAge + fadeTime
+
                     shorelineFoam.add(
                         ShoreFoamParticle(
-                            x = (x + spreadX).coerceIn(
-                                1f,
-                                (gridW - 2).toFloat()
-                            ),
-                            y = (
-                                shorelineCurrentEdge[x] +
-                                    0.5f +
-                                    nextFoamRandom() * 2.5f +
-                                    spreadY * 0.12f
-                            ).coerceIn(1f, (gridH - 2).toFloat()),
-                            vx = direction * (1.0f + nextFoamRandom() * 1.6f),
-                            vy = 8.0f + nextFoamRandom() * 4.5f,
+                            x = spawnX,
+                            y = spawnY,
                             age = 0f,
-                            lifetime = 1.15f + nextFoamRandom() * 0.75f,
+                            lifetime = totalLifetime,
                             radius = 0.72f + nextFoamRandom() * 1.85f,
-                            seed = foamRandom
+                            seed = foamRandom,
+                            launchStartX = spawnX,
+                            launchStartY = spawnY,
+                            targetX = targetX,
+                            targetY = targetY,
+                            launchDuration = launchDuration,
+                            fadeStartAge = fadeStartAge,
+                            stranded = false
                         )
                     )
                 }
@@ -1676,33 +1739,40 @@ sedimentDelta[donor] -= carried
             val y = particle.y.toInt().coerceIn(1, gridH - 2)
             val i = y * gridW + x
 
-            // The foam is already deposited on the beach-facing side.
-            // Give it a real forward launch before it settles.
-            // Do not use the moving water edge to strand it.
-            if (!particle.stranded && particle.age >= 0.42f) {
-                particle.stranded = true
-            }
-
-            if (particle.stranded) {
-                // Once the forward burst is complete, the foam stays where it landed.
-                particle.vx *= kotlin.math.exp(-dt * 3.0f)
-                particle.vy *= kotlin.math.exp(-dt * 3.5f)
+            val eased = if (particle.age < particle.launchDuration) {
+                val progress = (particle.age / particle.launchDuration).coerceIn(0f, 1f)
+                progress * progress * (3f - 2f * progress)
             } else {
-                // A little residual current influence, but the initial beachward
-                // momentum remains the dominant force.
-                particle.vx += waterFlowX[i] * dt * 0.18f
-                particle.vy += waterFlowY[i] * dt * 0.18f
-
-                particle.vx = particle.vx.coerceIn(-3.0f, 3.0f)
-                particle.vy = particle.vy.coerceIn(0.5f, 13.0f)
-
-                particle.x += particle.vx * dt * 3.6f
-                particle.y += particle.vy * dt * 4.2f
-
-                // Air/water resistance gradually removes the launch momentum.
-                particle.vx *= kotlin.math.exp(-dt * 1.8f)
-                particle.vy *= kotlin.math.exp(-dt * 2.3f)
+                1f
             }
+
+            // Bioluminescent wake follows moving foam
+            if (particle.age < particle.launchDuration) {
+                val wakeEased = (particle.age / particle.launchDuration).coerceIn(0f, 1f)
+                val wakeEnergy = 0.40f * (1f - wakeEased * 0.25f)
+                val wx = particle.x.toInt().coerceIn(1, gridW - 2)
+                val wy = particle.y.toInt().coerceIn(1, gridH - 2)
+                for (ddy in -1..1) {
+                    for (ddx in -1..1) {
+                        val w = when {
+                            ddx == 0 && ddy == 0 -> 1.0f
+                            ddx == 0 || ddy == 0 -> 0.48f
+                            else -> 0.25f
+                        }
+                        val wxIdx = wx + ddx
+                        val wyIdx = wy + ddy
+                        if (wxIdx in 1 until gridW - 1 && wyIdx in 1 until gridH - 1) {
+                            val wi = wyIdx * gridW + wxIdx
+                            bioImpact[wi] = max(bioImpact[wi], wakeEnergy * w)
+                        }
+                    }
+                }
+            }
+
+            particle.x = particle.launchStartX +
+                (particle.targetX - particle.launchStartX) * eased
+            particle.y = particle.launchStartY +
+                (particle.targetY - particle.launchStartY) * eased
 
             particle.x = particle.x.coerceIn(1f, (gridW - 2).toFloat())
             particle.y = particle.y.coerceIn(1f, (gridH - 2).toFloat())
@@ -1952,7 +2022,7 @@ sedimentDelta[donor] -= carried
                 if (bioluminescentNightEnabled) {
                     bioTouchPoints[id] = Point(p.x, p.y)
                 }
-                exciteBioTouch(p.x, p.y, 0.92f)
+                exciteBioTouch(id, p.x, p.y, 0.92f)
                 sculptPress(p.x, p.y, event.getPressure(index).coerceIn(.35f, 1.2f))
                 emitSandGrains(event.getX(index), event.getY(index), 0f, 0f)
                 resetPinchBaseline(event)
@@ -1986,7 +2056,10 @@ sedimentDelta[donor] -= carried
                         val x = previous.x + dx * t
                         val y = previous.y + dy * t
                         val movementStrength = (0.54f + distance * 0.035f).coerceIn(0.54f, 1f)
-                        exciteBioTouch(x, y, movementStrength)
+                        if (bioluminescentNightEnabled) {
+                            bioTouchPoints[id] = Point(x, y)
+                        }
+                        exciteBioTouch(id, x, y, movementStrength)
                         sculptDrag(x, y, dx, dy, event.getPressure(index).coerceIn(.35f, 1.2f))
                     }
                     emitSandGrains(event.getX(index), event.getY(index), dx * width / (gridW - 1), dy * height / (gridH - 1))
@@ -2009,6 +2082,14 @@ sedimentDelta[donor] -= carried
                 val liftedId = event.getPointerId(event.actionIndex)
                 lastByPointer.remove(liftedId)
                 bioTouchPoints.remove(liftedId)
+                lastBioTouchExcitation.remove(liftedId)
+                // Clear every excitation cell owned by the lifted pointer so stale
+                // ownership does not suppress other fingers' glows in that area.
+                for (i in bioTouchPointer.indices) {
+                    if (bioTouchPointer[i] == liftedId) {
+                        bioTouchPointer[i] = -1
+                    }
+                }
                 // Keep the other pointers' last positions intact so all remaining
                 // fingers continue their own paths without a jump or lost capture.
                 resetPinchBaseline(event, ignoreIndex = event.actionIndex)
@@ -2019,6 +2100,8 @@ sedimentDelta[donor] -= carried
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                 lastByPointer.clear()
                 bioTouchPoints.clear()
+                lastBioTouchExcitation.clear()
+                bioTouchPointer.fill(-1)
                 previousPinchDistance = Float.NaN
                 stopSandSound()
                 needsRender = true

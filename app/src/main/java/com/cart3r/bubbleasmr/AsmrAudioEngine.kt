@@ -7,6 +7,7 @@ import android.media.MediaPlayer
 import android.net.Uri
 import android.util.Log
 import android.content.Context
+import kotlin.concurrent.Volatile
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.exp
@@ -36,7 +37,14 @@ class AsmrAudioEngine(context: Context) {
         .setUsage(AudioAttributes.USAGE_MEDIA)
         .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
         .build()
-    private val healingVolumes = FloatArray(4) { 0.72f }
+    @Volatile
+    private var healingVolumeLevels = FloatArray(13) { 0.72f }
+
+    @Volatile
+    var healingEnabledMask: Int = 0
+        set(value) {
+            field = value and 0x1FFF
+        }
 
     init {
         // Ambient tracks use MediaPlayer rather than SoundPool: long OGG loops are
@@ -44,7 +52,23 @@ class AsmrAudioEngine(context: Context) {
     }
 
     fun setHealingVolume(index: Int, value: Float) {
-        if (index in 0..3) healingVolumes[index] = value.coerceIn(0f, 1f)
+        if (index !in 0..12) return
+
+        val updated = healingVolumeLevels.copyOf()
+        updated[index] = value.coerceIn(0f, 1f)
+        healingVolumeLevels = updated
+    }
+
+    fun setHealingEnabled(index: Int, enabled: Boolean) {
+        if (index !in 0..12) return
+
+        val bit = 1 shl index
+
+        healingEnabledMask = if (enabled) {
+            healingEnabledMask or bit
+        } else {
+            healingEnabledMask and bit.inv()
+        }
     }
 
     fun setOggVolume(index: Int, value: Float) {
@@ -257,7 +281,9 @@ class AsmrAudioEngine(context: Context) {
     @Volatile var popVolume = 0.72f
     /** Bits 0..17: original twelve pads plus Window Rain, Bamboo Breeze, Paper Drift, Velvet Keys, Sugar Crinkle, Velvet Whispers. */
     @Volatile var enabledSoundMask: Int = 0
-        set(value) { field = value and 0x0F }
+        set(value) {
+            field = value and 0x3FFF0
+        }
     @Volatile private var soundLayerVolumes = FloatArray(18) { 1f }
     fun soundLayerVolume(index: Int): Float = soundLayerVolumes.getOrElse(index) { 1f }
     fun setSoundLayerVolume(index: Int, value: Float) {
@@ -308,10 +334,19 @@ class AsmrAudioEngine(context: Context) {
     private fun renderLoop() {
         val frames = 512
         val buffer = FloatArray(frames * 2)
-        val frequencies = doubleArrayOf(174.0, 285.0, 432.0, 528.0)
-        val padGain = doubleArrayOf(0.050, 0.036, 0.030, 0.022)
+        val healingFrequencies = doubleArrayOf(
+            174.0, 285.0, 396.0, 417.0, 528.0,
+            639.0, 741.0, 852.0, 963.0, 1074.0,
+            1152.0, 1174.0, 2172.0
+        )
+        val padGain = doubleArrayOf(
+            0.050, 0.036, 0.030, 0.022, 0.018, 0.015,
+            0.012, 0.010, 0.008, 0.007, 0.006, 0.005, 0.004
+        )
         val gates = DoubleArray(18)
         val phases = DoubleArray(18)
+        val healingGates = DoubleArray(13)
+        val healingPhases = DoubleArray(13)
         var clock = 0.0
         var seenPop = Long.MIN_VALUE
         var popAt = -10.0
@@ -339,17 +374,38 @@ class AsmrAudioEngine(context: Context) {
                 var left = 0.0
                 var right = 0.0
 
-                // Four very soft tonal beds with slow drift; original v1.10 sound character retained.
-                for (index in 0..3) {
-                    val target = if ((mask and (1 shl index)) != 0) 1.0 else 0.0
-                    gates[index] += (target - gates[index]) * if (target > gates[index]) 0.00016 else 0.000075
-                    val f = frequencies[index]
-                    val drift = 1.0 + 0.0022 * sin(2.0 * PI * (0.017 + index * 0.003) * clock)
-                    val wobble = 0.72 + 0.28 * sin(2.0 * PI * (0.035 + index * 0.004) * clock + index)
-                    phases[index] += 2.0 * PI * f * drift / sampleRate
-                    val fundamental = sin(phases[index])
-                    val overtone = sin(phases[index] * (if (index == 3) 2.003 else 1.5) + 0.35) * 0.20
-                    val sample = (fundamental + overtone) * padGain[index] * wobble * gates[index] * master * healingVolumes[index]
+                // 13 independent healing frequency channels with independent gates, phases and volumes.
+                val activeHealingMask = healingEnabledMask
+                val currentHealingVolumes = healingVolumeLevels
+                for (index in healingFrequencies.indices) {
+                    val target = if ((activeHealingMask and (1 shl index)) != 0) 1.0 else 0.0
+
+                    healingGates[index] +=
+                        (target - healingGates[index]) *
+                        if (target > healingGates[index]) 0.00016 else 0.000075
+
+                    val frequency = healingFrequencies[index]
+
+                    healingPhases[index] +=
+                        2.0 * PI * frequency / sampleRate
+
+                    val breath = 0.94 + 0.06 * sin(
+                        2.0 * PI * (0.017 + index * 0.003) * clock
+                    )
+
+                    val drift = 1.0 + 0.0022 * sin(
+                        2.0 * PI * (0.017 + index * 0.003) * clock
+                    )
+
+                    val wobble = 0.72 + 0.28 * sin(
+                        2.0 * PI * (0.035 + index * 0.004) * clock + index
+                    )
+
+                    val fundamental = sin(healingPhases[index])
+                    val overtone = sin(healingPhases[index] * (if (index == 12) 2.003 else 1.5) + 0.35) * 0.20
+
+                    val sample = (fundamental + overtone) * padGain[index] * wobble * breath *
+                        healingGates[index] * master * currentHealingVolumes[index]
                     left += sample; right += sample
                 }
 
