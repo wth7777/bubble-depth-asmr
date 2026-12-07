@@ -306,6 +306,7 @@ class SandDriftView(context: Context) : View(context) {
             needsRender = true
         }
 
+        sandAudio.setWaveAmbience(enabled, bioWaveVolume)
         invalidate()
     }
 
@@ -326,7 +327,6 @@ class SandDriftView(context: Context) : View(context) {
             lastBioParticleUpdateMs = 0L
             lastBioTrailUpdateMs = 0L
             lastBioRenderMs = 0L
-            sandAudio.setWaveAmbience(false, 0f)
         }
 
         needsRender = true
@@ -336,7 +336,7 @@ class SandDriftView(context: Context) : View(context) {
     fun setWaveAmbienceVolume(volume: Float) {
         bioWaveVolume = volume.coerceIn(0f, 1f)
         sandAudio.setWaveAmbience(
-            bioluminescentNightEnabled,
+            shorelineEnabled,
             bioWaveVolume
         )
     }
@@ -812,8 +812,20 @@ class SandDriftView(context: Context) : View(context) {
         for (y in 1 until gridH - 1 step 3) {
             for (x in 1 until gridW - 1 step 3) {
                 val i = y * gridW + x
+                val edgeY = shorelineCurrentEdge[x]
+                val impactEnergy = if (
+                    edgeY > 0f && y.toFloat() <= edgeY - 0.5f
+                ) {
+                    bioImpact[i]
+                } else {
+                    0f
+                }
+                val trailEnergy = bioTrail[i]
                 val touchEnergy = bioTouch[i]
-                val energy = max(bioTrail[i], max(bioImpact[i], touchEnergy))
+                val energy = max(
+                    trailEnergy,
+                    max(impactEnergy, touchEnergy)
+                )
                 if (energy < 0.035f) continue
                 val hash = ((i * 1103515245 + 12345) ushr 16) and 0x7fff
                 val phase = (hash % 6283) * 0.001f
@@ -976,7 +988,7 @@ class SandDriftView(context: Context) : View(context) {
             val idx = y * gridW + x
             val excitation = max(
                 max(bioImpact[idx], bioImpact[idx - gridW]),
-                max(bioImpact[idx + gridW], bioImpact[idx - 2 * gridW])
+                bioImpact[idx - 2 * gridW]
             ).coerceIn(0f, 1f)
             if (excitation < 0.035f) continue
             val flicker = 0.58f + 0.42f * sin(x * 2.17f + SystemClock.uptimeMillis() * 0.012f)
@@ -1008,8 +1020,9 @@ class SandDriftView(context: Context) : View(context) {
 
         for (particle in shorelineFoam) {
             val x = particle.x.toInt().coerceIn(0, gridW - 1)
+            val edgeY = edge[x]
 
-            if (particle.y < edge[x] - 0.5f) continue
+            if (particle.y > edgeY - 0.5f) continue
 
             val life = (1f - particle.age / particle.lifetime).coerceIn(0f, 1f)
             val alpha = (190f * life * life).toInt().coerceIn(0, 190)
@@ -1531,16 +1544,19 @@ sedimentDelta[donor] -= carried
                     val spreadY = nextFoamRandom() * nextFoamRandom() * 11.0f
                     val direction = nextFoamRandom() - 0.5f
 
+                    val edgeY = shorelineCurrentEdge[x]
+                    val waterwardOffset = 1.5f + nextFoamRandom() * 10.5f
+                    val foamY = (edgeY - waterwardOffset)
+                        .coerceIn(1f, (gridH - 2).toFloat())
                     shorelineFoam.add(
                         ShoreFoamParticle(
                             x = (x + spreadX).coerceIn(
                                 1f,
                                 (gridW - 2).toFloat()
                             ),
-                            y = (shorelineCurrentEdge[x] - 4.5f + spreadY)
-                                .coerceIn(1f, (gridH - 2).toFloat()),
+                            y = foamY,
                             vx = direction * 0.7f,
-                            vy = 0.25f + nextFoamRandom() * 0.55f,
+                            vy = -(0.10f + nextFoamRandom() * 0.30f),
                             age = 0f,
                             lifetime = 1.35f + nextFoamRandom() * 1.45f,
                             radius = 0.72f + nextFoamRandom() * 1.85f,
@@ -1569,21 +1585,17 @@ sedimentDelta[donor] -= carried
             val edge = shorelineCurrentEdge[x]
 
             if (particle.y > edge + 0.5f) {
-                particle.stranded = true
+                iterator.remove()
+                continue
             }
 
-            if (particle.stranded) {
-                particle.vx *= kotlin.math.exp(-dt * 3.0f)
-                particle.vy *= kotlin.math.exp(-dt * 3.5f)
-            } else {
-                particle.vx += waterFlowX[i] * dt * 0.75f
-                particle.vy += waterFlowY[i] * dt * 0.75f
+            particle.vx += waterFlowX[i] * dt * 0.75f
+            particle.vy += waterFlowY[i] * dt * 0.75f
 
-                particle.vx = particle.vx.coerceIn(-1.8f, 1.8f)
-                particle.vy = particle.vy.coerceIn(-1.8f, 1.8f)
-particle.x += particle.vx * dt * 3.2f
-                particle.y += particle.vy * dt * 3.2f
-            }
+            particle.vx = particle.vx.coerceIn(-1.8f, 1.8f)
+            particle.vy = particle.vy.coerceIn(-1.8f, 1.8f)
+            particle.x += particle.vx * dt * 3.2f
+            particle.y += particle.vy * dt * 3.2f
 
             particle.x = particle.x.coerceIn(1f, (gridW - 2).toFloat())
             particle.y = particle.y.coerceIn(1f, (gridH - 2).toFloat())
@@ -1746,23 +1758,17 @@ particle.x += particle.vx * dt * 3.2f
                 // A thin, warm umber darkening: visibly wet, but still recognisably sand.
                 // Day retains natural wet-sand darkening.
                 // Night uses one consistent base sand exposure.
-                val wetShade = if (bioluminescentNightEnabled) {
-                    0f
-                } else {
-                    shoreDamp * .27f
-                }
+                val wetShade = shoreDamp * 0.12f
                 r *= 1f - wetShade
-                g *= 1f - wetShade * .82f
-                b *= 1f - wetShade * .62f
+                g *= 1f - wetShade * 0.90f
+                b *= 1f - wetShade * 0.78f
 
                 if (bioluminescentNightEnabled) {
                     val trailGlow = bioTrail[i].coerceIn(0f, 1f)
 
                     val wetGlow = trailGlow
 
-                    // Same underlying night exposure for dry and wet sand.
-                    // Wetness remains visible through subtle reflective highlights.
-                    val nightFactor = 0.165f
+                    val nightFactor = 0.145f
 
                     r *= nightFactor
                     g *= nightFactor
@@ -1779,15 +1785,12 @@ particle.x += particle.vx * dt * 3.2f
                             (1f - moonY) * 0.12f
                     ).coerceIn(0.88f, 1.18f)
 
-                    // Gentle reflected light, slightly stronger on damp exposed sand.
-                    val moonReflection = (
-                        3.4f * moonDirection *
-                            (1f + shoreDamp * 0.12f)
-                    )
 
-                    r += moonReflection * 0.78f
-                    g += moonReflection * 0.91f
-                    b += moonReflection * 1.12f
+
+                    val moonlight = 2.2f * moonDirection
+                    r += moonlight * 0.78f
+                    g += moonlight * 0.88f
+                    b += moonlight * 1.08f
 
                     r += wetGlow * 4f
                     g += wetGlow * 43f
