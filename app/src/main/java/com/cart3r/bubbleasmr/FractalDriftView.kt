@@ -320,7 +320,23 @@ private class FractalRenderer(private val onFailure: (String, Throwable?) -> Uni
     private fun compile(type: Int, src: String, label: String): Int {
         val shader = GLES30.glCreateShader(type)
         check(shader != 0) { "$label shader: glCreateShader returned 0 (GL error 0x${GLES30.glGetError().toString(16)})" }
-        GLES30.glShaderSource(shader, src)
+        // Android GPU drivers require #version to be the first physical line.
+        // Kotlin raw strings/indentation can leave a leading newline, whitespace,
+        // or BOM; comments before #version are also not accepted by some drivers.
+        val cleanSource = src.removePrefix("\uFEFF")
+            .replace("\r\n", "\n")
+            .replace('\r', '\n')
+        val sourceLines = cleanSource.lines()
+        val versionIndex = sourceLines.indexOfFirst { it.trimStart().startsWith("#version") }
+        check(versionIndex >= 0) { "$label shader source is missing its #version directive" }
+        val versionDirective = sourceLines[versionIndex].trimStart()
+        val normalizedSource = (listOf(versionDirective) +
+            sourceLines.filterIndexed { index, _ -> index != versionIndex }
+        ).joinToString("\n")
+        check(normalizedSource.startsWith("#version")) {
+            "$label shader #version directive was not normalized to the first line"
+        }
+        GLES30.glShaderSource(shader, normalizedSource)
         GLES30.glCompileShader(shader)
         val status = IntArray(1)
         GLES30.glGetShaderiv(shader, GLES30.GL_COMPILE_STATUS, status, 0)
