@@ -442,7 +442,7 @@ class SandDriftView(context: Context) : View(context) {
                             // This cell lies within another pointer's field too.
                             // Suppress proportional to how strongly the other
                             // pointer glows here (stronger near its center).
-                            val qNormalized = qDistance / reach.coerceAtLeast(1f)
+                            val qNormalized = qDistance / reach.toFloat().coerceAtLeast(1f)
                             val qGlow = exp(-(qNormalized * qNormalized) * 2.15f).toFloat()
                             overlapFactor = min(overlapFactor, 1.0f - qGlow * 0.65f)
                         }
@@ -1695,8 +1695,8 @@ sedimentDelta[donor] -= carried
 
                     val travelDist = 5f + nextFoamRandom() * 20f
                     val driftAngle = nextFoamRandom() * kotlin.math.PI * 2f
-                    val targetX = (spawnX + kotlin.math.cos(driftAngle) * travelDist).coerceIn(1f, (gridW - 2).toFloat())
-                    val targetY = (spawnY + kotlin.math.sin(driftAngle) * travelDist).coerceIn(1f, (gridH - 2).toFloat())
+                    val targetX = (spawnX + kotlin.math.cos(driftAngle).toFloat() * travelDist).coerceIn(1f, (gridW - 2).toFloat())
+                    val targetY = (spawnY + kotlin.math.sin(driftAngle).toFloat() * travelDist).coerceIn(1f, (gridH - 2).toFloat())
                     val launchDuration = 0.40f + nextFoamRandom() * 0.25f
                     val restingTime = 1.4f + nextFoamRandom() * 1.8f
                     val fadeTime = 0.85f + nextFoamRandom() * 1.0f
