@@ -53,7 +53,6 @@ class SandDriftView(context: Context) : View(context) {
 
     private var bioluminescentNightEnabled = false
 
-    private val bioTrail = FloatArray(gridW * gridH)
     private val bioParticles = ArrayList<BioPlanktonParticle>(460)
 
     private var bioRandom = 0x2C9277B5
@@ -108,6 +107,7 @@ class SandDriftView(context: Context) : View(context) {
 
     private val gridW = 288
     private val gridH = 480
+    private val bioTrail = FloatArray(gridW * gridH)
     private val heights = FloatArray(gridW * gridH)
     private val pixels = IntArray(gridW * gridH)
     private val texture = FloatArray(gridW * gridH)
