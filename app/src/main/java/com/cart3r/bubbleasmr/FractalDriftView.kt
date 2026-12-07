@@ -64,16 +64,43 @@ class FractalDriftView(
                 gl.preserveEGLContextOnPause = false
                 gl.setRenderer(scene)
                 gl.renderMode = GLSurfaceView.RENDERMODE_CONTINUOUSLY
+                var lastTouchX = -1f
+                var lastTouchY = -1f
+                val seedSpacingPx = 28f * resources.displayMetrics.density
                 gl.setOnTouchListener { _, event ->
                     when (event.actionMasked) {
                         MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> {
-                            val x = event.getX(event.actionIndex) / gl.width.coerceAtLeast(1)
-                            val y = event.getY(event.actionIndex) / gl.height.coerceAtLeast(1)
+                            val index = event.actionIndex
+                            val px = event.getX(index)
+                            val py = event.getY(index)
+                            lastTouchX = px
+                            lastTouchY = py
+                            val x = px / gl.width.coerceAtLeast(1)
+                            val y = py / gl.height.coerceAtLeast(1)
                             gl.queueEvent { scene.addSeed(x, y) }
                             true
                         }
-                        MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL,
-                        MotionEvent.ACTION_POINTER_UP, MotionEvent.ACTION_MOVE -> true
+                        MotionEvent.ACTION_MOVE -> {
+                            if (event.pointerCount > 0) {
+                                val px = event.getX(0)
+                                val py = event.getY(0)
+                                val dx = px - lastTouchX
+                                val dy = py - lastTouchY
+                                if (lastTouchX < 0f || dx * dx + dy * dy >= seedSpacingPx * seedSpacingPx) {
+                                    lastTouchX = px
+                                    lastTouchY = py
+                                    val x = px / gl.width.coerceAtLeast(1)
+                                    val y = py / gl.height.coerceAtLeast(1)
+                                    gl.queueEvent { scene.addSeed(x, y) }
+                                }
+                            }
+                            true
+                        }
+                        MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL, MotionEvent.ACTION_POINTER_UP -> {
+                            lastTouchX = -1f
+                            lastTouchY = -1f
+                            true
+                        }
                         else -> true
                     }
                 }
@@ -290,12 +317,12 @@ private class FractalRenderer(private val onFailure: (String, Throwable?) -> Uni
         uniform1f("uTime",t); uniform2f("uResolution",width.toFloat(),height.toFloat())
         uniform3f("uAudio",a.bass,a.mids,a.highs)
         uniform1f("uMood",mood.toFloat())
-        val packed=FloatArray(16)
-        for (i in 0 until 4) packed[i*4+2] = -1f
+        val packed=FloatArray(32)
+        for (i in 0 until 8) packed[i*4+2] = -1f
         synchronized(seeds) {
-            seeds.take(4).forEachIndexed { i,s -> packed[i*4]=s.x; packed[i*4+1]=s.y; packed[i*4+2]=t-s.born; packed[i*4+3]=s.kind }
+            seeds.take(8).forEachIndexed { i,s -> packed[i*4]=s.x; packed[i*4+1]=s.y; packed[i*4+2]=t-s.born; packed[i*4+3]=s.kind }
         }
-        GLES30.glUniform4fv(GLES30.glGetUniformLocation(program,"uSeeds[0]"),4,packed,0)
+        GLES30.glUniform4fv(GLES30.glGetUniformLocation(program,"uSeeds[0]"),8,packed,0)
         GLES30.glDrawArrays(GLES30.GL_TRIANGLE_STRIP,0,4)
             GLES30.glDisableVertexAttribArray(pos)
         } catch (t: Throwable) {
@@ -312,7 +339,7 @@ private class FractalRenderer(private val onFailure: (String, Throwable?) -> Uni
             program = 0
         }
     }
-    fun addSeed(x:Float,y:Float) { synchronized(seeds) { if(seeds.size>=4) seeds.removeAt(0); seeds.add(Seed(x.coerceIn(0f,1f),y.coerceIn(0f,1f),(System.nanoTime()-startNs)/1e9f,Random.nextFloat())) } }
+    fun addSeed(x:Float,y:Float) { synchronized(seeds) { if(seeds.size>=8) seeds.removeAt(0); seeds.add(Seed(x.coerceIn(0f,1f),y.coerceIn(0f,1f),(System.nanoTime()-startNs)/1e9f,Random.nextFloat())) } }
     private fun uniform1f(n:String,v:Float)=GLES30.glUniform1f(GLES30.glGetUniformLocation(program,n),v)
     private fun uniform2f(n:String,a:Float,b:Float)=GLES30.glUniform2f(GLES30.glGetUniformLocation(program,n),a,b)
     private fun uniform3f(n:String,a:Float,b:Float,c:Float)=GLES30.glUniform3f(GLES30.glGetUniformLocation(program,n),a,b,c)
@@ -391,7 +418,7 @@ private class FractalRenderer(private val onFailure: (String, Throwable?) -> Uni
             precision highp int;
             in vec2 vUv; out vec4 fragColor;
             uniform float uTime; uniform vec2 uResolution; uniform vec3 uAudio; uniform float uMood;
-            uniform vec4 uSeeds[4];
+            uniform vec4 uSeeds[8];
             const float PI=3.14159265359;
             vec2 rot(vec2 p,float a){float c=cos(a),s=sin(a);return mat2(c,-s,s,c)*p;}
             float bulbDE(vec3 p){
@@ -424,13 +451,18 @@ private class FractalRenderer(private val onFailure: (String, Throwable?) -> Uni
             float sceneDE(vec3 p){
                 float d=bulbDE(p);
                 float spin=uTime*0.075+uAudio.y*0.035;
-                for(int i=0;i<4;i++){
+                for(int i=0;i<8;i++){
                     vec4 s=uSeeds[i];
                     if(s.z<0.0||s.z>8.5) continue;
                     float age=s.z;
                     float merge=smoothstep(1.0,7.7,age);
-                    vec3 origin=vec3((s.x-0.5)*(uResolution.x/uResolution.y)*3.18,
-                                     (0.5-s.y)*3.18,0.12);
+                    // Place touch seeds on a camera-facing plane in front of the core.
+                    // The scale matches the ray projection at z=1.55, so screen touch
+                    // coordinates map back to the correct world-space position.
+                    float touchDepth=4.4-1.55;
+                    float touchScale=1.30*touchDepth/1.8;
+                    vec3 origin=vec3((s.x-0.5)*(uResolution.x/uResolution.y)*touchScale,
+                                     (0.5-s.y)*touchScale,1.55);
                     origin.xz=rot(origin.xz,-spin);
                     vec3 arc=vec3(sin(age*1.25+s.w*6.28),
                                   cos(age*1.05+s.w*4.0),

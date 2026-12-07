@@ -10,102 +10,80 @@ import android.util.Log
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.sqrt
 
-/**
- * Reads the FFT of Stillwater's own MediaPlayer ambience sessions.
- * This is playback analysis only; it never opens or records the microphone.
- *
- * Instances are attached to active MediaPlayer audio sessions by AsmrAudioEngine.
- * They are enabled only while Luminous Realms is visible.
- */
+/** Playback-only FFT analysis for Stillwater's own ambient MediaPlayer sessions. */
 internal object FractalMediaPlayerAnalyzer {
     private const val TAG = "FractalMediaPlayer"
-    private const val TARGET_CAPTURE_RATE = 20_000
-    private const val SOURCE_SAMPLE_RATE_HZ = 44_100f
+    private const val TARGET_CAPTURE_RATE = 20_000 // Visualizer uses milli-Hz.
+    private const val DEFAULT_SAMPLE_RATE_HZ = 44_100f
 
     private data class Bands(val bass: Float, val mids: Float, val highs: Float)
 
     private val lock = Any()
     private val visualizers = ConcurrentHashMap<Int, Visualizer>()
     private val levels = HashMap<Int, Bands>()
-
     @Volatile private var enabled = false
 
     fun attach(context: Context, player: MediaPlayer) {
         if (Build.VERSION.SDK_INT < 23) return
         if (context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
-            Log.i(TAG, "RECORD_AUDIO not granted; MediaPlayer FFT analysis remains unavailable")
+            Log.i(TAG, "RECORD_AUDIO not granted; built-in playback FFT is unavailable")
             return
         }
-
         val sessionId = runCatching { player.audioSessionId }.getOrDefault(0)
         if (sessionId <= 0 || visualizers.containsKey(sessionId)) return
 
-        var visualizer: Visualizer? = null
+        var candidate: Visualizer? = null
         try {
-            visualizer = Visualizer(sessionId)
+            candidate = Visualizer(sessionId)
             val range = Visualizer.getCaptureSizeRange()
-            val captureSize = minOf(range[1], maxOf(range[0], 1024))
-            visualizer.captureSize = captureSize
-            visualizer.setDataCaptureListener(
-                object : Visualizer.OnDataCaptureListener {
-                    override fun onWaveFormDataCapture(
-                        visualizer: Visualizer?,
-                        waveform: ByteArray?,
-                        samplingRate: Int
-                    ) = Unit
+            candidate.captureSize = minOf(range[1], maxOf(range[0], 1024))
+            runCatching { candidate.setScalingMode(Visualizer.SCALING_MODE_NORMALIZED) }
+            candidate.setDataCaptureListener(object : Visualizer.OnDataCaptureListener {
+                override fun onWaveFormDataCapture(v: Visualizer?, waveform: ByteArray?, samplingRate: Int) = Unit
 
-                    override fun onFftDataCapture(
-                        visualizer: Visualizer?,
-                        fft: ByteArray?,
-                        samplingRate: Int
-                    ) {
-                        if (!enabled || !visualizers.containsKey(sessionId) || fft == null || fft.size < 8) return
-                        val sampleRateHz = if (samplingRate > 100_000) {
-                            samplingRate / 1000f
-                        } else {
-                            SOURCE_SAMPLE_RATE_HZ
-                        }
-                        val bands = analyzeFft(fft, sampleRateHz)
-                        synchronized(lock) {
-                            levels[sessionId] = bands
-                            publishAggregateLocked()
-                        }
+                override fun onFftDataCapture(v: Visualizer?, fft: ByteArray?, samplingRate: Int) {
+                    if (!enabled || fft == null || fft.size < 8 || !visualizers.containsKey(sessionId)) return
+                    val hz = if (samplingRate > 100_000) samplingRate / 1000f else DEFAULT_SAMPLE_RATE_HZ
+                    val bands = analyzeFft(fft, hz)
+                    synchronized(lock) {
+                        levels[sessionId] = bands
+                        publishAggregateLocked()
                     }
-                },
-                minOf(TARGET_CAPTURE_RATE, Visualizer.getMaxCaptureRate()),
-                false,
-                true
-            )
-            visualizer.enabled = enabled
-            val installed = visualizers.putIfAbsent(sessionId, visualizer)
-            if (installed != null) {
-                runCatching { visualizer.release() }
+                }
+            }, minOf(TARGET_CAPTURE_RATE, Visualizer.getMaxCaptureRate()), false, true)
+            candidate.enabled = enabled
+            val previous = visualizers.putIfAbsent(sessionId, candidate)
+            if (previous != null) {
+                runCatching { candidate.release() }
             } else {
-                Log.i(TAG, "Attached playback FFT analyzer to audio session $sessionId")
+                Log.i(TAG, "Attached playback FFT to MediaPlayer session $sessionId (enabled=$enabled)")
             }
         } catch (t: Throwable) {
-            Log.w(TAG, "Could not attach playback analyzer to session $sessionId", t)
-            runCatching { visualizer?.release() }
+            Log.w(TAG, "Could not attach playback FFT to session $sessionId", t)
+            runCatching { candidate?.release() }
         }
     }
 
     fun detach(player: MediaPlayer?) {
         if (player == null) return
         val sessionId = runCatching { player.audioSessionId }.getOrDefault(0)
-        val visualizer = visualizers.remove(sessionId) ?: return
+        val visualizer = visualizers.remove(sessionId)
         synchronized(lock) {
             levels.remove(sessionId)
             publishAggregateLocked()
         }
-        runCatching { visualizer.enabled = false }
-        runCatching { visualizer.release() }
+        if (visualizer != null) {
+            runCatching { visualizer.enabled = false }
+            runCatching { visualizer.release() }
+            Log.i(TAG, "Detached playback FFT from MediaPlayer session $sessionId")
+        }
     }
 
     fun setEnabled(value: Boolean) {
         enabled = value
-        visualizers.values.forEach { visualizer ->
-            runCatching { visualizer.enabled = value }
-                .onFailure { Log.w(TAG, "Could not change Visualizer state", it) }
+        visualizers.values.forEach { effect ->
+            runCatching { effect.enabled = value }
+                .onFailure { Log.w(TAG, "Could not change Visualizer enabled state", it) }
         }
         if (!value) {
             synchronized(lock) {
@@ -116,7 +94,6 @@ internal object FractalMediaPlayerAnalyzer {
     }
 
     private fun analyzeFft(fft: ByteArray, sampleRateHz: Float): Bands {
-        val half = fft.size / 2
         val binHz = sampleRateHz / fft.size.toFloat()
         var bassPower = 0.0
         var midPower = 0.0
@@ -124,8 +101,7 @@ internal object FractalMediaPlayerAnalyzer {
         var bassCount = 0
         var midCount = 0
         var highCount = 0
-
-        for (bin in 1 until half) {
+        for (bin in 1 until (fft.size / 2)) {
             val frequency = bin * binHz
             val real = fft[bin * 2].toInt()
             val imaginary = fft[bin * 2 + 1].toInt()
@@ -136,13 +112,10 @@ internal object FractalMediaPlayerAnalyzer {
                 frequency > 4_000f && frequency <= 16_000f -> { highPower += magnitude; highCount++ }
             }
         }
-
         fun normalized(power: Double, count: Int, gain: Float): Float {
             if (count == 0) return 0f
-            val rms = sqrt(power / count) / 128.0
-            return (rms.toFloat() * gain).coerceIn(0f, 1f)
+            return (sqrt(power / count).toFloat() / 128f * gain).coerceIn(0f, 1f)
         }
-
         return Bands(
             normalized(bassPower, bassCount, 3.2f),
             normalized(midPower, midCount, 4.2f),
@@ -150,12 +123,21 @@ internal object FractalMediaPlayerAnalyzer {
         )
     }
 
+    /** Use the strongest active session, not an average diluted by a prepared-but-idle successor. */
     private fun publishAggregateLocked() {
-        if (!enabled || levels.isEmpty()) return
-        val count = levels.size.toFloat()
-        val bass = levels.values.sumOf { it.bass.toDouble() }.toFloat() / count
-        val mids = levels.values.sumOf { it.mids.toDouble() }.toFloat() / count
-        val highs = levels.values.sumOf { it.highs.toDouble() }.toFloat() / count
+        if (!enabled) return
+        if (levels.isEmpty()) {
+            FractalAudioBus.publishInternal(0f, 0f, 0f)
+            return
+        }
+        var bass = 0f
+        var mids = 0f
+        var highs = 0f
+        levels.values.forEach { value ->
+            bass = maxOf(bass, value.bass)
+            mids = maxOf(mids, value.mids)
+            highs = maxOf(highs, value.highs)
+        }
         FractalAudioBus.publishInternal(bass, mids, highs)
     }
 }
