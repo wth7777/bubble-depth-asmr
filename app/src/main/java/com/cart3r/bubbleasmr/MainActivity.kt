@@ -197,11 +197,15 @@ private fun StillwaterApp(audio: AsmrAudioEngine, prefs: android.content.SharedP
     }
     val healingFreqs = listOf(174, 285, 396, 417, 528, 639, 741, 852, 963, 1074, 1152, 1174, 2172)
     val healingVolumes = remember { mutableStateListOf(*(0..12).map { i -> prefs.getFloat("healing_frequency_volume_${healingFreqs[i]}", 0.72f) }.toTypedArray()) }
-    var healingEnabledMask by remember { mutableStateOf(
-        (0..12).fold(0) { acc: Int, i: Int ->
-            if (prefs.getBoolean("healing_frequency_enabled_${healingFreqs[i]}", false)) acc or (1 shl i) else acc
+    var healingEnabledMask by remember {
+        var mask = 0
+        for (i in 0..12) {
+            if (prefs.getBoolean("healing_frequency_enabled_${healingFreqs[i]}", false)) {
+                mask = mask or (1 shl i)
+            }
         }
-    ) and 0x1FFF}
+        mutableStateOf(mask and 0x1FFF)
+    }
     val oggVolumes = remember { mutableStateListOf(*(0..6).map { prefs.getFloat("atmosphere_volume_$it", 0.72f) }.toTypedArray()) }
     val oggEnabled = remember { mutableStateListOf(*(0..6).map { prefs.getBoolean("atmosphere_enabled_$it", false) }.toTypedArray()) }
     LaunchedEffect(Unit) {
