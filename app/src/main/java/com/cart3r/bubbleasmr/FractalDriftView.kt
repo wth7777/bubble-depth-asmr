@@ -66,7 +66,7 @@ class FractalDriftView(
                 val scene = FractalRenderer { message, error ->
                     mainHandler.post { showFallback(message, error) }
                 }
-                val gl = TouchGLSurfaceView(context) { x, y -> scene.enqueueSeed(x, y) }
+                val gl = TouchGLSurfaceView(context) { x, y, dx, dy, phase -> scene.onGesture(x, y, dx, dy, phase) }
                 gl.setEGLContextClientVersion(3)
                 gl.setEGLConfigChooser(Es3ConfigChooser())
                 gl.preserveEGLContextOnPause = false
@@ -237,10 +237,11 @@ class FractalDriftView(
 
 private class TouchGLSurfaceView(
     context: Context,
-    private val onSeed: (Float, Float) -> Unit
+    private val onGesture: (Float, Float, Float, Float, Int) -> Unit
 ) : GLSurfaceView(context) {
-    private val lastPositions = HashMap<Int, Pair<Float, Float>>()
-    private val spacingPx = 24f * resources.displayMetrics.density
+
+    private var lastX = 0f
+    private var lastY = 0f
 
     init {
         isClickable = true
@@ -249,56 +250,67 @@ private class TouchGLSurfaceView(
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
         parent?.requestDisallowInterceptTouchEvent(true)
-        fun emit(px: Float, py: Float) {
-            val nx = (px / width.coerceAtLeast(1)).coerceIn(0f, 1f)
-            val ny = (py / height.coerceAtLeast(1)).coerceIn(0f, 1f)
-            onSeed(nx, ny)
-        }
+
+        val w = width.coerceAtLeast(1).toFloat()
+        val h = height.coerceAtLeast(1).toFloat()
+
         when (event.actionMasked) {
-            MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> {
-                val i = event.actionIndex
-                val id = event.getPointerId(i)
-                val px = event.getX(i)
-                val py = event.getY(i)
-                lastPositions[id] = px to py
-                emit(px, py)
+            MotionEvent.ACTION_DOWN -> {
+                lastX = event.x
+                lastY = event.y
+
+                onGesture(
+                    (event.x / w).coerceIn(0f, 1f),
+                    (event.y / h).coerceIn(0f, 1f),
+                    0f,
+                    0f,
+                    0
+                )
                 return true
             }
+
             MotionEvent.ACTION_MOVE -> {
-                for (i in 0 until event.pointerCount) {
-                    val id = event.getPointerId(i)
-                    val px = event.getX(i)
-                    val py = event.getY(i)
-                    val previous = lastPositions[id]
-                    if (previous == null) {
-                        lastPositions[id] = px to py
-                        emit(px, py)
-                        continue
-                    }
-                    val dx = px - previous.first
-                    val dy = py - previous.second
-                    val distance = kotlin.math.sqrt(dx * dx + dy * dy)
-                    if (distance >= spacingPx) {
-                        val segments = (distance / spacingPx).toInt().coerceIn(1, 24)
-                        for (step in 1..segments) {
-                            val fraction = (step * spacingPx / distance).coerceAtMost(1f)
-                            emit(previous.first + dx * fraction, previous.second + dy * fraction)
-                        }
-                        val consumed = (segments * spacingPx / distance).coerceAtMost(1f)
-                        lastPositions[id] = (previous.first + dx * consumed) to (previous.second + dy * consumed)
-                    }
-                }
+                val x = event.x
+                val y = event.y
+
+                val dx = (x - lastX) / w
+                val dy = (y - lastY) / h
+
+                lastX = x
+                lastY = y
+
+                onGesture(
+                    (x / w).coerceIn(0f, 1f),
+                    (y / h).coerceIn(0f, 1f),
+                    dx.coerceIn(-0.25f, 0.25f),
+                    dy.coerceIn(-0.25f, 0.25f),
+                    1
+                )
                 return true
             }
-            MotionEvent.ACTION_POINTER_UP -> {
-                lastPositions.remove(event.getPointerId(event.actionIndex))
+
+            MotionEvent.ACTION_UP -> {
+                onGesture(
+                    (event.x / w).coerceIn(0f, 1f),
+                    (event.y / h).coerceIn(0f, 1f),
+                    0f,
+                    0f,
+                    2
+                )
+                performClick()
                 return true
             }
-            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                lastPositions.clear()
+
+            MotionEvent.ACTION_CANCEL -> {
                 return true
             }
         }
+
+        return true
+    }
+
+    override fun performClick(): Boolean {
+        super.performClick()
         return true
     }
 }
@@ -313,6 +325,11 @@ private class FractalRenderer(private val onFailure: (String, Throwable?) -> Uni
     private val seeds = ArrayList<Seed>(12)
     private val pendingSeeds = ConcurrentLinkedQueue<SeedRequest>()
     private val pendingSeedCount = AtomicInteger(0)
+    @Volatile private var targetYaw = 0f
+    @Volatile private var targetPitch = 0f
+
+    private var cameraYaw = 0f
+    private var cameraPitch = 0f
     private data class SeedRequest(val x: Float, val y: Float)
     private val quad: FloatBuffer = ByteBuffer.allocateDirect(8 * 4).order(ByteOrder.nativeOrder()).asFloatBuffer().apply {
         put(floatArrayOf(-1f,-1f, 1f,-1f, -1f,1f, 1f,1f)); position(0)
@@ -366,6 +383,9 @@ private class FractalRenderer(private val onFailure: (String, Throwable?) -> Uni
             if (program == 0) return
         val t=(System.nanoTime()-startNs)/1_000_000_000f
         val a=if(audioReactive) FractalAudioBus.snapshot() else FractalAudioBus.Snapshot(0f,0f,0f,0f)
+
+        cameraYaw += (targetYaw - cameraYaw) * 0.055f
+        cameraPitch += (targetPitch - cameraPitch) * 0.055f
         // Process a bounded number of touch requests per frame.
         // This prevents a burst of movement events from monopolizing
         // the GL thread and creating sudden rendering stalls.
@@ -402,6 +422,13 @@ private class FractalRenderer(private val onFailure: (String, Throwable?) -> Uni
         uniform1f("uTime",t); uniform2f("uResolution",width.toFloat(),height.toFloat())
         uniform3f("uAudio",a.bass,a.mids,a.highs)
         uniform1f("uMood",mood.toFloat())
+        uniform4f(
+            "uCamera",
+            cameraYaw,
+            cameraPitch,
+            0f,
+            0f
+        )
         val packed=FloatArray(32)
         for (i in 0 until 8) packed[i*4+2] = -1f
         synchronized(seeds) {
@@ -449,9 +476,64 @@ private class FractalRenderer(private val onFailure: (String, Throwable?) -> Uni
         pendingSeedCount.decrementAndGet()
     }
 }
+
+    fun onGesture(
+        x: Float,
+        y: Float,
+        dx: Float,
+        dy: Float,
+        phase: Int
+    ) {
+        when (phase) {
+            0 -> {
+                enqueueSeed(x, y)
+
+                // A tap can unexpectedly alter the direction of travel.
+                // Other taps only create an environmental event.
+                val choice = Random.nextFloat()
+
+                if (choice < 0.22f) {
+                    targetYaw = (
+                        targetYaw +
+                        if (Random.nextBoolean()) 0.48f else -0.48f
+                    ).coerceIn(-1.15f, 1.15f)
+                } else if (choice < 0.38f) {
+                    targetPitch = (
+                        targetPitch +
+                        if (Random.nextBoolean()) 0.30f else -0.30f
+                    ).coerceIn(-0.68f, 0.68f)
+                }
+            }
+
+            1 -> {
+                // Smooth accumulated directional steering.
+                targetYaw = (targetYaw + dx * 2.25f)
+                    .coerceIn(-1.15f, 1.15f)
+
+                targetPitch = (targetPitch - dy * 1.85f)
+                    .coerceIn(-0.68f, 0.68f)
+            }
+
+            2 -> {
+                // Preserve the current heading after release.
+            }
+        }
+    }
+
     private fun uniform1f(n:String,v:Float)=GLES30.glUniform1f(GLES30.glGetUniformLocation(program,n),v)
     private fun uniform2f(n:String,a:Float,b:Float)=GLES30.glUniform2f(GLES30.glGetUniformLocation(program,n),a,b)
     private fun uniform3f(n:String,a:Float,b:Float,c:Float)=GLES30.glUniform3f(GLES30.glGetUniformLocation(program,n),a,b,c)
+
+    private fun uniform4f(
+        n: String,
+        a: Float,
+        b: Float,
+        c: Float,
+        d: Float
+    ) = GLES30.glUniform4f(
+        GLES30.glGetUniformLocation(program, n),
+        a, b, c, d
+    )
 
     private fun compile(type: Int, src: String, label: String): Int {
         val shader = GLES30.glCreateShader(type)
@@ -525,8 +607,12 @@ private class FractalRenderer(private val onFailure: (String, Throwable?) -> Uni
             precision highp float;
             precision highp int;
             in vec2 vUv; out vec4 fragColor;
-            uniform float uTime; uniform vec2 uResolution; uniform vec3 uAudio; uniform float uMood;
+            uniform float uTime;
+            uniform vec2 uResolution;
+            uniform vec3 uAudio;
+            uniform float uMood;
             uniform vec4 uSeeds[8];
+            uniform vec4 uCamera;
             const float PI=3.14159265359;
             vec2 rot(vec2 p,float a){float c=cos(a),s=sin(a);return mat2(c,-s,s,c)*p;}
             
@@ -1003,186 +1089,94 @@ float satelliteForm(
 
 
 
-                        void main() {
+                                    // Repeated 3D fractal structures create the illusion of an endless world.
+            // The camera physically travels through successive instances.
+            float journeyDE(
+                vec3 p,
+                int kind,
+                float phase,
+                out float trap
+            ) {
+                const float spacing = 5.8;
+
+                float cell = floor((p.z + spacing * 0.5) / spacing);
+                float localZ = mod(p.z + spacing * 0.5, spacing)
+                             - spacing * 0.5;
+
+                vec3 q = vec3(p.xy, localZ);
+
+                // Subtle organic variation between successive worlds.
+                q.xy += vec2(
+                    sin(cell * 1.71 + localZ * 0.65),
+                    cos(cell * 1.13 - localZ * 0.52)
+                ) * 0.11;
+
+                float fractal = miniBulbDE(
+                    q * 0.82,
+                    6.8,
+                    kind,
+                    phase + cell * 0.37,
+                    trap
+                ) / 0.82;
+
+                // A luminous gateway ring surrounding each successive structure.
+                float ringDistance = length(
+                    vec2(length(p.xy) - 1.72, localZ)
+                ) - 0.035;
+
+                if (ringDistance < fractal) {
+                    trap = min(trap, 0.12 + abs(ringDistance));
+                    return ringDistance;
+                }
+
+                return fractal;
+            }
+
+            vec3 journeyNormal(
+                vec3 p,
+                int kind,
+                float phase
+            ) {
+                float e = 0.0028;
+                vec3 k1 = vec3(1.0, -1.0, -1.0);
+                vec3 k2 = vec3(-1.0, -1.0, 1.0);
+                vec3 k3 = vec3(-1.0, 1.0, -1.0);
+                vec3 k4 = vec3(1.0, 1.0, 1.0);
+
+                float a, b, c, d;
+
+                journeyDE(p + k1 * e, kind, phase, a);
+                journeyDE(p + k2 * e, kind, phase, b);
+                journeyDE(p + k3 * e, kind, phase, c);
+                journeyDE(p + k4 * e, kind, phase, d);
+
+                return normalize(k1 * a + k2 * b + k3 * c + k4 * d);
+            }
+
+            void main() {
+    float t = uTime;
+
     vec2 uv = (vUv - 0.5) * vec2(
         uResolution.x / uResolution.y,
         1.0
     );
 
-    float t = uTime;
-
     float bassPulse = smoothstep(0.008, 0.22, uAudio.x);
     float midPulse = smoothstep(0.008, 0.20, uAudio.y);
     float highPulse = smoothstep(0.006, 0.18, uAudio.z);
 
-    float cycle = floor(t / 40.0);
-    float localTime = mod(t, 40.0);
-
-    int fromKind = (int(cycle) == 0)
-        ? 0
-        : luminousSpeciesForCycle(int(cycle));
-
-    int toKind = luminousSpeciesForCycle(int(cycle) + 1);
-
-    if (toKind == fromKind) {
-        toKind = (toKind + 1) % 4;
-    }
-
-    float fromSpecies = float(fromKind);
-    float toSpecies = float(toKind);
-
-    float morph = smoothstep(32.0, 40.0, localTime);
-    float activeSpecies = mix(fromSpecies, toSpecies, morph);
+    // Select a different fractal species as the journey progresses.
+    float cycle = floor(t / 34.0);
+    int kind = luminousSpeciesForCycle(int(cycle));
 
     float phase = fract(
         float(int(cycle) + 1) * 0.61803398875
     ) * 6.2831853;
 
-    // Gentle, non-accumulating travel.
-    float breathing =
-        1.0
-        + 0.018 * sin(t * 0.12)
-        + bassPulse * 0.045;
+    // Touch events bend the view in different ways.
+    // Their effects are temporary and naturally dissolve.
+    vec2 rayUV = uv;
 
-    float travelZoom =
-        1.0
-        + 0.035 * sin(t * 0.014)
-        + bassPulse * 0.018;
-
-    vec2 world = rot(
-        uv * travelZoom / breathing,
-        0.018 * sin(t * 0.025)
-        + 0.012 * sin(t * 0.017 + 1.4)
-    );
-
-    world += vec2(
-        t * 0.002,
-        t * 0.003
-    );
-
-    // Low-cost organic domain warp.
-    vec2 warped = world + vec2(
-        sin(world.y * 2.2 + t * 0.024),
-        cos(world.x * 2.0 - t * 0.020)
-    ) * 0.035;
-
-    // Main mathematical surface.
-    float mandelAxis;
-    float mandelCircle;
-
-    float mandel = mandelbrotField(
-        warped * 1.48 + vec2(-0.34, 0.0),
-        mandelAxis,
-        mandelCircle
-    );
-
-    float juliaAxis;
-    float juliaCircle;
-
-    float julia = livingJuliaField(
-        warped * 1.72,
-        phase + t * 0.018,
-        activeSpecies,
-        juliaAxis,
-        juliaCircle
-    );
-
-    float mandelGlow =
-        exp(-mandelAxis * 19.0) * 0.75
-        + exp(-mandelCircle * 13.0) * 0.40;
-
-    float juliaGlow =
-        exp(-juliaAxis * 18.0) * 0.80
-        + exp(-juliaCircle * 15.0) * 0.45;
-
-    float combinedGlow = clamp(
-        mandelGlow * 0.62
-        + juliaGlow * 0.72,
-        0.0,
-        1.8
-    );
-
-    // A colorful mathematical spectrum, not a single blue palette.
-    float colorCoordinate =
-        mandel * 0.43
-        + julia * 0.37
-        + combinedGlow * 0.22
-        + phase * 0.045
-        + midPulse * 0.075;
-vec3 coreColor = realmSpectrum(
-        colorCoordinate,
-        activeSpecies
-    );
-
-    vec3 filamentColor = realmSpectrum(
-        colorCoordinate + 0.29 + highPulse * 0.06,
-        activeSpecies + 1.0
-    );
-
-    vec3 col = vec3(0.003, 0.006, 0.018);
-
-    // Main Julia/Mandelbrot luminous structure.
-    col += coreColor * combinedGlow * 0.43;
-
-    col += filamentColor
-        * pow(clamp(combinedGlow, 0.0, 1.0), 2.0)
-        * 0.20;
-
-    // Soft internal contour detail.
-    float contour = exp(
-        -abs(fract(mandel * 7.0) - 0.5) * 13.0
-    );
-
-    col += realmSpectrum(
-        colorCoordinate + 0.48,
-        activeSpecies + 2.0
-    ) * contour * 0.045;
-
-    // Hundreds of tiny moving procedural dust points.
-    float dustNear = dustLayer(
-        world + vec2(t * 0.004, -t * 0.006),
-        t,
-        30.0
-    );
-
-    float dustFar = dustLayer(
-        world * 0.63 + vec2(-t * 0.002, t * 0.003),
-        t * 0.7,
-        17.0
-    );
-
-    vec3 dustColor = realmSpectrum(
-        0.20 + phase * 0.07 + highPulse * 0.10,
-        activeSpecies + 1.0
-    );
-
-    col += dustColor * dustNear * 0.15;
-    col += dustColor * dustFar * 0.09;
-
-    // Subtle breathing sacred-geometry accent.
-    float radial = length(world);
-
-    float sacredRing = exp(
-        -abs(radial - (
-            0.76 + 0.025 * sin(t * 0.07)
-        )) * 35.0
-    );
-
-    col += realmSpectrum(
-        0.55 + phase * 0.04,
-        activeSpecies + 2.0
-    ) * sacredRing * 0.035;
-
-    // Audio remains restrained and atmospheric.
-    col *= 1.0 + bassPulse * 0.085;
-
-    col += vec3(0.035, 0.018, 0.050)
-        * midPulse * 0.085;
-
-    col += vec3(0.045, 0.035, 0.060)
-        * highPulse * 0.055;
-
-    // Touch-created satellites.
     for (int i = 0; i < 8; i++) {
         vec4 s = uSeeds[i];
 
@@ -1191,98 +1185,309 @@ vec3 coreColor = realmSpectrum(
         }
 
         float age = s.z;
+        float fade = 1.0 - smoothstep(5.5, 8.5, age);
 
-        float merge = smoothstep(0.8, 7.8, age);
-        float fade = 1.0 - smoothstep(6.0, 8.5, age);
-        float growth = smoothstep(0.0, 0.9, age);
-
-        vec2 start = vec2(s.x, 1.0 - s.y);
-        vec2 radialTouch = start - vec2(0.5);
-
-        vec2 tangent = vec2(
-            -radialTouch.y,
-            radialTouch.x
-        );
-
-        vec2 center = mix(
-            start,
-            vec2(0.5),
-            merge
-        );
-
-        center += tangent * 0.12 * sin(PI * merge);
-
-        center += vec2(
-            sin(age * 0.65 + s.w * 6.28),
-            cos(age * 0.58 + s.w * 4.0)
-        ) * 0.008 * (1.0 - merge);
-
-        float radius =
-            (0.018 + 0.034 * growth)
-            * (1.0 - 0.25 * merge)
-            * fade;
-
-        vec2 local = (
-            vUv - center
+        vec2 center = (
+            vec2(s.x, 1.0 - s.y) - 0.5
         ) * vec2(
             uResolution.x / uResolution.y,
             1.0
-        ) / max(radius, 0.001);
+        );
 
-        float localR2 = dot(local, local);
+        vec2 delta = rayUV - center;
+        float influence = exp(-dot(delta, delta) * 13.0) * fade;
 
-        if (localR2 < 2.0 && fade > 0.001) {
-            float variant = fract(s.w * 13.37);
-            float hue = fract(s.w * 7.31);
+        float eventKind = floor(s.w * 4.0);
 
-            float kind = floor(s.w * 4.0);
-
-            float spin =
-                age * (0.10 + variant * 0.12)
-                + s.w * 6.2831853;
-
-            vec2 creatureUV = rot(local, spin);
-
-            float creature = satelliteForm(
-                creatureUV * 1.12,
-                s.w * 6.2831853 + age * 0.14,
-                kind
-            );
-
-            vec3 creatureColor = realmSpectrum(
-                hue + creature * 0.22 + age * 0.025,
-                kind + 1.0
-            );
-
-            float glow = exp(-localR2 * 1.65);
-
-            float pulse =
-                0.96
-                + 0.035 * sin(age * 0.75 + s.w * 12.0)
-                + bassPulse * 0.02;
-
-            col += creatureColor
-                * creature
-                * fade
-                * 0.43
-                * pulse;
-
-            col += creatureColor
-                * glow
-                * fade
-                * 0.045;
+        if (eventKind < 1.0) {
+            // Organic rotational portal disturbance.
+            rayUV += vec2(-delta.y, delta.x)
+                * influence
+                * 0.24
+                * sin(age * 1.4);
+        } else if (eventKind < 2.0) {
+            // Attraction toward the touched location.
+            rayUV -= delta * influence * 0.20;
+        } else if (eventKind < 3.0) {
+            // Expanding radial wave.
+            rayUV += normalize(delta + vec2(0.0001))
+                * influence
+                * 0.12
+                * sin(age * 2.0);
+        } else {
+            // Chaotic sideways displacement.
+            rayUV += vec2(
+                sin(delta.y * 9.0 + age * 2.0),
+                cos(delta.x * 8.0 - age * 1.7)
+            ) * influence * 0.055;
         }
     }
 
-    // Soft vignette.
+    // Camera ray with genuine yaw and pitch.
+    vec3 rd = normalize(vec3(
+        rayUV.x * 1.08,
+        rayUV.y * 1.08,
+        1.32
+    ));
+
+    float cy = cos(uCamera.x);
+    float sy = sin(uCamera.x);
+
+    rd.xz = mat2(cy, -sy, sy, cy) * rd.xz;
+
+    float cp = cos(uCamera.y);
+    float sp = sin(uCamera.y);
+
+    rd.yz = mat2(cp, -sp, sp, cp) * rd.yz;
+    rd = normalize(rd);
+
+    // Continuous forward flight. Bass gently affects speed.
+    float flightSpeed = 0.72 + bassPulse * 0.075;
+
+    vec3 ro = vec3(
+        sin(t * 0.105) * 0.22 + sin(uCamera.x) * 0.20,
+        cos(t * 0.087) * 0.16 + sin(uCamera.y) * 0.15,
+        -2.9 + t * flightSpeed
+    );
+
+    // Bounded mobile raymarch.
+    float travel = 0.0;
+    float hit = 0.0;
+    float trap = 10.0;
+    float accumulatedGlow = 0.0;
+
+    vec3 hitPoint = ro;
+
+    for (int i = 0; i < 38; i++) {
+        vec3 p = ro + rd * travel;
+
+        float localTrap = 10.0;
+        float distanceField = journeyDE(
+            p,
+            kind,
+            phase,
+            localTrap
+        );
+
+        trap = min(trap, localTrap);
+
+        accumulatedGlow += exp(
+            -abs(distanceField) * 7.0
+        ) * 0.0025;
+
+        if (abs(distanceField) < 0.0028) {
+            hit = 1.0;
+            hitPoint = p;
+            break;
+        }
+
+        travel += clamp(
+            abs(distanceField) * 0.78,
+            0.012,
+            0.42
+        );
+
+        if (travel > 19.0) {
+            break;
+        }
+    }
+
+    // Atmospheric deep-space background.
+    vec3 sky = vec3(0.003, 0.006, 0.018);
+
+    float starsNear = dustLayer(
+        uv * 1.15 + vec2(t * 0.014, -t * 0.008),
+        t,
+        43.0
+    );
+
+    float starsFar = dustLayer(
+        uv * 0.62 + vec2(-t * 0.005, t * 0.003),
+        t * 0.55,
+        22.0
+    );
+
+    sky += vec3(0.24, 0.42, 0.76) * starsNear * 0.18;
+    sky += vec3(0.65, 0.30, 0.78) * starsFar * 0.12;
+
+    // Very subtle colored nebula atmosphere.
+    float nebula = exp(
+        -dot(uv + vec2(
+            sin(t * 0.035) * 0.18,
+            cos(t * 0.027) * 0.14
+        ), uv + vec2(
+            sin(t * 0.035) * 0.18,
+            cos(t * 0.027) * 0.14
+        )) * 2.2
+    );
+
+    sky += realmSpectrum(
+        0.18 + phase * 0.05,
+        float(kind)
+    ) * nebula * 0.045;
+
+    vec3 col = sky;
+
+    if (hit > 0.5) {
+        vec3 normal = journeyNormal(
+            hitPoint,
+            kind,
+            phase
+        );
+
+        vec3 lightDirection = normalize(
+            vec3(-0.42, 0.72, -0.55)
+        );
+
+        float diffuse = max(
+            dot(normal, lightDirection),
+            0.0
+        );
+
+        float rim = pow(
+            1.0 - max(dot(normal, -rd), 0.0),
+            2.3
+        );
+
+        float surfaceCoordinate =
+            trap * 2.7
+            + travel * 0.075
+            + phase * 0.06
+            + midPulse * 0.07;
+
+        vec3 surfaceColor = miniSpeciesPalette(
+            surfaceCoordinate,
+            kind,
+            phase
+        );
+
+        vec3 secondaryColor = realmSpectrum(
+            surfaceCoordinate + 0.31 + highPulse * 0.06,
+            float(kind) + 1.0
+        );
+
+        float lighting = 0.25 + diffuse * 0.78;
+
+        col = surfaceColor * lighting;
+        col += secondaryColor * rim * 0.38;
+
+        // Soft volumetric light around the fractal surface.
+        col += secondaryColor * accumulatedGlow * 1.8;
+
+        // Distance fog preserves the sense of depth.
+        float fog = exp(-travel * 0.045);
+        col = mix(sky, col, fog);
+    } else {
+        col += realmSpectrum(
+            0.34 + phase * 0.04,
+            float(kind)
+        ) * accumulatedGlow * 0.65;
+    }
+
+    // Randomized touch-created environmental events.
+    for (int i = 0; i < 8; i++) {
+        vec4 s = uSeeds[i];
+
+        if (s.z < 0.0 || s.z > 8.5) {
+            continue;
+        }
+
+        float age = s.z;
+        float fade = 1.0 - smoothstep(5.5, 8.5, age);
+
+        vec2 center = (
+            vec2(s.x, 1.0 - s.y) - 0.5
+        ) * vec2(
+            uResolution.x / uResolution.y,
+            1.0
+        );
+
+        vec2 delta = uv - center;
+        float radius = length(delta);
+        float eventKind = floor(s.w * 4.0);
+
+        vec3 eventColor = realmSpectrum(
+            s.w * 2.3 + age * 0.035 + phase,
+            eventKind + 1.0
+        );
+
+        if (eventKind < 1.0) {
+            float organicRadius =
+                0.30
+                + 0.075 * sin(
+                    atan(delta.y, delta.x) * 5.0
+                    + age * 1.2
+                    + s.w * 12.0
+                );
+
+            float portal = exp(
+                -abs(radius - organicRadius) * 24.0
+            );
+
+            col += eventColor * portal * fade * 0.34;
+
+        } else if (eventKind < 2.0) {
+            float burst = dustLayer(
+                delta * 3.0 + vec2(age * 0.12, -age * 0.16),
+                age * 1.8,
+                19.0
+            );
+
+            float expansion = smoothstep(
+                0.04,
+                0.42,
+                age
+            );
+
+            col += eventColor
+                * burst
+                * expansion
+                * fade
+                * 0.55;
+
+        } else if (eventKind < 3.0) {
+            float waveRadius = 0.08 + age * 0.10;
+
+            float wave = exp(
+                -abs(radius - waveRadius) * 30.0
+            );
+
+            col += eventColor * wave * fade * 0.28;
+
+        } else {
+            float bloom = exp(
+                -radius * radius * 8.0
+            );
+            float breathing = 0.8
+                + 0.2 * sin(age * 1.6 + s.w * 9.0);
+
+            col += eventColor
+                * bloom
+                * breathing
+                * fade
+                * 0.25;
+        }
+    }
+
+    // Music remains atmospheric, never strobing.
+    col *= 1.0 + bassPulse * 0.065;
+    col += realmSpectrum(
+        0.55 + phase * 0.03,
+        float(kind) + 2.0
+    ) * midPulse * 0.025;
+
+    col += vec3(0.05, 0.04, 0.08)
+        * highPulse * 0.035;
+
+    // Gentle vignette and display response.
     float vignette = 1.0 - smoothstep(
-        0.38,
-        1.05,
+        0.48,
+        1.25,
         length(uv)
     );
 
-    col *= 0.74 + 0.26 * vignette;
-// Gentle display response.
+    col *= 0.78 + 0.22 * vignette;
+
     col = pow(
         max(col, vec3(0.0)),
         vec3(0.90)
