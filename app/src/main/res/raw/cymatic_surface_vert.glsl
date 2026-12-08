@@ -1,41 +1,62 @@
 #version 300 es
 precision highp float;
 
-layout(location = 0) in vec2 aGrid;
+layout(location = 0) in vec2 aPosition;
 
 uniform float uTime;
 uniform vec3 uAudio;
 uniform vec2 uCamera;
-uniform float uQuality;
+uniform float uMood;
 
-out float vWave;
-out float vRidge;
 out vec2 vUv;
+out float vHeight;
+out float vWave;
 
 void main() {
-    float t = uTime * 0.24;
+    vec2 p = aPosition;
+    float radius = length(p);
+    float angle = atan(p.y, p.x);
+
     float bass = clamp(uAudio.x, 0.0, 1.0);
     float mids = clamp(uAudio.y, 0.0, 1.0);
     float highs = clamp(uAudio.z, 0.0, 1.0);
 
-    float r = length(aGrid);
-    float a = atan(aGrid.y, aGrid.x);
+    float slowTime = uTime * 0.22;
+    float breathing = sin(slowTime) * 0.5 + 0.5;
 
-    float broad = sin(r * 8.0 - t + bass * 0.7) * (0.035 + bass * 0.045);
-    float cymatic = cos(r * 17.0 - t * 0.72 + sin(a * 6.0) * 0.8);
-    cymatic *= 0.012 + mids * 0.018;
+    float waveA = sin(radius * 15.0 - slowTime * 1.2);
+    float waveB = sin(angle * 8.0 + radius * 7.0 + slowTime * 0.55);
+    float waveC = cos(p.x * 9.0 - p.y * 6.0 + slowTime * 0.7);
 
-    float petals = sin(a * 12.0 + r * 5.0 - t * 0.5);
-    petals *= (0.004 + highs * 0.008) * clamp(uQuality, 0.55, 1.0);
+    float audioInfluence =
+        bass * 0.16 + mids * 0.07 + highs * 0.025;
 
-    float z = broad + cymatic + petals;
-    vWave = z * 18.0;
-    vRidge = 0.5 + 0.5 * cymatic / 0.03;
-    vUv = aGrid * 0.5 + 0.5;
+    float displacement =
+        waveA * (0.018 + audioInfluence) +
+        waveB * (0.012 + mids * 0.025) +
+        waveC * 0.008;
 
-    float x = aGrid.x * 0.98;
-    float y = aGrid.y * 0.40 - 0.43 + z * 1.3;
-    y += uCamera.y * 0.015;
+    displacement *= 0.65 + breathing * 0.35;
+    displacement *= 1.0 - smoothstep(0.65, 1.45, radius);
 
-    gl_Position = vec4(x, y, 0.18, 1.0);
+    float height = displacement;
+
+    vec2 cameraShift = vec2(
+        uCamera.x * 0.035,
+        uCamera.y * 0.025
+    );
+
+    vec2 moved = p + cameraShift;
+    float perspective = 1.0 + radius * 0.08;
+
+    gl_Position = vec4(
+        moved.x / perspective,
+        moved.y / perspective + height,
+        height * 0.25,
+        1.0
+    );
+
+    vUv = aPosition * 0.5 + 0.5;
+    vHeight = height;
+    vWave = waveA * 0.5 + 0.5;
 }
