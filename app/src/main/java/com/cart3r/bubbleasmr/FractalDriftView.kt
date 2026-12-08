@@ -1839,48 +1839,9 @@ sky += realmSpectrum(phase + time * 0.012, float(kind) + 1.0)
                 * 0.24
                 * sin(age * 1.4);
         } else if (eventKind < 2.0) {
-            // Six soft particles bloom outward, then gently drift inward.
-            // Their positions are deterministic from the touch seed.
-            float expansion = smoothstep(0.0, 0.65, age);
-            float absorption = 1.0 - 0.38 * smoothstep(1.0, 3.2, age);
-            float spread = (0.035 + 0.18 * expansion) * absorption;
-
-            for (int particle = 0; particle < 6; particle++) {
-                float fi = float(particle);
-
-                float randomValue = hash21(
-                    vec2(
-                        fi + s.x * 17.0,
-                        s.y * 31.0 + s.w
-                    )
-                );
-
-                float angle =
-                    fi * 2.399963
-                    + s.w * 6.28318
-                    + age * (0.42 + randomValue * 0.28);
-
-                float particleDistance =
-                    spread * (0.72 + randomValue * 0.55);
-
-                vec2 particlePosition = center
-                    + vec2(cos(angle), sin(angle)) * particleDistance;
-float particleRadius = 0.010 + randomValue * 0.012;
-                vec2 particleDelta = uv - particlePosition;
-                float particleD2 = dot(particleDelta, particleDelta);
-
-                float core = exp(
-                    -particleD2 / (particleRadius * particleRadius * 2.0)
-                );
-
-                float halo = exp(
-                    -particleD2 / (particleRadius * particleRadius * 15.0)
-                );
-
-                col += eventColor
-                    * (core * 0.42 + halo * 0.12)
-                    * fade;
-            }
+            // Particle bloom is drawn in the second event pass,
+            // after col and eventColor have been declared.
+            // No ray distortion is needed for this event.
         } else if (eventKind < 3.0) {
             // Expanding radial wave.
             rayUV += normalize(delta + vec2(0.0001))
@@ -1966,23 +1927,56 @@ float particleRadius = 0.010 + randomValue * 0.012;
             col += eventColor * portal * fade * 0.20;
 
         } else if (eventKind < 2.0) {
-            float burst = dustLayer(
-                delta * 3.0 + vec2(age * 0.12, -age * 0.16),
-                age * 1.8,
-                19.0
-            );
+            // Six soft particles bloom outward, rotate gently,
+            // then contract toward their point of origin.
+            float expansion = smoothstep(0.0, 0.65, age);
+            float absorption =
+                1.0 - 0.38 * smoothstep(1.0, 3.2, age);
 
-            float expansion = smoothstep(
-                0.04,
-                0.42,
-                age
-            );
+            float spread =
+                (0.035 + 0.18 * expansion) * absorption;
 
-            col += eventColor
-                * burst
-                * expansion
-                * fade
-                * 0.30;
+            for (int particle = 0; particle < 6; particle++) {
+                float fi = float(particle);
+
+                float randomValue = hash21(
+                    vec2(
+                        fi + s.x * 17.0,
+                        s.y * 31.0 + s.w
+                    )
+                );
+
+                float angle =
+                    fi * 2.399963
+                    + s.w * 6.28318
+                    + age * (0.42 + randomValue * 0.28);
+
+                float particleDistance =
+                    spread * (0.72 + randomValue * 0.55);
+
+                vec2 particlePosition = center
+                    + vec2(cos(angle), sin(angle))
+                    * particleDistance;
+
+                float particleRadius = 0.010 + randomValue * 0.012;
+
+                vec2 particleDelta = uv - particlePosition;
+                float particleD2 = dot(particleDelta, particleDelta);
+
+                float core = exp(
+                    -particleD2
+                    / (particleRadius * particleRadius * 2.0)
+                );
+
+                float halo = exp(
+                    -particleD2
+                    / (particleRadius * particleRadius * 15.0)
+                );
+
+                col += eventColor
+                    * (core * 0.42 + halo * 0.12)
+                    * fade;
+            }
 
         } else if (eventKind < 3.0) {
             // Kind 2: real 3D fractal creation handled by journeyDE via uCreation
