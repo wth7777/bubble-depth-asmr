@@ -28,6 +28,7 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.FloatBuffer
 import java.util.concurrent.ConcurrentLinkedQueue
+import java.util.concurrent.atomic.AtomicInteger
 import javax.microedition.khronos.opengles.GL10
 import kotlin.random.Random
 
@@ -311,6 +312,7 @@ private class FractalRenderer(private val onFailure: (String, Throwable?) -> Uni
     private var height = 1
     private val seeds = ArrayList<Seed>(12)
     private val pendingSeeds = ConcurrentLinkedQueue<SeedRequest>()
+    private val pendingSeedCount = AtomicInteger(0)
     private data class SeedRequest(val x: Float, val y: Float)
     private val quad: FloatBuffer = ByteBuffer.allocateDirect(8 * 4).order(ByteOrder.nativeOrder()).asFloatBuffer().apply {
         put(floatArrayOf(-1f,-1f, 1f,-1f, -1f,1f, 1f,1f)); position(0)
@@ -364,12 +366,31 @@ private class FractalRenderer(private val onFailure: (String, Throwable?) -> Uni
             if (program == 0) return
         val t=(System.nanoTime()-startNs)/1_000_000_000f
         val a=if(audioReactive) FractalAudioBus.snapshot() else FractalAudioBus.Snapshot(0f,0f,0f,0f)
-        while (true) {
+        // Process a bounded number of touch requests per frame.
+        // This prevents a burst of movement events from monopolizing
+        // the GL thread and creating sudden rendering stalls.
+        var drainedThisFrame = 0
+
+        while (drainedThisFrame < 3) {
             val request = pendingSeeds.poll() ?: break
+            pendingSeedCount.decrementAndGet()
+
             synchronized(seeds) {
-                if (seeds.size >= 8) seeds.removeAt(0)
-                seeds.add(Seed(request.x, request.y, t, Random.nextFloat()))
+                if (seeds.size >= 6) {
+                    seeds.removeAt(0)
+                }
+
+                seeds.add(
+                    Seed(
+                        request.x,
+                        request.y,
+                        t,
+                        Random.nextFloat()
+                    )
+                )
             }
+
+            drainedThisFrame++
         }
         synchronized(seeds) { seeds.removeAll { t-it.born > 8.5f } }
         GLES30.glUseProgram(program)
@@ -404,8 +425,30 @@ private class FractalRenderer(private val onFailure: (String, Throwable?) -> Uni
         }
     }
     fun enqueueSeed(x: Float, y: Float) {
-        pendingSeeds.offer(SeedRequest(x.coerceIn(0f, 1f), y.coerceIn(0f, 1f)))
+    // Keep no more than 18 requests waiting for the GL thread.
+    // Dropping excess requests is preferable to allowing an
+    // unbounded queue during fast finger movement.
+    while (true) {
+        val current = pendingSeedCount.get()
+
+        if (current >= 18) {
+            return
+        }
+
+        if (pendingSeedCount.compareAndSet(current, current + 1)) {
+            break
+        }
     }
+
+    val request = SeedRequest(
+        x.coerceIn(0f, 1f),
+        y.coerceIn(0f, 1f)
+    )
+
+    if (!pendingSeeds.offer(request)) {
+        pendingSeedCount.decrementAndGet()
+    }
+}
     private fun uniform1f(n:String,v:Float)=GLES30.glUniform1f(GLES30.glGetUniformLocation(program,n),v)
     private fun uniform2f(n:String,a:Float,b:Float)=GLES30.glUniform2f(GLES30.glGetUniformLocation(program,n),a,b)
     private fun uniform3f(n:String,a:Float,b:Float,c:Float)=GLES30.glUniform3f(GLES30.glGetUniformLocation(program,n),a,b,c)
@@ -601,12 +644,21 @@ private class FractalRenderer(private val onFailure: (String, Throwable?) -> Uni
                 return bulb;
             }
             vec3 miniNormal(vec3 p,float power,int kind,float phase){
-                float e=0.0022; float a; float b; float c; float d; float f; float g;
-                float nx=miniBulbDE(p+vec3(e,0,0),power,kind,phase,a)-miniBulbDE(p-vec3(e,0,0),power,kind,phase,b);
-                float ny=miniBulbDE(p+vec3(0,e,0),power,kind,phase,c)-miniBulbDE(p-vec3(0,e,0),power,kind,phase,d);
-                float nz=miniBulbDE(p+vec3(0,0,e),power,kind,phase,f)-miniBulbDE(p-vec3(0,0,e),power,kind,phase,g);
-                return normalize(vec3(nx,ny,nz));
-            }
+    float e=0.0022;
+
+    vec3 k1=vec3(1.0,-1.0,-1.0);
+    vec3 k2=vec3(-1.0,-1.0,1.0);
+    vec3 k3=vec3(-1.0,1.0,-1.0);
+    vec3 k4=vec3(1.0,1.0,1.0);
+
+    float t1,t2,t3,t4;
+
+    float d1=miniBulbDE(p+k1*e,power,kind,phase,t1);
+    float d2=miniBulbDE(p+k2*e,power,kind,phase,t2);
+    float d3=miniBulbDE(p+k3*e,power,kind,phase,t3);
+    float d4=miniBulbDE(p+k4*e,power,kind,phase,t4);
+return normalize(k1*d1+k2*d2+k3*d3+k4*d4);
+}
             vec3 miniSpeciesPalette(float x,int kind,float hue){
                 vec3 a; vec3 b; vec3 c;
                 if(kind==0){ a=vec3(0.025,0.10,0.20); b=vec3(0.12,0.76,0.78); c=vec3(0.48,0.28,0.92); }
@@ -685,62 +737,185 @@ private class FractalRenderer(private val onFailure: (String, Throwable?) -> Uni
                     col+=palette(detail+0.3)*rim*(0.42+highPulse*0.82);
                     col+=vec3(0.20,0.42,0.62)*pow(max(dot(reflect(-light,n),-rd),0.0),18.0)*0.35;
                 }
-                // Localized 3D mini-Mandelbulbs: each touch raymarch is evaluated only
-                // inside its small screen-space footprint, not at every main-scene step.
+                // Localized touch-generated fractal organisms.
+                // Each seed gets its own species, shape variation, color,
+                // rotation personality, and evolving motion.
                 for(int i=0;i<8;i++){
+
                     vec4 s=uSeeds[i];
+
                     if(s.z<0.0||s.z>8.5) continue;
+
                     float age=s.z;
+
                     float merge=smoothstep(0.8,7.8,age);
-                    vec2 start=vec2(s.x,1.0-s.y); // Android top-left coordinates -> GL bottom-left UV.
+
+                    vec2 start=vec2(s.x,1.0-s.y);
                     vec2 radial=start-vec2(0.5);
                     vec2 tangent=vec2(-radial.y,radial.x);
-                    vec2 center=mix(start,vec2(0.5),merge)+tangent*(0.16*sin(PI*merge));
-                    center+=vec2(sin(age*1.2+s.w*6.28),cos(age*1.1+s.w*4.0))*0.010*(1.0-merge);
+
+                    vec2 center=mix(start,vec2(0.5),merge)
+                               +tangent*(0.16*sin(PI*merge));
+
+                    center+=vec2(
+                        sin(age*1.2+s.w*6.28),
+                        cos(age*1.1+s.w*4.0)
+                    )*0.010*(1.0-merge);
+
                     float growth=smoothstep(0.0,0.78,age);
                     float fade=1.0-smoothstep(6.1,8.5,age);
-                    float radius=(0.018+0.032*growth)*(1.0-0.30*merge)*fade;
-                    vec2 local=(vUv-center)*vec2(uResolution.x/uResolution.y,1.0)/max(radius,0.001);
+
+                    float radius=(0.018+0.032*growth)
+                                 *(1.0-0.30*merge)*fade;
+
+                    vec2 local=(vUv-center)
+                              *vec2(uResolution.x/uResolution.y,1.0)
+                              /max(radius,0.001);
+
                     float localR2=dot(local,local);
+
                     if(localR2<2.15 && fade>0.001){
+
+                        // Four distinct base mathematical species.
                         int miniFractalSpecies=int(floor(s.w*4.0));
-                        float miniHue=fract(s.w*4.0);
-                        float miniPower=5.4+miniHue*2.15;
-                        vec3 miniRo=vec3(local*1.20,3.35);
-                        vec3 miniRd=normalize(vec3(local*0.78,-1.8));
-                        float miniTravel=0.0; float miniD=0.0; float orbitTrap=10.0;
-                        bool miniHit=false; vec3 miniPoint=miniRo;
-                        // Keep the rotated sample in the enclosing mini-fractal scope:
-                        // it is needed after the march to calculate the surface normal.
+
+                        // Independent procedural variation for every touch.
+                        float miniVariant=fract(s.w*13.37);
+                        float miniHue=fract(s.w*7.31);
+
+                        // Vary the exponent over a wider range to create
+                        // noticeably different silhouettes and branching.
+                        float miniPower=
+                            5.0+miniVariant*3.0
+                            +0.16*sin(age*0.9+s.w*19.0);
+
+                        float miniPhase=
+                            s.w*6.2831853+miniVariant*1.7;
+
+                        vec3 miniRo=vec3(
+                            local*(1.10+0.16*miniVariant),
+                            3.35
+                        );
+
+                        vec3 miniRd=normalize(vec3(
+                            local*(0.68+0.18*miniVariant),
+                            -1.8
+                        ));
+
+                        float miniTravel=0.0;
+                        float miniD=0.0;
+                        float orbitTrap=10.0;
+
+                        bool miniHit=false;
+                        vec3 miniPoint=miniRo;
                         vec3 miniRotPoint=miniRo;
-                        float miniSpin=age*0.48+s.w*6.2831853;
-                        for(int j=0;j<30;j++){
+
+                        // Individual rotation speed and axis personality.
+                        float miniSpin=
+                            age*(0.28+miniVariant*0.62)
+                            +s.w*6.2831853;
+
+                        float secondarySpin=
+                            miniSpin*(0.43+miniVariant*0.25)
+                            +0.17*sin(age*0.31+s.w);
+
+                        float tertiarySpin=
+                            miniSpin*(0.27+miniVariant*0.30);
+
+                        // Slightly lower iteration ceiling to protect the GPU.
+                        for(int j=0;j<26;j++){
+
                             miniPoint=miniRo+miniRd*miniTravel;
                             miniRotPoint=miniPoint;
+
                             miniRotPoint.xz=rot(miniRotPoint.xz,miniSpin);
-                            miniRotPoint.xy=rot(miniRotPoint.xy,miniSpin*0.61+0.17*sin(age*0.31));
-                            miniRotPoint.yz=rot(miniRotPoint.yz,miniSpin*0.37);
-                            miniD=miniBulbDE(miniRotPoint,miniPower,miniFractalSpecies,s.w,orbitTrap);
-                            if(miniD<0.0018){miniHit=true;break;}
-                            miniTravel+=max(miniD*0.68,0.0035);
-                            if(miniTravel>5.0)break;
+                            miniRotPoint.xy=rot(miniRotPoint.xy,secondarySpin);
+                            miniRotPoint.yz=rot(miniRotPoint.yz,tertiarySpin);
+
+                            miniD=miniBulbDE(
+                                miniRotPoint,
+                                miniPower,
+                                miniFractalSpecies,
+                                miniPhase,
+                                orbitTrap
+                            );
+
+                            if(miniD<0.0018){
+                                miniHit=true;
+                                break;
+                            }
+
+                            miniTravel+=max(miniD*0.70,0.0040);
+
+                            if(miniTravel>5.0) break;
                         }
+
                         if(miniHit){
-                            vec3 miniN=miniNormal(miniRotPoint,miniPower,miniFractalSpecies,s.w);
-                            miniN.yz=rot(miniN.yz,-miniSpin*0.37);
-                            miniN.xy=rot(miniN.xy,-miniSpin*0.61-0.17*sin(age*0.31));
+
+                            vec3 miniN=miniNormal(
+                                miniRotPoint,
+                                miniPower,
+                                miniFractalSpecies,
+                                miniPhase
+                            );
+
+                            // Undo the three domain rotations for lighting.
+                            miniN.yz=rot(miniN.yz,-tertiarySpin);
+                            miniN.xy=rot(miniN.xy,-secondarySpin);
                             miniN.xz=rot(miniN.xz,-miniSpin);
+
                             vec3 miniLight=normalize(vec3(-0.48,0.72,0.62));
+
                             float miniDiff=max(dot(miniN,miniLight),0.0);
-                            float miniRim=pow(1.0-max(dot(miniN,-miniRd),0.0),2.2);
-                            float orbitColor=orbitTrap*4.1+miniHue*2.35+age*0.035;
-                            vec3 miniColor=miniSpeciesPalette(orbitColor,miniFractalSpecies,miniHue)*(0.30+0.78*miniDiff);
-                            miniColor=mix(miniColor,miniColor.bgr,0.22+0.18*sin(s.w*12.0));
-                            miniColor+=miniSpeciesPalette(orbitColor+0.23,miniFractalSpecies,miniHue)*miniRim*0.34;
-                            col+=miniColor*fade*0.88;
+
+                            float miniRim=pow(
+                                1.0-max(dot(miniN,-miniRd),0.0),
+                                2.2
+                            );
+// Orbit-trap coloring plus a separate per-creature hue.
+                            float orbitColor=
+                                orbitTrap*4.1
+                                +miniHue*2.35
+                                +age*0.035;
+
+                            vec3 miniColor=
+                                miniSpeciesPalette(
+                                    orbitColor,
+                                    miniFractalSpecies,
+                                    miniHue
+                                )*(0.30+0.78*miniDiff);
+
+                            miniColor=mix(
+                                miniColor,
+                                miniColor.bgr,
+                                0.22+0.18*sin(s.w*12.0)
+                            );
+
+                            miniColor+=
+                                miniSpeciesPalette(
+                                    orbitColor+0.23,
+                                    miniFractalSpecies,
+                                    miniHue
+                                )*miniRim*0.34;
+
+                            // Gentle individual breathing/pulsing.
+                            float creaturePulse=
+                                0.94+0.06*sin(age*(1.4+miniVariant)+s.w*20.0);
+
+                            col+=miniColor*fade*0.88*creaturePulse;
                         }
+
+                        // Retain a subtle localized glow even while the surface
+                        // is not visible at a particular pixel.
                         float halo=exp(-localR2*2.0)*0.032*fade;
-                        col+=vec3(0.12,0.43,0.68)*halo*(0.65+highPulse*0.6);
+
+                        vec3 haloColor=mix(
+                            vec3(0.12,0.43,0.68),
+                            vec3(0.52,0.24,0.85),
+                            miniHue
+                        );
+
+                        col+=haloColor*halo*(0.65+highPulse*0.6);
                     }
                 }
                 col+=vec3(0.025,0.075,0.12)*highPulse*0.08;
