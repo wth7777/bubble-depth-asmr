@@ -729,6 +729,62 @@ return normalize(k1*d1+k2*d2+k3*d3+k4*d4);
 
     return clamp(glow,0.0,2.0);
 }
+            float juliaOrbit(vec2 p, float phase, float species) {
+    float angle = species * 1.5707963 + phase * 0.11;
+
+    vec2 c = vec2(
+        -0.18 + 0.09 * cos(angle),
+         0.66 + 0.08 * sin(angle)
+    );
+
+    vec2 z = p * 0.82;
+
+    float orbitTrap = 4.0;
+    float maximumRadius = 0.0;
+
+    // Fixed, bounded iteration budget for mobile GPU safety.
+    for (int i = 0; i < 8; i++) {
+        float x2 = z.x * z.x;
+        float y2 = z.y * z.y;
+
+        z = vec2(
+            x2 - y2,
+            2.0 * z.x * z.y
+        ) + c;
+
+        float radiusSquared = dot(z, z);
+
+        orbitTrap = min(
+            orbitTrap,
+            abs(radiusSquared - 0.72)
+        );
+
+        maximumRadius = max(
+            maximumRadius,
+            radiusSquared
+        );
+
+        if (radiusSquared > 12.0) {
+            break;
+        }
+    }
+
+    float orbitGlow = exp(-orbitTrap * 8.0);
+
+    float escapeGlow = smoothstep(
+        1.2,
+        12.0,
+        maximumRadius
+    );
+
+    return clamp(
+        orbitGlow * 0.80 + escapeGlow * 0.10,
+        0.0,
+        1.0
+    );
+}
+
+
 
             void main(){
 
@@ -819,6 +875,36 @@ return normalize(k1*d1+k2*d2+k3*d3+k4*d4);
         );
     }
 
+    // Living Julia orbit detail layered into the main world.
+    // Its parameters gently follow the existing species morph.
+    float activeSpecies = mix(
+        fromSpecies,
+        toSpecies,
+        morph
+    );
+
+    float juliaPhase = phase + 0.22 * morph;
+
+    vec2 juliaUV = heroUV * 0.82
+        + vec2(
+            0.13 * sin(t * 0.025),
+            0.09 * cos(t * 0.021)
+        );
+
+    float juliaDetail = juliaOrbit(
+        juliaUV,
+        juliaPhase,
+        activeSpecies
+    );
+
+    // Preserve the original folded structure while revealing
+    // delicate Julia filaments inside it.
+    heroPattern = clamp(
+        heroPattern * 0.78 + juliaDetail * 0.62,
+        0.0,
+        2.0
+    );
+
     // Background begins as a deep, quiet atmospheric space.
     vec3 col=vec3(0.004,0.009,0.025);
 
@@ -863,6 +949,16 @@ return normalize(k1*d1+k2*d2+k3*d3+k4*d4);
     );
 
     col+=heroColor*heroPattern*0.42;
+
+    // Fine Julia filaments create a sense of internal depth.
+    vec3 juliaColor = palette(
+        0.18
+        + juliaDetail * 0.35
+        + phase * 0.05
+        + midPulse * 0.08
+    );
+
+    col += juliaColor * juliaDetail * 0.075;
 
     // Background structures remain deliberately subdued.
     col+=palette(
