@@ -507,22 +507,33 @@ private class FractalRenderer(private val onFailure: (String, Throwable?) -> Uni
                     toKind=(toKind+1)%4;
                 }
 
-                // Eight-second cross-morph; the completed destination becomes
-                // the next cycle's starting world, so there is no boundary jump.
+                // Preserve the existing eight-second cross-morph.
                 float morph=smoothstep(32.0,40.0,localTime);
 
                 float power=7.2+0.55*sin(uTime*0.021);
                 float phase=fract(float(cycle+1)*0.61803398875);
 
+                // Outside the actual crossfade, only calculate the visible species.
+                // This avoids running two complete distance estimators on every
+                // raymarch sample for the first 32 seconds of each cycle.
+                if(morph<=0.0001){
+                    float trap=10.0;
+                    return miniBulbDE(p,power,fromKind,phase,trap);
+                }
+
+                if(morph>=0.9999){
+                    float trap=10.0;
+                    return miniBulbDE(p,power,toKind,phase+0.37,trap);
+                }
+
+                // Both estimators are required only during the actual crossfade.
                 float trapA=10.0;
                 float trapB=10.0;
 
                 float da=miniBulbDE(p,power,fromKind,phase,trapA);
                 float db=miniBulbDE(p,power,toKind,phase+0.37,trapB);
 
-                float d=mix(da,db,morph);
-
-                return d;
+                return mix(da,db,morph);
             }
 
             float bulbDE(vec3 p){
@@ -557,15 +568,35 @@ private class FractalRenderer(private val onFailure: (String, Throwable?) -> Uni
                 return length(z)/max(abs(dr),0.0001);
             }
             float miniBulbDE(vec3 p,float power,int kind,float phase,out float trap){
-                vec3 juliaC=vec3(0.20*cos(phase*6.28318),0.20*sin(phase*6.28318),0.12*cos(phase*3.14159));
+
+                // Mandelbox does not need any Mandelbulb calculations.
+                // Return directly instead of calculating and discarding a bulb.
+                if(kind==1){
+                    return miniBoxDE(p,trap);
+                }
+
+                vec3 juliaC=vec3(
+                    0.20*cos(phase*6.28318),
+                    0.20*sin(phase*6.28318),
+                    0.12*cos(phase*3.14159)
+                );
+
                 float bulbTrap=10.0;
-                float bulb=miniBulbCore(p,power,kind==2?juliaC:p,bulbTrap);
-                if(kind==1){ return miniBoxDE(p,trap); }
+                float bulb=miniBulbCore(
+                    p,
+                    power,
+                    kind==2?juliaC:p,
+                    bulbTrap
+                );
+
                 if(kind==3){
-                    float boxTrap=10.0; float box=miniBoxDE(p,boxTrap);
+                    float boxTrap=10.0;
+                    float box=miniBoxDE(p,boxTrap);
+
                     trap=min(bulbTrap,boxTrap);
                     return min(bulb,box*0.92);
                 }
+
                 trap=bulbTrap;
                 return bulb;
             }
