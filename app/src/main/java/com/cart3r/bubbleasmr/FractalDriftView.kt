@@ -577,18 +577,50 @@ private class FractalRenderer(private val onFailure: (String, Throwable?) -> Uni
                 float midPulse=smoothstep(0.02,0.42,uAudio.y);
                 float highPulse=smoothstep(0.015,0.38,uAudio.z);
                 float breath=1.0+0.035*sin(t*0.42)+bassPulse*0.075;
-                vec3 ro=vec3(0.0,0.0,4.4/breath); vec3 rd=normalize(vec3(uv*1.30,-1.8));
-                float spin=t*0.075+midPulse*0.095; ro.xz=rot(ro.xz,spin); rd.xz=rot(rd.xz,spin);
+                // Luminous Realms Phase 2: continuous, non-resetting exploration flight.
+                // The linear yaw keeps the journey progressing; two incommensurate
+                // slow waves vary zoom and pitch without a visible cycle boundary.
+                float luminousPhase2Camera=t;
+                float zoom=3.05+0.82*sin(luminousPhase2Camera*0.0067+0.4)
+                                  +0.18*sin(luminousPhase2Camera*0.0173+2.1);
+                float orbitYaw=luminousPhase2Camera*0.0065
+                                  +0.13*sin(luminousPhase2Camera*0.013+0.7)
+                                  +0.055*sin(luminousPhase2Camera*0.029+1.8);
+                float orbitPitch=0.075*sin(luminousPhase2Camera*0.0091+1.2)
+                                   +0.035*sin(luminousPhase2Camera*0.0217);
+                vec3 ro=vec3(0.0,0.0,zoom/breath);
+                vec3 rd=normalize(vec3(uv*1.30,-1.8));
+                float spin=t*0.075+midPulse*0.095+orbitYaw;
+                ro.xz=rot(ro.xz,spin); rd.xz=rot(rd.xz,spin);
+                ro.yz=rot(ro.yz,orbitPitch); rd.yz=rot(rd.yz,orbitPitch);
+                // Pixel-footprint-aware stepping keeps distant silhouettes stable while
+                // allowing tighter surface convergence during close exploration.
+                float pixelFootprint=1.8/max(uResolution.y,1.0);
                 float travel=0.0; float d=0.0; bool hit=false; vec3 p;
-                for(int i=0;i<88;i++){p=ro+rd*travel; d=bulbDE(p); if(d<0.0012){hit=true;break;} travel+=max(d*0.72,0.001); if(travel>9.0)break;}
+                for(int i=0;i<104;i++){
+                    p=ro+rd*travel;
+                    d=bulbDE(p);
+                    float hitEpsilon=max(0.00038,pixelFootprint*max(travel,0.2)*0.10);
+                    if(d<hitEpsilon){hit=true;break;}
+                    float stepSafety=clamp(0.72-travel*0.008,0.62,0.72);
+                    travel+=max(d*stepSafety,hitEpsilon*0.70);
+                    if(travel>10.0)break;
+                }
                 vec3 col=vec3(0.008,0.015,0.035);
                 float neb=0.5+0.5*sin(uv.x*5.0+sin(uv.y*4.0+t*0.035))*cos(uv.y*6.0-t*0.025);
                 col+=vec3(0.018,0.035,0.075)*pow(neb,3.0);
                 if(hit){
                     vec3 n=normalAt(p); vec3 light=normalize(vec3(-0.55,0.72,0.65));
                     float diff=max(dot(n,light),0.0); float rim=pow(1.0-max(dot(n,-rd),0.0),2.4);
-                    float ao=clamp(1.0-travel*0.045,0.35,1.0);
-                    float detail=0.5+0.5*sin(17.0*p.x+11.0*p.y+8.0*p.z+sin(t*0.17));
+                    // One extra DE probe adds restrained contact occlusion at folds.
+                    // It is evaluated only for hit pixels; no additional screen pass.
+                    float ao=clamp(1.0-travel*0.035,0.42,1.0);
+                    float contactDE=bulbDE(p+n*0.024);
+                    ao*=clamp(0.80+contactDE*7.5,0.72,1.0);
+                    // Layered spatial frequencies reveal finer ridges as the camera closes in.
+                    float macroDetail=sin(17.0*p.x+11.0*p.y+8.0*p.z+sin(t*0.17));
+                    float microDetail=sin(39.0*p.x-27.0*p.y+31.0*p.z+macroDetail*0.42);
+                    float detail=0.5+0.34*macroDetail+0.16*microDetail;
                     col=palette(detail+length(p)*0.12)* (0.20+0.76*diff)*ao;
                     col+=palette(detail+0.3)*rim*(0.42+highPulse*0.82);
                     col+=vec3(0.20,0.42,0.62)*pow(max(dot(reflect(-light,n),-rd),0.0),18.0)*0.35;
