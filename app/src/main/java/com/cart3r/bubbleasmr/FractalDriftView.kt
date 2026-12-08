@@ -519,7 +519,332 @@ private class FractalRenderer(private val onFailure: (String, Throwable?) -> Uni
             #version 300 es
             in vec2 aPosition;
             out vec2 vUv;
-            void main(){ vUv=aPosition*0.5+0.5; gl_Position=vec4(aPosition,0.0,1.0); }
+                        float realmPattern(vec2 p,float phase,float species){
+
+    float glow=0.0;
+    float sectors=5.0+2.0*mod(species,4.0);
+
+    for(int i=0;i<7;i++){
+
+        float r=length(p);
+        float a=atan(p.y,p.x);
+
+        float wedge=2.0*PI/sectors;
+
+        a=abs(
+            mod(a+0.5*wedge,wedge)-0.5*wedge
+        );
+
+        float ridge=abs(
+            r-(0.28+0.10*cos(
+                a*sectors*2.0+phase+float(i)*0.71
+            ))
+        );
+
+        glow+=exp(
+            -ridge*(24.0+float(i)*2.0)
+        )*(0.45/(1.0+float(i)*0.28));
+
+        vec2 folded=vec2(cos(a),sin(a))*r;
+
+        p=abs(folded);
+
+        p=rot(
+            p,
+            0.42+phase*0.08+float(i)*0.13
+        );
+
+        p=p*1.52-vec2(0.46,0.31);
+    }
+
+    return clamp(glow,0.0,2.0);
+}\n\n            void main(){
+
+    vec2 uv=(vUv-0.5)*vec2(
+        uResolution.x/uResolution.y,
+        1.0
+    );
+
+    float t=uTime;
+
+    float bassPulse=smoothstep(0.02,0.42,uAudio.x);
+    float midPulse=smoothstep(0.02,0.42,uAudio.y);
+    float highPulse=smoothstep(0.015,0.38,uAudio.z);
+
+    // A slow journey through layered mathematical space.
+    // No accumulating camera plunge or aggressive rotation.
+    float gentleRotation=
+        0.018*sin(t*0.035)
+        +0.012*sin(t*0.017+1.4)
+        +t*0.004;
+
+    vec2 journeyUV=rot(uv,gentleRotation);
+
+    journeyUV+=vec2(
+        0.018*sin(t*0.041),
+        t*0.003
+    );
+
+    float cycle=floor(t/40.0);
+    float localTime=mod(t,40.0);
+
+    int fromKind=(int(cycle)==0)
+        ?0
+        :luminousSpeciesForCycle(int(cycle));
+
+    int toKind=luminousSpeciesForCycle(int(cycle)+1);
+
+    if(toKind==fromKind){
+        toKind=(toKind+1)%4;
+    }
+
+    float fromSpecies=float(fromKind);
+    float toSpecies=float(toKind);
+
+    float morph=smoothstep(32.0,40.0,localTime);
+
+    float phase=fract(
+        float(int(cycle)+1)*0.61803398875
+    )*6.2831853;
+
+    // Audio affects the scene gently.
+    float breathing=
+        1.0
+        +0.018*sin(t*0.20)
+        +bassPulse*0.025;
+
+    vec2 heroUV=journeyUV*(1.55/breathing);
+
+    // Main distant fractal structure.
+    float heroPattern=realmPattern(
+        heroUV,
+        phase,
+        fromSpecies
+    );
+
+    // Preserve the existing eight-second species transition.
+    if(morph>0.001 && morph<0.999){
+
+        float nextPattern=realmPattern(
+            heroUV,
+            phase+0.37,
+            toSpecies
+        );
+
+        heroPattern=mix(
+            heroPattern,
+            nextPattern,
+            morph
+        );
+
+    }else if(morph>=0.999){
+
+        heroPattern=realmPattern(
+            heroUV,
+            phase+0.37,
+            toSpecies
+        );
+    }
+
+    // Background begins as a deep, quiet atmospheric space.
+    vec3 col=vec3(0.004,0.009,0.025);
+
+    // Gentle distant atmospheric layers.
+    float haze=0.5+0.5*sin(
+        journeyUV.x*3.0
+        +sin(journeyUV.y*2.5+t*0.035)
+    );
+
+    col+=vec3(0.012,0.027,0.060)*pow(haze,3.0);
+
+    // Distant structure: smaller, softer, slower.
+    vec2 farUV=rot(
+        journeyUV*2.05,
+        -t*0.0025
+    );
+
+    float farPattern=realmPattern(
+        farUV+vec2(0.0,t*0.008),
+        phase+1.4,
+        mod(fromSpecies+1.0,4.0)
+    );
+
+    // Mid-distance structure creates a feeling of passing through space.
+    vec2 midUV=rot(
+        journeyUV*3.0,
+        t*0.0035
+    );
+
+    float midPattern=realmPattern(
+        midUV+vec2(t*0.006,0.0),
+        phase+2.3,
+        mod(fromSpecies+2.0,4.0)
+    );
+
+    // Soft central hero structure.
+    vec3 heroColor=palette(
+        heroPattern*0.32+phase*0.08
+    );
+
+    col+=heroColor*heroPattern*0.42;
+
+    // Background structures remain deliberately subdued.
+    col+=palette(
+        farPattern*0.28+phase*0.12
+    )*farPattern*0.105;
+
+    col+=palette(
+        midPattern*0.30+phase*0.16
+    )*midPattern*0.075;
+
+    // Very restrained audio response.
+    col*=1.0+bassPulse*0.045;
+
+    col+=vec3(0.018,0.045,0.075)
+        *midPulse*0.055;
+
+    col+=vec3(0.035,0.055,0.095)
+        *highPulse*0.035;
+
+    // Touch-created mathematical organisms.
+    // No 3D raymarching or surface-normal calculations.
+    for(int i=0;i<8;i++){
+
+        vec4 s=uSeeds[i];
+
+        if(s.z<0.0 || s.z>8.5) continue;
+
+        float age=s.z;
+
+        float merge=smoothstep(
+            0.8,
+            7.8,
+            age
+        );
+
+        vec2 start=vec2(s.x,1.0-s.y);
+
+        vec2 radial=start-vec2(0.5);
+
+        vec2 tangent=vec2(
+            -radial.y,
+            radial.x
+        );
+
+        vec2 center=mix(
+            start,
+            vec2(0.5),
+            merge
+        );
+
+        center+=tangent*(
+            0.12*sin(PI*merge)
+        );
+
+        // Subtle organic drifting.
+        center+=vec2(
+            sin(age*0.8+s.w*6.28),
+            cos(age*0.7+s.w*4.0)
+        )*0.008*(1.0-merge);
+
+        float fade=1.0-smoothstep(
+            6.0,
+            8.5,
+            age
+        );
+
+        float growth=smoothstep(
+            0.0,
+            0.9,
+            age
+        );
+
+        float radius=(
+            0.018+0.032*growth
+        )*(1.0-0.25*merge)*fade;
+
+        vec2 local=(
+            vUv-center
+        )*vec2(
+            uResolution.x/uResolution.y,
+            1.0
+        )/max(radius,0.001);
+
+        float localR2=dot(local,local);
+
+        if(localR2<2.0 && fade>0.001){
+
+            float variant=fract(s.w*13.37);
+
+            float hue=fract(s.w*7.31);
+
+            int species=int(
+                floor(s.w*4.0)
+            );
+
+            // Slow, individual rotation.
+            float spin=
+                age*(0.12+variant*0.16)
+                +s.w*6.2831853;
+
+            vec2 creatureUV=rot(
+                local*(1.0+variant*0.18),
+                spin
+            );
+
+            float creature=realmPattern(
+                creatureUV*1.15,
+                s.w*6.2831853+age*0.12,
+                float(species)
+            );
+
+            vec3 creatureColor=miniSpeciesPalette(
+                creature*0.35+age*0.025,
+                species,
+                hue
+            );
+
+            // Soft organic glow, not a sharp flash.
+            float glow=exp(-localR2*1.8);
+
+            float pulse=
+                0.94+0.06*sin(
+                    age*0.85+s.w*12.0
+                );
+
+            col+=creatureColor
+                *creature
+                *fade
+                *0.48
+                *pulse;
+
+            col+=creatureColor
+                *glow
+                *fade
+                *0.035;
+        }
+    }
+
+    // Gentle edge falloff.
+    float vignette=1.0-smoothstep(
+        0.38,
+        1.05,
+        length(uv)
+    );
+
+    col*=0.70+0.30*vignette;
+
+    // Soft display gamma.
+    col=pow(
+        max(col,vec3(0.0)),
+        vec3(0.90)
+    );
+
+    fragColor=vec4(
+        clamp(col,vec3(0.0),vec3(1.0)),
+        1.0
+    );
+}
         """
         private const val FRAGMENT = """
             #version 300 es
