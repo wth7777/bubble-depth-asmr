@@ -493,6 +493,8 @@ private class FractalRenderer(private val onFailure: (String, Throwable?) -> Uni
                 return int(floor(h*4.0));
             }
 
+            float miniBulbDE(vec3 p, float power, int kind, float phase, out float trap);
+
             float fractalMorphDE(vec3 p){
                 float cycleFloat=floor(uTime/40.0);
                 int cycle=int(cycleFloat);
