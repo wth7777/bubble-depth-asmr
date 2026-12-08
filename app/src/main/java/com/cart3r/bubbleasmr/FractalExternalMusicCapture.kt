@@ -144,6 +144,11 @@ class FractalPlaybackCaptureService : Service() {
             "AudioRecord did not enter recording state"
         }
 
+        Log.i(
+            "FractalDrift",
+            "EXTERNAL_CAPTURE_STARTED rate=$rate bufferBytes=${maxOf(minBytes * 2, 8192)}"
+        )
+
         worker = Thread {
             Process.setThreadPriority(Process.THREAD_PRIORITY_AUDIO)
             val buffer = ShortArray(2048)

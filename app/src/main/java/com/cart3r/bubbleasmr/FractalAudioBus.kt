@@ -4,6 +4,7 @@ import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sqrt
+import android.util.Log
 
 /**
  * Thread-safe audio bridge. MediaPlayer playback, Stillwater's generated AudioTrack PCM,
@@ -29,6 +30,7 @@ object FractalAudioBus {
     @Volatile private var externalBass = 0f
     @Volatile private var externalMids = 0f
     @Volatile private var externalHighs = 0f
+    @Volatile private var lastExternalDiagnosticNs = 0L
 
     data class Snapshot(val bass: Float, val mids: Float, val highs: Float, val overall: Float)
 
@@ -116,6 +118,19 @@ object FractalAudioBus {
         externalBass = smooth(externalBass, bands.bass, 0.42f)
         externalMids = smooth(externalMids, bands.mids, 0.30f)
         externalHighs = smooth(externalHighs, bands.highs, 0.38f)
+
+        val now = System.nanoTime()
+        if (now - lastExternalDiagnosticNs >= 5_000_000_000L) {
+            lastExternalDiagnosticNs = now
+            Log.i(
+                "FractalDrift",
+                "EXTERNAL_AUDIO_PCM " +
+                    "bass=${"%.3f".format(java.util.Locale.US, externalBass)} " +
+                    "mids=${"%.3f".format(java.util.Locale.US, externalMids)} " +
+                    "highs=${"%.3f".format(java.util.Locale.US, externalHighs)} " +
+                    "samples=$count rate=$sampleRate"
+            )
+        }
     }
 
     fun snapshot(): Snapshot {

@@ -739,9 +739,9 @@ return normalize(k1*d1+k2*d2+k3*d3+k4*d4);
 
     float t=uTime;
 
-    float bassPulse=smoothstep(0.02,0.42,uAudio.x);
-    float midPulse=smoothstep(0.02,0.42,uAudio.y);
-    float highPulse=smoothstep(0.015,0.38,uAudio.z);
+    float bassPulse=smoothstep(0.008,0.22,uAudio.x);
+    float midPulse=smoothstep(0.008,0.20,uAudio.y);
+    float highPulse=smoothstep(0.006,0.18,uAudio.z);
 
     // A slow journey through layered mathematical space.
     // No accumulating camera plunge or aggressive rotation.
@@ -783,7 +783,8 @@ return normalize(k1*d1+k2*d2+k3*d3+k4*d4);
     float breathing=
         1.0
         +0.018*sin(t*0.20)
-        +bassPulse*0.025;
+        +bassPulse*0.055
+        +midPulse*0.012;
 
     vec2 heroUV=journeyUV*(1.55/breathing);
 
@@ -855,7 +856,10 @@ return normalize(k1*d1+k2*d2+k3*d3+k4*d4);
 
     // Soft central hero structure.
     vec3 heroColor=palette(
-        heroPattern*0.32+phase*0.08
+        heroPattern*0.32
+        +phase*0.08
+        +midPulse*0.10
+        +highPulse*0.035
     );
 
     col+=heroColor*heroPattern*0.42;
@@ -869,14 +873,16 @@ return normalize(k1*d1+k2*d2+k3*d3+k4*d4);
         midPattern*0.30+phase*0.16
     )*midPattern*0.075;
 
-    // Very restrained audio response.
-    col*=1.0+bassPulse*0.045;
+// Bass: gentle expansion and luminous breathing.
+col*=1.0+bassPulse*0.09;
 
-    col+=vec3(0.018,0.045,0.075)
-        *midPulse*0.055;
+// Mids: slow color movement and atmospheric waves.
+col+=vec3(0.018,0.045,0.075)
+    *midPulse*0.12;
 
-    col+=vec3(0.035,0.055,0.095)
-        *highPulse*0.035;
+// Highs: delicate fine-light shimmer.
+col+=vec3(0.035,0.055,0.095)
+    *highPulse*0.09;
 
     // Touch-created mathematical organisms.
     // No 3D raymarching or surface-normal calculations.
@@ -980,9 +986,9 @@ return normalize(k1*d1+k2*d2+k3*d3+k4*d4);
             float glow=exp(-localR2*1.8);
 
             float pulse=
-                0.94+0.06*sin(
-                    age*0.85+s.w*12.0
-                );
+                0.94
+                +0.045*sin(age*0.85+s.w*12.0)
+                +bassPulse*0.025;
 
             col+=creatureColor
                 *creature
