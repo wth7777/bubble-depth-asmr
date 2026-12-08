@@ -100,7 +100,7 @@ class FractalDriftView(
         }
     }
 
-    fun setAudioReactive(value: Boolean) { renderer?.audioReactive = value }
+
     fun setMood(value: Int) { renderer?.setMood(value.coerceIn(0, 3)) }
 
     /** Call from the host Activity/Compose lifecycle when the screen becomes visible. */
