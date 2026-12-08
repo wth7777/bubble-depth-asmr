@@ -783,339 +783,513 @@ return normalize(k1*d1+k2*d2+k3*d3+k4*d4);
         1.0
     );
 }
+            float hash21(vec2 p) {
+    p = fract(p * vec2(123.34, 456.21));
+    p += dot(p, p + 45.32);
+    return fract(p.x * p.y);
+}
+
+vec3 realmSpectrum(float x, float species) {
+    float hue = x + species * 0.137 + uMood * 0.075;
+
+    vec3 color = 0.5 + 0.5 * cos(
+        6.2831853 * (
+            hue + vec3(0.0, 0.32, 0.67)
+        )
+    );
+
+    return mix(
+        color,
+        color * color * 0.82 + color * 0.18,
+        0.22
+    );
+}
+
+// Mandelbrot parameter-plane orbit.
+// Fourteen simple complex iterations maximum.
+float mandelbrotField(
+    vec2 c,
+    out float axisTrap,
+    out float circleTrap
+) {
+    vec2 z = vec2(0.0);
+
+    axisTrap = 4.0;
+    circleTrap = 4.0;
+
+    float iteration = 0.0;
+
+    for (int i = 0; i < 14; i++) {
+        float x2 = z.x * z.x;
+        float y2 = z.y * z.y;
+
+        z = vec2(
+            x2 - y2,
+            2.0 * z.x * z.y
+        ) + c;
+
+        float r2 = dot(z, z);
+
+        axisTrap = min(
+            axisTrap,
+            min(abs(z.x), abs(z.y))
+        );
+
+        circleTrap = min(
+            circleTrap,
+            abs(r2 - 0.72)
+        );
+
+        iteration = float(i);
+
+        if (r2 > 64.0) {
+            break;
+        }
+    }
+
+    return iteration / 14.0;
+}
+
+// Julia parameter-plane orbit.
+// Ten simple complex iterations maximum.
+float livingJuliaField(
+    vec2 p,
+    float phase,
+    float species,
+    out float axisTrap,
+    out float circleTrap
+) {
+    float angle = phase + species * 1.17;
+
+    vec2 c = vec2(
+        -0.17 + 0.105 * cos(angle),
+         0.66 + 0.115 * sin(angle * 0.73)
+    );
+
+    vec2 z = p;
+
+    axisTrap = 4.0;
+    circleTrap = 4.0;
+
+    float iteration = 0.0;
+
+    for (int i = 0; i < 10; i++) {
+        float x2 = z.x * z.x;
+        float y2 = z.y * z.y;
+
+        z = vec2(
+            x2 - y2,
+            2.0 * z.x * z.y
+        ) + c;
+
+        float r2 = dot(z, z);
+
+        axisTrap = min(
+            axisTrap,
+            min(abs(z.x), abs(z.y))
+        );
+
+        circleTrap = min(
+            circleTrap,
+            abs(r2 - 0.62)
+        );
+
+        iteration = float(i);
+
+        if (r2 > 64.0) {
+            break;
+        }
+    }
+
+    return iteration / 10.0;
+}
+
+// A procedural star/particle layer.
+// One hash evaluation per grid cell, no particle loop.
+float dustLayer(vec2 p, float time, float scale) {
+    vec2 q = p * scale;
+
+    vec2 cell = floor(q);
+    vec2 local = fract(q) - 0.5;
+
+    float seed = hash21(cell);
+
+    vec2 drift = vec2(
+        sin(time * 0.075 + seed * 6.28318),
+        cos(time * 0.061 + seed * 6.28318)
+    ) * 0.19;
+
+    float distanceToParticle = length(local - drift);
+
+    float glow = 1.0 - smoothstep(
+        0.012,
+        0.105,
+        distanceToParticle
+    );
+
+    float visibility = smoothstep(
+        0.77,
+        0.96,
+        seed
+    );
+
+    return glow * visibility;
+}
+
+// Four cheap touch-created satellite forms.
+// These are deliberately not full Julia calculations.
+float satelliteForm(
+    vec2 p,
+    float phase,
+    float kind
+) {
+    float radius = length(p);
+    float angle = atan(p.y, p.x);
+
+    if (kind < 0.5) {
+        // Folded organic Julia-like bloom.
+        vec2 q = p;
+
+        for (int i = 0; i < 4; i++) {
+            q = abs(q);
+            q = rot(
+                q,
+                0.42 + phase * 0.08 + float(i) * 0.19
+            );
+            q = q * 1.48 - vec2(0.43, 0.31);
+        }
+
+        return exp(-abs(length(q) - 0.38) * 13.0);
+    }
+
+    if (kind < 1.5) {
+        // Interlocking luminous ring cluster.
+        float ringA = abs(radius - 0.46);
+        float ringB = abs(
+            length(p - vec2(0.24, 0.0)) - 0.27
+        );
+        float ringC = abs(
+            length(p + vec2(0.24, 0.0)) - 0.27
+        );
+
+        return
+            exp(-ringA * 20.0) * 0.55
+            + exp(-ringB * 22.0) * 0.30
+            + exp(-ringC * 22.0) * 0.30;
+    }
+
+    if (kind < 2.5) {
+        // Soft triangular IFS-like structure.
+        float sector = abs(
+            sin(angle * 3.0 + phase)
+        );
+
+        float edge = abs(
+            radius - (0.30 + sector * 0.19)
+        );
+
+        return exp(-edge * 23.0);
+    }
+
+    // Organic breathing blob with a delicate outer halo.
+    float warpedRadius = radius
+        - 0.045 * sin(angle * 5.0 + phase)
+        - 0.025 * cos(angle * 3.0 - phase);
+
+    return exp(-abs(warpedRadius - 0.38) * 17.0);
+}
 
 
 
-            void main(){
 
-    vec2 uv=(vUv-0.5)*vec2(
-        uResolution.x/uResolution.y,
+
+                        void main() {
+    vec2 uv = (vUv - 0.5) * vec2(
+        uResolution.x / uResolution.y,
         1.0
     );
 
-    float t=uTime;
+    float t = uTime;
 
-    float bassPulse=smoothstep(0.008,0.22,uAudio.x);
-    float midPulse=smoothstep(0.008,0.20,uAudio.y);
-    float highPulse=smoothstep(0.006,0.18,uAudio.z);
+    float bassPulse = smoothstep(0.008, 0.22, uAudio.x);
+    float midPulse = smoothstep(0.008, 0.20, uAudio.y);
+    float highPulse = smoothstep(0.006, 0.18, uAudio.z);
 
-    // A slow journey through layered mathematical space.
-    // No accumulating camera plunge or aggressive rotation.
-    float gentleRotation=
-        0.018*sin(t*0.035)
-        +0.012*sin(t*0.017+1.4)
-        +t*0.004;
+    float cycle = floor(t / 40.0);
+    float localTime = mod(t, 40.0);
 
-    vec2 journeyUV=rot(uv,gentleRotation);
+    int fromKind = (int(cycle) == 0)
+        ? 0
+        : luminousSpeciesForCycle(int(cycle));
 
-    journeyUV+=vec2(
-        0.018*sin(t*0.041),
-        t*0.003
-    );
+    int toKind = luminousSpeciesForCycle(int(cycle) + 1);
 
-    float cycle=floor(t/40.0);
-    float localTime=mod(t,40.0);
-
-    int fromKind=(int(cycle)==0)
-        ?0
-        :luminousSpeciesForCycle(int(cycle));
-
-    int toKind=luminousSpeciesForCycle(int(cycle)+1);
-
-    if(toKind==fromKind){
-        toKind=(toKind+1)%4;
+    if (toKind == fromKind) {
+        toKind = (toKind + 1) % 4;
     }
 
-    float fromSpecies=float(fromKind);
-    float toSpecies=float(toKind);
+    float fromSpecies = float(fromKind);
+    float toSpecies = float(toKind);
 
-    float morph=smoothstep(32.0,40.0,localTime);
+    float morph = smoothstep(32.0, 40.0, localTime);
+    float activeSpecies = mix(fromSpecies, toSpecies, morph);
 
-    float phase=fract(
-        float(int(cycle)+1)*0.61803398875
-    )*6.2831853;
+    float phase = fract(
+        float(int(cycle) + 1) * 0.61803398875
+    ) * 6.2831853;
 
-    // Audio affects the scene gently.
-    float breathing=
+    // Gentle, non-accumulating travel.
+    float breathing =
         1.0
-        +0.018*sin(t*0.20)
-        +bassPulse*0.055
-        +midPulse*0.012;
+        + 0.018 * sin(t * 0.12)
+        + bassPulse * 0.045;
 
-    vec2 heroUV=journeyUV*(1.55/breathing);
+    float travelZoom =
+        1.0
+        + 0.035 * sin(t * 0.014)
+        + bassPulse * 0.018;
 
-    // Main distant fractal structure.
-    float heroPattern=realmPattern(
-        heroUV,
-        phase,
-        fromSpecies
+    vec2 world = rot(
+        uv * travelZoom / breathing,
+        0.018 * sin(t * 0.025)
+        + 0.012 * sin(t * 0.017 + 1.4)
     );
 
-    // Preserve the existing eight-second species transition.
-    if(morph>0.001 && morph<0.999){
-
-        float nextPattern=realmPattern(
-            heroUV,
-            phase+0.37,
-            toSpecies
-        );
-
-        heroPattern=mix(
-            heroPattern,
-            nextPattern,
-            morph
-        );
-
-    }else if(morph>=0.999){
-
-        heroPattern=realmPattern(
-            heroUV,
-            phase+0.37,
-            toSpecies
-        );
-    }
-
-    // Living Julia orbit detail layered into the main world.
-    // Its parameters gently follow the existing species morph.
-    float activeSpecies = mix(
-        fromSpecies,
-        toSpecies,
-        morph
+    world += vec2(
+        t * 0.002,
+        t * 0.003
     );
 
-    float juliaPhase = phase + 0.22 * morph;
+    // Low-cost organic domain warp.
+    vec2 warped = world + vec2(
+        sin(world.y * 2.2 + t * 0.024),
+        cos(world.x * 2.0 - t * 0.020)
+    ) * 0.035;
 
-    vec2 juliaUV = heroUV * 0.82
-        + vec2(
-            0.13 * sin(t * 0.025),
-            0.09 * cos(t * 0.021)
-        );
+    // Main mathematical surface.
+    float mandelAxis;
+    float mandelCircle;
 
-    float juliaDetail = juliaOrbit(
-        juliaUV,
-        juliaPhase,
+    float mandel = mandelbrotField(
+        warped * 1.48 + vec2(-0.34, 0.0),
+        mandelAxis,
+        mandelCircle
+    );
+
+    float juliaAxis;
+    float juliaCircle;
+
+    float julia = livingJuliaField(
+        warped * 1.72,
+        phase + t * 0.018,
+        activeSpecies,
+        juliaAxis,
+        juliaCircle
+    );
+
+    float mandelGlow =
+        exp(-mandelAxis * 19.0) * 0.75
+        + exp(-mandelCircle * 13.0) * 0.40;
+
+    float juliaGlow =
+        exp(-juliaAxis * 18.0) * 0.80
+        + exp(-juliaCircle * 15.0) * 0.45;
+
+    float combinedGlow = clamp(
+        mandelGlow * 0.62
+        + juliaGlow * 0.72,
+        0.0,
+        1.8
+    );
+
+    // A colorful mathematical spectrum, not a single blue palette.
+    float colorCoordinate =
+        mandel * 0.43
+        + julia * 0.37
+        + combinedGlow * 0.22
+        + phase * 0.045
+        + midPulse * 0.075;
+vec3 coreColor = realmSpectrum(
+        colorCoordinate,
         activeSpecies
     );
 
-    // Preserve the original folded structure while revealing
-    // delicate Julia filaments inside it.
-    heroPattern = clamp(
-        heroPattern * 0.78 + juliaDetail * 0.62,
-        0.0,
-        2.0
+    vec3 filamentColor = realmSpectrum(
+        colorCoordinate + 0.29 + highPulse * 0.06,
+        activeSpecies + 1.0
     );
 
-    // Background begins as a deep, quiet atmospheric space.
-    vec3 col=vec3(0.004,0.009,0.025);
+    vec3 col = vec3(0.003, 0.006, 0.018);
 
-    // Gentle distant atmospheric layers.
-    float haze=0.5+0.5*sin(
-        journeyUV.x*3.0
-        +sin(journeyUV.y*2.5+t*0.035)
+    // Main Julia/Mandelbrot luminous structure.
+    col += coreColor * combinedGlow * 0.43;
+
+    col += filamentColor
+        * pow(clamp(combinedGlow, 0.0, 1.0), 2.0)
+        * 0.20;
+
+    // Soft internal contour detail.
+    float contour = exp(
+        -abs(fract(mandel * 7.0) - 0.5) * 13.0
     );
 
-    col+=vec3(0.012,0.027,0.060)*pow(haze,3.0);
+    col += realmSpectrum(
+        colorCoordinate + 0.48,
+        activeSpecies + 2.0
+    ) * contour * 0.045;
 
-    // Distant structure: smaller, softer, slower.
-    vec2 farUV=rot(
-        journeyUV*2.05,
-        -t*0.0025
+    // Hundreds of tiny moving procedural dust points.
+    float dustNear = dustLayer(
+        world + vec2(t * 0.004, -t * 0.006),
+        t,
+        30.0
     );
 
-    float farPattern=realmPattern(
-        farUV+vec2(0.0,t*0.008),
-        phase+1.4,
-        mod(fromSpecies+1.0,4.0)
+    float dustFar = dustLayer(
+        world * 0.63 + vec2(-t * 0.002, t * 0.003),
+        t * 0.7,
+        17.0
     );
 
-    // Mid-distance structure creates a feeling of passing through space.
-    vec2 midUV=rot(
-        journeyUV*3.0,
-        t*0.0035
+    vec3 dustColor = realmSpectrum(
+        0.20 + phase * 0.07 + highPulse * 0.10,
+        activeSpecies + 1.0
     );
 
-    float midPattern=realmPattern(
-        midUV+vec2(t*0.006,0.0),
-        phase+2.3,
-        mod(fromSpecies+2.0,4.0)
+    col += dustColor * dustNear * 0.15;
+    col += dustColor * dustFar * 0.09;
+
+    // Subtle breathing sacred-geometry accent.
+    float radial = length(world);
+
+    float sacredRing = exp(
+        -abs(radial - (
+            0.76 + 0.025 * sin(t * 0.07)
+        )) * 35.0
     );
 
-    // Soft central hero structure.
-    vec3 heroColor=palette(
-        heroPattern*0.32
-        +phase*0.08
-        +midPulse*0.10
-        +highPulse*0.035
-    );
+    col += realmSpectrum(
+        0.55 + phase * 0.04,
+        activeSpecies + 2.0
+    ) * sacredRing * 0.035;
 
-    col+=heroColor*heroPattern*0.42;
+    // Audio remains restrained and atmospheric.
+    col *= 1.0 + bassPulse * 0.085;
 
-    // Fine Julia filaments create a sense of internal depth.
-    vec3 juliaColor = palette(
-        0.18
-        + juliaDetail * 0.35
-        + phase * 0.05
-        + midPulse * 0.08
-    );
+    col += vec3(0.035, 0.018, 0.050)
+        * midPulse * 0.085;
 
-    col += juliaColor * juliaDetail * 0.075;
+    col += vec3(0.045, 0.035, 0.060)
+        * highPulse * 0.055;
 
-    // Background structures remain deliberately subdued.
-    col+=palette(
-        farPattern*0.28+phase*0.12
-    )*farPattern*0.105;
+    // Touch-created satellites.
+    for (int i = 0; i < 8; i++) {
+        vec4 s = uSeeds[i];
 
-    col+=palette(
-        midPattern*0.30+phase*0.16
-    )*midPattern*0.075;
+        if (s.z < 0.0 || s.z > 8.5) {
+            continue;
+        }
 
-// Bass: gentle expansion and luminous breathing.
-col*=1.0+bassPulse*0.09;
+        float age = s.z;
 
-// Mids: slow color movement and atmospheric waves.
-col+=vec3(0.018,0.045,0.075)
-    *midPulse*0.12;
+        float merge = smoothstep(0.8, 7.8, age);
+        float fade = 1.0 - smoothstep(6.0, 8.5, age);
+        float growth = smoothstep(0.0, 0.9, age);
 
-// Highs: delicate fine-light shimmer.
-col+=vec3(0.035,0.055,0.095)
-    *highPulse*0.09;
+        vec2 start = vec2(s.x, 1.0 - s.y);
+        vec2 radialTouch = start - vec2(0.5);
 
-    // Touch-created mathematical organisms.
-    // No 3D raymarching or surface-normal calculations.
-    for(int i=0;i<8;i++){
-
-        vec4 s=uSeeds[i];
-
-        if(s.z<0.0 || s.z>8.5) continue;
-
-        float age=s.z;
-
-        float merge=smoothstep(
-            0.8,
-            7.8,
-            age
+        vec2 tangent = vec2(
+            -radialTouch.y,
+            radialTouch.x
         );
 
-        vec2 start=vec2(s.x,1.0-s.y);
-
-        vec2 radial=start-vec2(0.5);
-
-        vec2 tangent=vec2(
-            -radial.y,
-            radial.x
-        );
-
-        vec2 center=mix(
+        vec2 center = mix(
             start,
             vec2(0.5),
             merge
         );
 
-        center+=tangent*(
-            0.12*sin(PI*merge)
-        );
+        center += tangent * 0.12 * sin(PI * merge);
 
-        // Subtle organic drifting.
-        center+=vec2(
-            sin(age*0.8+s.w*6.28),
-            cos(age*0.7+s.w*4.0)
-        )*0.008*(1.0-merge);
+        center += vec2(
+            sin(age * 0.65 + s.w * 6.28),
+            cos(age * 0.58 + s.w * 4.0)
+        ) * 0.008 * (1.0 - merge);
 
-        float fade=1.0-smoothstep(
-            6.0,
-            8.5,
-            age
-        );
+        float radius =
+            (0.018 + 0.034 * growth)
+            * (1.0 - 0.25 * merge)
+            * fade;
 
-        float growth=smoothstep(
-            0.0,
-            0.9,
-            age
-        );
-
-        float radius=(
-            0.018+0.032*growth
-        )*(1.0-0.25*merge)*fade;
-
-        vec2 local=(
-            vUv-center
-        )*vec2(
-            uResolution.x/uResolution.y,
+        vec2 local = (
+            vUv - center
+        ) * vec2(
+            uResolution.x / uResolution.y,
             1.0
-        )/max(radius,0.001);
+        ) / max(radius, 0.001);
 
-        float localR2=dot(local,local);
+        float localR2 = dot(local, local);
 
-        if(localR2<2.0 && fade>0.001){
+        if (localR2 < 2.0 && fade > 0.001) {
+            float variant = fract(s.w * 13.37);
+            float hue = fract(s.w * 7.31);
 
-            float variant=fract(s.w*13.37);
+            float kind = floor(s.w * 4.0);
 
-            float hue=fract(s.w*7.31);
+            float spin =
+                age * (0.10 + variant * 0.12)
+                + s.w * 6.2831853;
 
-            int species=int(
-                floor(s.w*4.0)
+            vec2 creatureUV = rot(local, spin);
+
+            float creature = satelliteForm(
+                creatureUV * 1.12,
+                s.w * 6.2831853 + age * 0.14,
+                kind
             );
 
-            // Slow, individual rotation.
-            float spin=
-                age*(0.12+variant*0.16)
-                +s.w*6.2831853;
-
-            vec2 creatureUV=rot(
-                local*(1.0+variant*0.18),
-                spin
+            vec3 creatureColor = realmSpectrum(
+                hue + creature * 0.22 + age * 0.025,
+                kind + 1.0
             );
 
-            float creature=realmPattern(
-                creatureUV*1.15,
-                s.w*6.2831853+age*0.12,
-                float(species)
-            );
+            float glow = exp(-localR2 * 1.65);
 
-            vec3 creatureColor=miniSpeciesPalette(
-                creature*0.35+age*0.025,
-                species,
-                hue
-            );
+            float pulse =
+                0.96
+                + 0.035 * sin(age * 0.75 + s.w * 12.0)
+                + bassPulse * 0.02;
 
-            // Soft organic glow, not a sharp flash.
-            float glow=exp(-localR2*1.8);
+            col += creatureColor
+                * creature
+                * fade
+                * 0.43
+                * pulse;
 
-            float pulse=
-                0.94
-                +0.045*sin(age*0.85+s.w*12.0)
-                +bassPulse*0.025;
-
-            col+=creatureColor
-                *creature
-                *fade
-                *0.48
-                *pulse;
-
-            col+=creatureColor
-                *glow
-                *fade
-                *0.035;
+            col += creatureColor
+                * glow
+                * fade
+                * 0.045;
         }
     }
 
-    // Gentle edge falloff.
-    float vignette=1.0-smoothstep(
+    // Soft vignette.
+    float vignette = 1.0 - smoothstep(
         0.38,
         1.05,
         length(uv)
     );
 
-    col*=0.70+0.30*vignette;
-
-    // Soft display gamma.
-    col=pow(
-        max(col,vec3(0.0)),
+    col *= 0.74 + 0.26 * vignette;
+// Gentle display response.
+    col = pow(
+        max(col, vec3(0.0)),
         vec3(0.90)
     );
 
-    fragColor=vec4(
-        clamp(col,vec3(0.0),vec3(1.0)),
+    fragColor = vec4(
+        clamp(col, vec3(0.0), vec3(1.0)),
         1.0
     );
 }"""
