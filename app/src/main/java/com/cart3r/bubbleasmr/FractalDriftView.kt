@@ -334,7 +334,7 @@ private class FractalRenderer(private val onFailure: (String, Throwable?) -> Uni
     private var lastFrameNs = 0L
     private var lastTouchParticleNs = 0L
     private var lastCreationNs = 0L
-    private var lastAudioLogNs = 0L'''
+    private var lastAudioLogNs = 0L
     private var smoothedFrameMs = 16.7f
     private var slowFrameCount = 0
     private var severeFrameCount = 0
@@ -492,7 +492,7 @@ private class FractalRenderer(private val onFailure: (String, Throwable?) -> Uni
                 1f
             )
             Log.d("FractalDrift", "TOUCH creation accepted")
-        } else {'''
+        } else {
             uniform4f(
                 "uCreation",
                 0.5f,
@@ -699,7 +699,7 @@ private class FractalRenderer(private val onFailure: (String, Throwable?) -> Uni
                     else -> 3f
                 }
 
-                enqueueSeed(x, y, eventKind)'''
+                enqueueSeed(x, y, eventKind)
 
                 // Directional surprises remain, but happen less often
                 // and use smaller, gentler camera adjustments.
