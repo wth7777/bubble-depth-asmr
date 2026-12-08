@@ -255,7 +255,6 @@ class FractalDriftView(
             }
         }
     }
-}
 
 private class TouchGLSurfaceView(
     context: Context,
