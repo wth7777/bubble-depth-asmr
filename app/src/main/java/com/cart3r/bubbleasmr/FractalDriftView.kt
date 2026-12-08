@@ -330,6 +330,21 @@ private class FractalRenderer(private val onFailure: (String, Throwable?) -> Uni
 
     private var cameraYaw = 0f
     private var cameraPitch = 0f
+
+    private var lastFrameNs = 0L
+    private var lastAudioLogNs = 0L
+    private var smoothedFrameMs = 16.7f
+    private var slowFrameCount = 0
+    private var severeFrameCount = 0
+    private var healthyFrameCount = 0
+    private var qualityLevel = 1
+
+    private var realmMode = 0
+    private var realmFrom = 0
+    private var realmTransitionStart = 0f
+    private var nextRealmAt = 65f
+    private var realmInitialized = false
+
         private data class SeedRequest(
         val x: Float,
         val y: Float,
@@ -358,6 +373,11 @@ private class FractalRenderer(private val onFailure: (String, Throwable?) -> Uni
             val glError = GLES30.glGetError()
             check(glError == GLES30.GL_NO_ERROR) { "OpenGL error after shader setup: 0x${glError.toString(16)}" }
             startNs = System.nanoTime()
+            realmInitialized = true
+            realmMode = chooseRealm(-1, true)
+            realmFrom = realmMode
+            realmTransitionStart = 0f
+            nextRealmAt = 65f + Random.nextFloat() * 30f
         } catch (t: Throwable) {
             program = 0
             val detail = "Fractal initialization failed during $stage: ${t.javaClass.simpleName}: ${t.message ?: "no exception message"}"
@@ -385,8 +405,21 @@ private class FractalRenderer(private val onFailure: (String, Throwable?) -> Uni
         try {
             GLES30.glClear(GLES30.GL_COLOR_BUFFER_BIT)
             if (program == 0) return
-        val t=(System.nanoTime()-startNs)/1_000_000_000f
+        val frameNow = System.nanoTime()
+        updateQuality(frameNow)
+
+        val t = (frameNow - startNs) / 1_000_000_000f
+        updateRealm(t)
+
         val a=if(audioReactive) FractalAudioBus.snapshot() else FractalAudioBus.Snapshot(0f,0f,0f,0f)
+
+        if (frameNow - lastAudioLogNs >= 5_000_000_000L) {
+            Log.i(
+                "FractalDrift",
+                "AUDIO enabled=$audioReactive bass=${a.bass} mids=${a.mids} highs=${a.highs}"
+            )
+            lastAudioLogNs = frameNow
+        }
 
         cameraYaw += (targetYaw - cameraYaw) * 0.035f
         cameraPitch += (targetPitch - cameraPitch) * 0.035f
@@ -460,6 +493,20 @@ private class FractalRenderer(private val onFailure: (String, Throwable?) -> Uni
             )
         }
 
+        uniform1f("uQuality", qualityLevel.toFloat())
+        uniform1f("uRealmMode", realmMode.toFloat())
+        uniform1f("uRealmFrom", realmFrom.toFloat())
+
+        val realmBlend = if (realmMode == realmFrom) {
+            1f
+        } else {
+            ((t - realmTransitionStart) / 3f).coerceIn(0f, 1f).let {
+                it * it * (3f - 2f * it)
+            }
+        }
+
+        uniform1f("uRealmBlend", realmBlend)
+
         GLES30.glUniform4fv(GLES30.glGetUniformLocation(program,"uSeeds[0]"),8,packed,0)
         GLES30.glDrawArrays(GLES30.GL_TRIANGLE_STRIP,0,4)
             GLES30.glDisableVertexAttribArray(pos)
@@ -477,6 +524,116 @@ private class FractalRenderer(private val onFailure: (String, Throwable?) -> Uni
             program = 0
         }
     }
+    private fun updateQuality(nowNs: Long) {
+        if (lastFrameNs != 0L) {
+            val frameMs = ((nowNs - lastFrameNs) / 1_000_000.0)
+                .toFloat()
+                .coerceIn(1f, 100f)
+
+            smoothedFrameMs += (frameMs - smoothedFrameMs) * 0.08f
+
+            if (smoothedFrameMs > 32f) {
+                severeFrameCount++
+            } else {
+                severeFrameCount = 0
+            }
+
+            if (smoothedFrameMs > 24f) {
+                slowFrameCount++
+                healthyFrameCount = 0
+            } else if (smoothedFrameMs < 18f) {
+                healthyFrameCount++
+                slowFrameCount = 0
+            } else {
+                slowFrameCount = 0
+                healthyFrameCount = 0
+            }
+
+            val previous = qualityLevel
+
+            if (severeFrameCount >= 20) {
+                qualityLevel = 0
+                severeFrameCount = 0
+                slowFrameCount = 0
+                healthyFrameCount = 0
+            } else if (slowFrameCount >= 45 && qualityLevel > 0) {
+                qualityLevel--
+                slowFrameCount = 0
+                healthyFrameCount = 0
+            } else if (healthyFrameCount >= 240 && qualityLevel < 2) {
+                qualityLevel++
+                healthyFrameCount = 0
+                slowFrameCount = 0
+            }
+
+            if (previous != qualityLevel) {
+                Log.i(
+                    "FractalDrift",
+                    "QUALITY level=$qualityLevel frameMs=${smoothedFrameMs}"
+                )
+            }
+        }
+
+        lastFrameNs = nowNs
+    }
+
+    private fun chooseRealm(exclude: Int, allow3d: Boolean): Int {
+        val modes = intArrayOf(0, 1, 2, 3)
+        val weights = floatArrayOf(30f, 25f, 25f, if (allow3d) 20f else 0f)
+
+        var total = 0f
+        for (i in modes.indices) {
+            if (modes[i] != exclude) total += weights[i]
+        }
+
+        if (total <= 0f) return 0
+
+        var roll = Random.nextFloat() * total
+
+        for (i in modes.indices) {
+            if (modes[i] == exclude) continue
+            roll -= weights[i]
+            if (roll <= 0f) return modes[i]
+        }
+
+        return if (allow3d && exclude != 3) 3 else 0
+    }
+
+    private fun updateRealm(t: Float) {
+        if (!realmInitialized) {
+            realmMode = chooseRealm(-1, true)
+            realmFrom = realmMode
+            realmTransitionStart = t - 3f
+            nextRealmAt = t + 55f + Random.nextFloat() * 30f
+            realmInitialized = true
+        }
+
+        // Safe quality must never execute the 3D renderer.
+        if (qualityLevel == 0 && realmMode == 3) {
+            realmMode = 0
+            realmFrom = 0
+            realmTransitionStart = t - 3f
+            nextRealmAt = t + 55f + Random.nextFloat() * 30f
+            Log.i("FractalDrift", "REALM forced to safe 2D mode")
+            return
+        }
+
+        if (t >= nextRealmAt && t - realmTransitionStart >= 3f) {
+            realmFrom = realmMode
+            realmMode = chooseRealm(
+                realmMode,
+                qualityLevel > 0
+            )
+            realmTransitionStart = t
+            nextRealmAt = t + 55f + Random.nextFloat() * 30f
+
+            Log.i(
+                "FractalDrift",
+                "REALM transition from=$realmFrom to=$realmMode"
+            )
+        }
+    }
+
     fun enqueueSeed(x: Float, y: Float, kind: Float) {
     // Keep no more than 18 requests waiting for the GL thread.
     // Dropping excess requests is preferable to allowing an
@@ -652,6 +809,10 @@ private class FractalRenderer(private val onFailure: (String, Throwable?) -> Uni
             uniform vec4 uSeeds[8];
             uniform vec4 uCamera;
             uniform vec4 uCreation;
+            uniform float uQuality;
+            uniform float uRealmMode;
+            uniform float uRealmFrom;
+            uniform float uRealmBlend;
             const float PI=3.14159265359;
             vec2 rot(vec2 p,float a){float c=cos(a),s=sin(a);return mat2(c,-s,s,c)*p;}
             
@@ -710,6 +871,7 @@ private class FractalRenderer(private val onFailure: (String, Throwable?) -> Uni
             float miniBulbCore(vec3 p,float power,vec3 constant,out float trap){
                 vec3 z=p; float dr=1.0; float r=0.0; trap=10.0;
                 for(int j=0;j<7;j++){
+                    if (float(j) >= (uQuality > 1.5 ? 7.0 : 5.0)) break;
                     r=length(z);
                     trap=min(trap,min(abs(z.x),min(abs(z.y),abs(z.z))));
                     if(r>3.0) break;
@@ -725,6 +887,7 @@ private class FractalRenderer(private val onFailure: (String, Throwable?) -> Uni
             float miniBoxDE(vec3 p,out float trap){
                 vec3 z=p; float dr=1.0; trap=10.0;
                 for(int j=0;j<9;j++){
+                    if (float(j) >= (uQuality > 1.5 ? 9.0 : 6.0)) break;
                     z=clamp(z,-1.0,1.0)*2.0-z;
                     float r2=dot(z,z);
                     if(r2<0.25){ z*=4.0; dr*=4.0; }
@@ -1243,6 +1406,305 @@ float satelliteForm(
                 return normalize(k1 * a + k2 * b + k3 * c + k4 * d);
             }
 
+                        float fibonacciGlow(vec2 p, float time) {
+    float r = max(length(p), 0.012);
+    float a = atan(p.y, p.x);
+    float spiral = 0.0;
+
+    for (int i = 0; i < 5; i++) {
+        float theta = a + float(i) * 6.2831853;
+        float target = 0.035 * exp(0.22 * theta);
+        float d = abs(log(r / max(target, 0.008)));
+        spiral = max(spiral, exp(-d * 9.0));
+    }
+
+    float petals = 0.5 + 0.5 * cos(
+        a * 13.0 - log(r) * 3.0 + time * 0.055
+    );
+
+    float flower = pow(max(petals, 0.0), 7.0);
+    float rings = exp(-abs(fract(r * 8.0 - time * 0.025) - 0.5) * 13.0);
+
+    return clamp(
+        spiral * 0.75 + flower * 0.30 + rings * 0.12,
+        0.0,
+        1.4
+    );
+}
+
+vec3 render2DRealm(
+    int mode,
+    vec2 uv,
+    float time,
+    float phase,
+    float bass,
+    float mids,
+    float highs
+) {
+    float breathing = 1.0 + bass * 0.10;
+    vec2 p = uv * (1.32 / breathing);
+    p = rot(p, sin(time * 0.018) * 0.035);
+
+    if (mode == 0) {
+        float axisA, circleA, axisB, circleB;
+
+        float m = mandelbrotField(
+            p * 1.12 + vec2(-0.18, 0.0),
+            axisA,
+            circleA
+        );
+
+        float j = livingJuliaField(
+            p * 1.08,
+            phase + time * 0.018,
+            1.0 + mids,
+            axisB,
+            circleB
+        );
+
+        float boundaryA = exp(-axisA * 16.0);
+        float boundaryB = exp(-circleB * 11.0);
+        float detail = exp(-axisB * 13.0);
+
+        vec3 base = realmSpectrum(
+            m * 0.85 + phase * 0.08,
+            0.0
+        );
+
+        vec3 secondary = realmSpectrum(
+            j * 0.92 + circleA * 0.22 + phase,
+            1.5
+        );
+
+        float structure = clamp(
+            boundaryA * 0.65 + boundaryB * 0.45 + detail * 0.20,
+            0.0,
+            1.0
+        );
+
+        vec3 color = mix(base * 0.22, secondary, structure);
+        color += base * smoothstep(0.25, 0.85, m) * 0.32;
+        color += secondary * highs * 0.12;
+
+        return color * (0.78 + mids * 0.35);
+    }
+
+    if (mode == 1) {
+        float spiral = fibonacciGlow(p, time);
+
+        float radius = length(p);
+        float angle = atan(p.y, p.x);
+float branching = pow(
+            max(0.0, 0.5 + 0.5 * cos(
+                angle * 8.0 + log(max(radius, 0.012)) * 5.0
+                - time * 0.035
+            )),
+            5.0
+        );
+
+        vec3 gold = realmSpectrum(
+            spiral * 0.65 + angle * 0.08 + phase,
+            2.0
+        );
+
+        vec3 color = gold * (spiral * 0.85 + branching * 0.30);
+        color += realmSpectrum(radius * 0.55 + phase, 3.0)
+            * spiral * 0.20;
+
+        return color * (0.82 + bass * 0.20 + mids * 0.20)
+            + vec3(0.04, 0.025, 0.07) * highs;
+    }
+
+    // Eye-candy realm: folded radial geometry and Julia orbit traps.
+    float folded = realmPattern(
+        p * 1.35,
+        phase + time * 0.025,
+        5.0 + mids
+    );
+
+    float orbit = juliaOrbit(
+        p * 1.05,
+        phase + time * 0.018,
+        2.0
+    );
+
+    float angle = atan(p.y, p.x);
+    float symmetry = abs(cos(angle * 6.0 + time * 0.012));
+    float radius = length(p);
+
+    float halo = exp(-abs(radius - (
+        0.48 + 0.08 * sin(angle * 5.0 + phase)
+    )) * 17.0);
+
+    vec3 color = realmSpectrum(
+        folded * 0.48 + orbit * 0.55 + phase,
+        4.0
+    );
+
+    color *= 0.20 + folded * 0.70 + orbit * 0.30;
+    color += realmSpectrum(symmetry + phase, 5.0)
+        * halo * 0.30;
+    color += vec3(0.08, 0.04, 0.12) * highs;
+
+    return color * (0.82 + bass * 0.18 + mids * 0.28);
+}
+
+vec3 render3DRealm(
+    vec2 uv,
+    float time,
+    float phase,
+    float bass,
+    float mids,
+    float highs
+) {
+    int kind = luminousSpeciesForCycle(int(floor(time / 110.0)));
+
+    vec3 rd = normalize(vec3(uv.x * 1.08, uv.y * 1.08, 1.32));
+
+    float yaw = uCamera.x + sin(time * 0.018) * 0.025;
+    float pitch = uCamera.y + cos(time * 0.014) * 0.018;
+
+    float cy = cos(yaw);
+    float sy = sin(yaw);
+    rd.xz = mat2(cy, -sy, sy, cy) * rd.xz;
+
+    float cp = cos(pitch);
+    float sp = sin(pitch);
+    rd.yz = mat2(cp, -sp, sp, cp) * rd.yz;
+    rd = normalize(rd);
+
+    vec3 ro = vec3(
+        sin(time * 0.045) * 0.28,
+        cos(time * 0.038) * 0.18,
+        -2.9 + time * 0.20
+    );
+
+    float travel = 0.0;
+    float hit = 0.0;
+    float passage = 0.0;
+    float trap = 10.0;
+    float accumulatedGlow = 0.0;
+    float nearCount = 0.0;
+
+    vec3 hitPoint = ro;
+
+    float startTrap = 10.0;
+    float startDistance = journeyDE(ro, kind, phase, startTrap);
+
+    // A camera already very close to a fractal surface enters
+    // protected passage mode instead of attempting unstable shading.
+    if (startDistance < 0.012) {
+        passage = 1.0;
+    }
+
+    int maxSteps = uQuality > 1.5 ? 32 : 24;
+
+    for (int i = 0; i < 32; i++) {
+        if (i >= maxSteps) break;
+
+        vec3 p = ro + rd * travel;
+        float localTrap = 10.0;
+
+        float d = journeyDE(p, kind, phase, localTrap);
+        trap = min(trap, localTrap);
+
+        accumulatedGlow += exp(-max(d, 0.0) * 5.0) * 0.00065;
+
+        if (d < 0.014) {
+            nearCount += 1.0;
+        } else {
+            nearCount = max(nearCount - 1.0, 0.0);
+        }
+
+        // Consecutive near-surface samples or negative DE values
+        // indicate a possible crossing/interior. Never shade it.
+        if (d < -0.002 || nearCount >= 3.0) {
+            passage = 1.0;
+            break;
+        }
+
+        if (d < 0.0035) {
+            hit = 1.0;
+            hitPoint = p;
+            break;
+        }
+
+        travel += clamp(d * 0.52, 0.012, 0.24);
+
+        if (travel > 16.0) break;
+    }
+
+    vec3 sky = vec3(0.003, 0.006, 0.018);
+
+    float stars = dustLayer(
+        uv * 1.1 + vec2(time * 0.014, -time * 0.008),
+        time,
+        40.0
+    );
+
+    sky += vec3(0.24, 0.42, 0.76) * stars * 0.16;
+
+    float nebula = exp(-dot(uv, uv) * 2.2);
+    vec3 atmosphere = realmSpectrum(
+        phase + time * 0.008,
+        float(kind)
+    );
+sky += atmosphere * nebula * 0.055;
+
+    vec3 color = sky;
+
+    if (hit > 0.5 && passage < 0.5) {
+        vec3 normal = journeyNormal(hitPoint, kind, phase);
+
+        vec3 lightDirection = normalize(vec3(-0.42, 0.72, -0.55));
+
+        float diffuse = max(dot(normal, lightDirection), 0.0);
+        float rim = pow(
+            1.0 - max(dot(normal, -rd), 0.0),
+            2.3
+        );
+
+        float coordinate = trap * 2.7
+            + travel * 0.075
+            + phase * 0.06
+            + mids * 0.15;
+
+        vec3 surface = miniSpeciesPalette(
+            coordinate,
+            kind,
+            phase + mids * 0.12
+        );
+
+        vec3 secondary = realmSpectrum(
+            coordinate + 0.31 + highs * 0.12,
+            float(kind) + 1.0
+        );
+
+        color = surface * (0.25 + diffuse * 0.78);
+        color += secondary * rim * 0.38;
+        color += secondary * accumulatedGlow * 1.8;
+
+        color = mix(sky, color, exp(-travel * 0.045));
+    }
+
+    // Protected passage: atmospheric color only.
+    // No interior normals, no unstable surface lighting, no flashes.
+    if (passage > 0.5) {
+        float passageGlow = 0.16 + accumulatedGlow * 2.0;
+        vec3 passageColor = sky
+            + atmosphere * passageGlow
+            + vec3(0.035, 0.045, 0.09) * (0.7 + bass * 0.35);
+
+        color = passageColor;
+    }
+
+    color *= 1.0 + bass * 0.12;
+    color += atmosphere * mids * 0.10;
+    color += vec3(0.06, 0.05, 0.10) * highs * 0.08;
+
+    return color;
+}
+
             void main() {
     float t = uTime;
 
@@ -1251,9 +1713,9 @@ float satelliteForm(
         1.0
     );
 
-    float bassPulse = smoothstep(0.008, 0.22, uAudio.x);
-    float midPulse = smoothstep(0.008, 0.20, uAudio.y);
-    float highPulse = smoothstep(0.006, 0.18, uAudio.z);
+    float bassPulse = smoothstep(0.003, 0.10, uAudio.x);
+    float midPulse = smoothstep(0.003, 0.09, uAudio.y);
+    float highPulse = smoothstep(0.002, 0.075, uAudio.z);
 
     // Slowly evolving species cycle.
     float cycle = floor(t / 110.0);
@@ -1315,179 +1777,34 @@ float satelliteForm(
         }
     }
 
-    // Camera ray with genuine yaw and pitch.
-    vec3 rd = normalize(vec3(
-        rayUV.x * 1.08,
-        rayUV.y * 1.08,
-        1.32
-    ));
+    int fromMode = int(floor(uRealmFrom + 0.5));
+    int toMode = int(floor(uRealmMode + 0.5));
 
-    float gentleYaw =
-        uCamera.x + sin(t * 0.018) * 0.025;
-
-    float gentlePitch =
-        uCamera.y + cos(t * 0.014) * 0.018;
-
-    float cy = cos(gentleYaw);
-    float sy = sin(gentleYaw);
-
-    rd.xz = mat2(cy, -sy, sy, cy) * rd.xz;
-
-    float cp = cos(gentlePitch);
-    float sp = sin(gentlePitch);
-
-    rd.yz = mat2(cp, -sp, sp, cp) * rd.yz;
-
-    rd = normalize(rd);
-
-    // Slow, weightless travel.
-    // Bass no longer accelerates the camera.
-    float flightSpeed = 0.20;
-
-    vec3 ro = vec3(
-        sin(t * 0.045) * 0.28,
-        cos(t * 0.038) * 0.18,
-        -2.9 + t * flightSpeed
-    );
-
-    // Bounded mobile raymarch.
-    float travel = 0.0;
-    float hit = 0.0;
-    float trap = 10.0;
-    float accumulatedGlow = 0.0;
-
-    vec3 hitPoint = ro;
-
-    for (int i = 0; i < 32; i++) {
-        vec3 p = ro + rd * travel;
-
-        float localTrap = 10.0;
-
-        float distanceField = journeyDE(
-            p,
-            kind,
-            phase,
-            localTrap
-        );
-
-        trap = min(trap, localTrap);
-
-        // Accumulate restrained glow without allowing
-        // interior samples to create excessive brightness.
-        accumulatedGlow += exp(
-            -max(distanceField, 0.0) * 5.0
-        ) * 0.0008;
-
-        if (distanceField < 0.0035) {
-            hit = 1.0;
-            hitPoint = p;
-            break;
-        }
-
-        float safeStep = clamp(
-            distanceField * 0.62,
-            0.012,
-            0.28
-        );
-
-        travel += safeStep;
-
-        if (travel > 16.0) {
-            break;
-        }
+    if (uQuality < 0.5) {
+        fromMode = 0;
+        toMode = 0;
     }
 
-    // Atmospheric deep-space background.
-    vec3 sky = vec3(0.003, 0.006, 0.018);
+    vec3 fromColor;
+    vec3 toColor;
 
-    float starsNear = dustLayer(
-        uv * 1.15 + vec2(t * 0.014, -t * 0.008),
-        t,
-        43.0
-    );
-
-    float starsFar = dustLayer(
-        uv * 0.62 + vec2(-t * 0.005, t * 0.003),
-        t * 0.55,
-        22.0
-    );
-
-    sky += vec3(0.24, 0.42, 0.76) * starsNear * 0.18;
-    sky += vec3(0.65, 0.30, 0.78) * starsFar * 0.12;
-
-    // Very subtle colored nebula atmosphere.
-    float nebula = exp(
-        -dot(uv + vec2(
-            sin(t * 0.035) * 0.18,
-            cos(t * 0.027) * 0.14
-        ), uv + vec2(
-            sin(t * 0.035) * 0.18,
-            cos(t * 0.027) * 0.14
-        )) * 2.2
-    );
-
-    sky += realmSpectrum(
-        0.18 + phase * 0.05,
-        float(kind)
-    ) * nebula * 0.045;
-
-    vec3 col = sky;
-
-    if (hit > 0.5) {
-        vec3 normal = journeyNormal(
-            hitPoint,
-            kind,
-            phase
-        );
-
-        vec3 lightDirection = normalize(
-            vec3(-0.42, 0.72, -0.55)
-        );
-
-        float diffuse = max(
-            dot(normal, lightDirection),
-            0.0
-        );
-
-        float rim = pow(
-            1.0 - max(dot(normal, -rd), 0.0),
-            2.3
-        );
-
-        float surfaceCoordinate =
-            trap * 2.7
-            + travel * 0.075
-            + phase * 0.06
-            + midPulse * 0.07;
-
-        vec3 surfaceColor = miniSpeciesPalette(
-            surfaceCoordinate,
-            kind,
-            phase
-        );
-
-        vec3 secondaryColor = realmSpectrum(
-            surfaceCoordinate + 0.31 + highPulse * 0.06,
-            float(kind) + 1.0
-        );
-
-        float lighting = 0.25 + diffuse * 0.78;
-
-        col = surfaceColor * lighting;
-        col += secondaryColor * rim * 0.38;
-
-        // Soft volumetric light around the fractal surface.
-        col += secondaryColor * accumulatedGlow * 1.8;
-
-        // Distance fog preserves the sense of depth.
-        float fog = exp(-travel * 0.045);
-        col = mix(sky, col, fog);
+    if (fromMode == 3) {
+        fromColor = render3DRealm(rayUV, t, phase, bassPulse, midPulse, highPulse);
     } else {
-        col += realmSpectrum(
-            0.34 + phase * 0.04,
-            float(kind)
-        ) * accumulatedGlow * 0.65;
+        fromColor = render2DRealm(fromMode, rayUV, t, phase, bassPulse, midPulse, highPulse);
     }
+
+    if (toMode == 3) {
+        if (fromMode == 3) {
+            toColor = fromColor;
+        } else {
+            toColor = render3DRealm(rayUV, t, phase, bassPulse, midPulse, highPulse);
+        }
+    } else {
+        toColor = render2DRealm(toMode, rayUV, t, phase, bassPulse, midPulse, highPulse);
+    }
+
+    vec3 col = mix(fromColor, toColor, uRealmBlend);
 
     // Randomized touch-created environmental events.
     for (int i = 0; i < 8; i++) {
@@ -1551,11 +1868,30 @@ float satelliteForm(
                 * 0.30;
 
         } else if (eventKind < 3.0) {
-            // Kind 2: real 3D fractal creation handled by journeyDE via uCreation.
-            // Only a subtle temporary glow around the touched position.
-            float creationGlow = exp(-radius * radius * 6.0) * fade * 0.15;
+            // Kind 2: real 3D fractal creation handled by journeyDE via uCreation
+            // in render3DRealm. In 2D realms, render a temporary satelliteForm.
+            if (uRealmMode < 3.0) {
+                float satellite = satelliteForm(
+                    delta * 1.12,
+                    s.w * 6.2831853 + age * 0.14,
+                    floor(s.w * 4.0)
+                );
 
-            col += eventColor * creationGlow;
+                float hue = fract(s.w * 7.31);
+                vec3 creatureColor = realmSpectrum(
+                    hue + satellite * 0.22 + age * 0.025,
+                    floor(s.w * 4.0) + 1.0
+                );
+
+                float glow = exp(-radius * radius * 1.65);
+
+                col += creatureColor * satellite * fade * 0.43;
+                col += creatureColor * glow * fade * 0.045;
+            } else {
+                // Kind 2 in 3D mode: creation object handled by uCreation in journeyDE
+                float creationGlow = exp(-radius * radius * 6.0) * fade * 0.15;
+                col += eventColor * creationGlow;
+            }
 
         } else {
             float bloom = exp(
