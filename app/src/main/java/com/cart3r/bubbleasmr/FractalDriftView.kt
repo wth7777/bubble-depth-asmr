@@ -668,13 +668,22 @@ return normalize(k1*d1+k2*d2+k3*d3+k4*d4);
                 return a+b*(0.5+0.5*cos(6.28318*(x+vec3(0.0,0.18,0.34)+hue*0.22)))+c*0.20;
             }
             vec3 normalAt(vec3 p){
-                float e=0.0015;
-                return normalize(vec3(
-                    bulbDE(p+vec3(e,0,0))-bulbDE(p-vec3(e,0,0)),
-                    bulbDE(p+vec3(0,e,0))-bulbDE(p-vec3(0,e,0)),
-                    bulbDE(p+vec3(0,0,e))-bulbDE(p-vec3(0,0,e))
-                ));
-            }
+    float e=0.0015;
+
+    vec3 k1=vec3(1.0,-1.0,-1.0);
+    vec3 k2=vec3(-1.0,-1.0,1.0);
+    vec3 k3=vec3(-1.0,1.0,-1.0);
+    vec3 k4=vec3(1.0,1.0,1.0);
+
+    float d1=bulbDE(p+k1*e);
+    float d2=bulbDE(p+k2*e);
+    float d3=bulbDE(p+k3*e);
+    float d4=bulbDE(p+k4*e);
+
+    return normalize(
+        k1*d1+k2*d2+k3*d3+k4*d4
+    );
+}
             vec3 palette(float x){
                 vec3 a=uMood<0.5?vec3(0.025,0.10,0.19):(uMood<1.5?vec3(0.18,0.10,0.20):(uMood<2.5?vec3(0.24,0.20,0.28):vec3(0.025,0.17,0.12)));
                 vec3 b=uMood<0.5?vec3(0.08,0.72,0.76):(uMood<1.5?vec3(0.88,0.63,0.34):(uMood<2.5?vec3(0.55,0.76,0.88):vec3(0.28,0.76,0.48)));
@@ -687,22 +696,40 @@ return normalize(k1*d1+k2*d2+k3*d3+k4*d4);
                 float midPulse=smoothstep(0.02,0.42,uAudio.y);
                 float highPulse=smoothstep(0.015,0.38,uAudio.z);
                 float breath=1.0+0.035*sin(t*0.42)+bassPulse*0.075;
-                // Luminous Realms Phase 2: continuous, non-resetting exploration flight.
-                // The linear yaw keeps the journey progressing; two incommensurate
-                // slow waves vary zoom and pitch without a visible cycle boundary.
+                // Luminous Realms Phase 2.4:
+                // Smooth, bounded exploration camera.
+                // Retains continuous forward exploration while preventing
+                // rapid accumulated rotation and excessively close approaches.
+
                 float luminousPhase2Camera=t;
+
                 float diveIn=1.0-exp(-luminousPhase2Camera*0.0030);
-                float zoom=(3.05-1.05*diveIn)
-                           +0.24*sin(luminousPhase2Camera*0.0067+0.4)
-                                  +0.18*sin(luminousPhase2Camera*0.0173+2.1);
-                float orbitYaw=luminousPhase2Camera*0.0065
-                                  +0.13*sin(luminousPhase2Camera*0.013+0.7)
-                                  +0.055*sin(luminousPhase2Camera*0.029+1.8);
-                float orbitPitch=0.075*sin(luminousPhase2Camera*0.0091+1.2)
-                                   +0.035*sin(luminousPhase2Camera*0.0217);
+
+                float zoom=clamp(
+                    (3.05-0.72*diveIn)
+                    +0.12*sin(luminousPhase2Camera*0.0067+0.4)
+                    +0.08*sin(luminousPhase2Camera*0.0173+2.1),
+                    2.45,
+                    3.35
+                );
+
+                float orbitYaw=
+                    luminousPhase2Camera*0.004
+                    +0.065*sin(luminousPhase2Camera*0.013+0.7)
+                    +0.025*sin(luminousPhase2Camera*0.029+1.8);
+
+                float orbitPitch=
+                    0.045*sin(luminousPhase2Camera*0.0091+1.2)
+                    +0.020*sin(luminousPhase2Camera*0.0217);
+
                 vec3 ro=vec3(0.0,0.0,zoom/breath);
                 vec3 rd=normalize(vec3(uv*1.30,-1.8));
-                float spin=t*0.075+midPulse*0.095+orbitYaw;
+
+                float spin=
+                    luminousPhase2Camera*0.022
+                    +midPulse*0.055
+                    +orbitYaw;
+
                 ro.xz=rot(ro.xz,spin); rd.xz=rot(rd.xz,spin);
                 ro.yz=rot(ro.yz,orbitPitch); rd.yz=rot(rd.yz,orbitPitch);
                 // Pixel-footprint-aware stepping keeps distant silhouettes stable while
@@ -726,9 +753,10 @@ return normalize(k1*d1+k2*d2+k3*d3+k4*d4);
                     float diff=max(dot(n,light),0.0); float rim=pow(1.0-max(dot(n,-rd),0.0),2.4);
                     // One extra DE probe adds restrained contact occlusion at folds.
                     // It is evaluated only for hit pixels; no additional screen pass.
+                    // Distance-based ambient attenuation.
+                    // Avoid another full fractal distance-estimator evaluation
+                    // for every pixel that hits the main fractal.
                     float ao=clamp(1.0-travel*0.035,0.42,1.0);
-                    float contactDE=bulbDE(p+n*0.024);
-                    ao*=clamp(0.80+contactDE*7.5,0.72,1.0);
                     // Layered spatial frequencies reveal finer ridges as the camera closes in.
                     float macroDetail=sin(17.0*p.x+11.0*p.y+8.0*p.z+sin(t*0.17));
                     float microDetail=sin(39.0*p.x-27.0*p.y+31.0*p.z+macroDetail*0.42);
