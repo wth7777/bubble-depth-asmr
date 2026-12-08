@@ -333,7 +333,8 @@ private class FractalRenderer(private val onFailure: (String, Throwable?) -> Uni
 
     private var lastFrameNs = 0L
     private var lastTouchParticleNs = 0L
-    private var lastAudioLogNs = 0L
+    private var lastCreationNs = 0L
+    private var lastAudioLogNs = 0L'''
     private var smoothedFrameMs = 16.7f
     private var slowFrameCount = 0
     private var severeFrameCount = 0
@@ -379,7 +380,7 @@ private class FractalRenderer(private val onFailure: (String, Throwable?) -> Uni
             realmMode = 3
             realmFrom = 3
             realmTransitionStart = 0f
-            nextRealmAt = 42f + Random.nextFloat() * 12f
+            nextRealmAt = 72f + Random.nextFloat() * 18f
 
             Log.i(
                 "FractalDrift",
@@ -440,7 +441,7 @@ private class FractalRenderer(private val onFailure: (String, Throwable?) -> Uni
             pendingSeedCount.decrementAndGet()
 
             synchronized(seeds) {
-                if (seeds.size >= 8) {
+                if (seeds.size >= 6) {
                     seeds.removeAt(0)
                 }
 
@@ -490,7 +491,8 @@ private class FractalRenderer(private val onFailure: (String, Throwable?) -> Uni
                 t - creation.born,
                 1f
             )
-        } else {
+            Log.d("FractalDrift", "TOUCH creation accepted")
+        } else {'''
             uniform4f(
                 "uCreation",
                 0.5f,
@@ -627,12 +629,12 @@ private class FractalRenderer(private val onFailure: (String, Throwable?) -> Uni
             // After a short 2D interlude, return to the flying journey.
             realmFrom = realmMode
             realmMode = 3
-            nextRealmAt = t + 42f + Random.nextFloat() * 12f
+            nextRealmAt = t + 72f + Random.nextFloat() * 18f
         } else {
             // The 3D journey periodically opens into a different 2D realm.
             realmFrom = realmMode
             realmMode = chooseRealm(realmMode, false)
-            nextRealmAt = t + 22f + Random.nextFloat() * 10f
+            nextRealmAt = t + 8f + Random.nextFloat() * 4f
         }
 
         realmTransitionStart = t
@@ -681,16 +683,23 @@ private class FractalRenderer(private val onFailure: (String, Throwable?) -> Uni
             0 -> {
                 // Controlled randomness: every touch has a chance to
                 // introduce a different kind of world event.
+                val nowNs = System.nanoTime()
                 val choice = Random.nextFloat()
 
+                val canCreate =
+                    nowNs - lastCreationNs >= 1_800_000_000L
+
                 val eventKind = when {
-                    choice < 0.32f -> 2f  // Create a new 3D fractal
-                    choice < 0.60f -> 1f  // Release a particle bloom
-                    choice < 0.82f -> 0f  // Gentle portal disturbance
-                    else -> 3f            // Soft atmospheric bloom
+                    choice < 0.32f && canCreate -> {
+                        lastCreationNs = nowNs
+                        2f
+                    }
+                    choice < 0.72f -> 1f
+                    choice < 0.90f -> 0f
+                    else -> 3f
                 }
 
-                enqueueSeed(x, y, eventKind)
+                enqueueSeed(x, y, eventKind)'''
 
                 // Directional surprises remain, but happen less often
                 // and use smaller, gentler camera adjustments.
@@ -1322,7 +1331,7 @@ float satelliteForm(
                 float phase,
                 out float trap
             ) {
-                const float spacing = 5.8;
+                const float spacing = 8.0;
 
                 // Repeat the world at a slower, more spacious interval.
                 float cell = floor(
@@ -1331,11 +1340,36 @@ float satelliteForm(
 
                 float localZ = p.z - cell * spacing;
 
-                // Slowly meandering fractal structures.
-                // This stays continuous rather than jumping at cell boundaries.
+                // Every world cell receives a deterministic identity.
+                float cellHash = hash21(
+                    vec2(cell, cell * 1.73 + 9.2)
+                );
+
+                float cellHashB = hash21(
+                    vec2(cell + 31.7, cell * 2.41 + 5.3)
+                );
+
+                float cellHashC = hash21(
+                    vec2(cell + 71.3, cell * 3.17 + 11.8)
+                );
+
+                // Different fractal species, scale and orientation per formation.
+                int cellKind = int(floor(cellHash * 4.0));
+
+                float cellPhase =
+                    phase + cellHashB * 6.28318;
+
+                float cellScale =
+                    0.80 + cellHashC * 0.08;
+
+                float cellRotation =
+                    (cellHash - 0.5) * 1.10;
+
                 vec2 center = vec2(
-                    sin(p.z * 0.025) * 0.72,
-                    cos(p.z * 0.019) * 0.48
+                    sin(p.z * 0.025 + cellHashB * 2.0) * 0.72
+                        + (cellHashC - 0.5) * 0.32,
+                    cos(p.z * 0.019 + cellHash * 2.0) * 0.48
+                        + (cellHashB - 0.5) * 0.24
                 );
 
                 vec3 q = vec3(
@@ -1343,15 +1377,17 @@ float satelliteForm(
                     localZ
                 );
 
+                q.xy = rot(q.xy, cellRotation);
+
                 float baseTrap = 10.0;
 
                 float baseDistance = miniBulbDE(
-                    q * 0.62,
+                    q * cellScale,
                     6.8,
-                    kind,
-                    phase,
+                    cellKind,
+                    cellPhase,
                     baseTrap
-                ) / 0.62;
+                ) / cellScale;
 
                 float result = baseDistance;
                 trap = baseTrap;
@@ -1378,7 +1414,7 @@ float satelliteForm(
 
                     vec3 creationCenter = vec3(
                         birthDrift + touchOffset,
-                        -2.9 + birthTime * 0.36 + 5.0
+                        -2.9 + birthTime * 0.50 + 5.0
                     );
 
                     vec3 creationPoint = p - creationCenter;
@@ -1468,7 +1504,24 @@ vec3 render2DRealm(
     vec2 p = uv * (1.32 / breathing);
     p = rot(p, sin(time * 0.018) * 0.035);
 
-    if (mode == 0) {
+    float ambientWave = 0.5 + 0.5 * sin(
+        p.x * 3.2
+        + sin(p.y * 2.1 + time * 0.045) * 1.4
+        + time * 0.035
+    );
+
+    float ambientGlow = exp(-dot(p, p) * 1.35);
+
+    vec3 realmBed = realmSpectrum(
+        phase + time * 0.012 + length(p) * 0.12,
+        float(mode) + 2.0
+    ) * (
+        0.045
+        + ambientGlow * 0.055
+        + ambientWave * 0.018
+    );
+
+    if (mode == 0) {'''
         float axisA, circleA, axisB, circleB;
 
         float m = mandelbrotField(
@@ -1509,10 +1562,10 @@ vec3 render2DRealm(
         color += base * smoothstep(0.25, 0.85, m) * 0.32;
         color += secondary * highs * 0.12;
 
-        return color * (0.78 + mids * 0.35);
+        return color * (0.78 + mids * 0.35) + realmBed;
     }
 
-    if (mode == 1) {
+    if (mode == 1) {'''
         float spiral = fibonacciGlow(p, time);
 
         float radius = length(p);
@@ -1535,7 +1588,8 @@ float branching = pow(
             * spiral * 0.20;
 
         return color * (0.82 + bass * 0.20 + mids * 0.20)
-            + vec3(0.04, 0.025, 0.07) * highs;
+            + vec3(0.04, 0.025, 0.07) * highs
+            + realmBed;
     }
 
     // Eye-candy realm: folded radial geometry and Julia orbit traps.
@@ -1569,7 +1623,7 @@ float branching = pow(
         * halo * 0.30;
     color += vec3(0.08, 0.04, 0.12) * highs;
 
-    return color * (0.82 + bass * 0.18 + mids * 0.28);
+    return color * (0.82 + bass * 0.18 + mids * 0.28) + realmBed;
 }
 
 vec3 render3DRealm(
@@ -1599,7 +1653,7 @@ vec3 render3DRealm(
     vec3 ro = vec3(
         sin(time * 0.045) * 0.28,
         cos(time * 0.038) * 0.18,
-        -2.9 + time * 0.36
+        -2.9 + time * 0.50
     );
 
     float travel = 0.0;
@@ -1762,22 +1816,7 @@ sky += realmSpectrum(phase + time * 0.012, float(kind) + 1.0)
         color = mix(sky, color, exp(-travel * 0.045));
     }
 
-    if (passage > 0.5) {
-        float passageGlow = 0.42 + accumulatedGlow * 3.2;
-
-        vec3 passageColor = sky
-            + atmosphere * passageGlow
-            + realmSpectrum(
-                trap * 2.4 + phase,
-                float(kind) + 1.0
-            ) * 0.18
-            + vec3(0.035, 0.055, 0.11)
-                * (0.8 + bass * 0.35);
-
-        color = passageColor;
-    }
-
-    color *= 1.0 + bass * 0.12;
+    color *= 1.0 + bass * 0.12;'''
     color += atmosphere * mids * 0.10;
     color += vec3(0.06, 0.05, 0.10) * highs * 0.08;
 
