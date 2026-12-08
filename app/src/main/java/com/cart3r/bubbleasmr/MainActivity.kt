@@ -324,9 +324,7 @@ private fun StillwaterApp(audio: AsmrAudioEngine, prefs: android.content.SharedP
                             activity?.registerFractalDriftView(view)
                         }
                     },
-                    update = { view ->
-                        view.setAudioReactive(true)
-                    },
+                    update = { _ -> },
                     onRelease = { view ->
                         view.dispose()
                         onStopExternalMusic()
