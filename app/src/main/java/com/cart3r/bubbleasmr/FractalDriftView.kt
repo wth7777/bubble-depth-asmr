@@ -373,11 +373,17 @@ private class FractalRenderer(private val onFailure: (String, Throwable?) -> Uni
             val glError = GLES30.glGetError()
             check(glError == GLES30.GL_NO_ERROR) { "OpenGL error after shader setup: 0x${glError.toString(16)}" }
             startNs = System.nanoTime()
+
             realmInitialized = true
-            realmMode = chooseRealm(-1, true)
-            realmFrom = realmMode
+            realmMode = 3
+            realmFrom = 3
             realmTransitionStart = 0f
-            nextRealmAt = 65f + Random.nextFloat() * 30f
+            nextRealmAt = 42f + Random.nextFloat() * 12f
+
+            Log.i(
+                "FractalDrift",
+                "REALM initial=3D_JOURNEY quality=$qualityLevel"
+            )
         } catch (t: Throwable) {
             program = 0
             val detail = "Fractal initialization failed during $stage: ${t.javaClass.simpleName}: ${t.message ?: "no exception message"}"
@@ -601,37 +607,49 @@ private class FractalRenderer(private val onFailure: (String, Throwable?) -> Uni
 
     private fun updateRealm(t: Float) {
         if (!realmInitialized) {
-            realmMode = chooseRealm(-1, true)
+            realmInitialized = true
+            realmMode = if (qualityLevel > 0) 3 else chooseRealm(-1, false)
             realmFrom = realmMode
             realmTransitionStart = t - 3f
-            nextRealmAt = t + 55f + Random.nextFloat() * 30f
-            realmInitialized = true
+            nextRealmAt = t + 42f + Random.nextFloat() * 12f
         }
 
-        // Safe quality must never execute the 3D renderer.
-        if (qualityLevel == 0 && realmMode == 3) {
+        // Safe mode never executes the expensive 3D renderer.
+        if (qualityLevel == 0 && (realmMode == 3 || realmFrom == 3)) {
+            realmFrom = if (realmFrom == 3) 0 else realmFrom
             realmMode = 0
-            realmFrom = 0
-            realmTransitionStart = t - 3f
-            nextRealmAt = t + 55f + Random.nextFloat() * 30f
-            Log.i("FractalDrift", "REALM forced to safe 2D mode")
+            realmTransitionStart = t
+            nextRealmAt = t + 22f + Random.nextFloat() * 10f
+
+            Log.i("FractalDrift", "REALM safe fallback=2D")
             return
         }
 
-        if (t >= nextRealmAt && t - realmTransitionStart >= 3f) {
-            realmFrom = realmMode
-            realmMode = chooseRealm(
-                realmMode,
-                qualityLevel > 0
-            )
-            realmTransitionStart = t
-            nextRealmAt = t + 55f + Random.nextFloat() * 30f
-
-            Log.i(
-                "FractalDrift",
-                "REALM transition from=$realmFrom to=$realmMode"
-            )
+        // Never interrupt a realm while its 3-second crossfade is active.
+        if (t - realmTransitionStart < 3f || t < nextRealmAt) {
+            return
         }
+
+        val previous = realmMode
+
+        if (qualityLevel > 0 && realmMode != 3) {
+            // After a short 2D interlude, return to the flying journey.
+            realmFrom = realmMode
+            realmMode = 3
+            nextRealmAt = t + 42f + Random.nextFloat() * 12f
+        } else {
+            // The 3D journey periodically opens into a different 2D realm.
+            realmFrom = realmMode
+            realmMode = chooseRealm(realmMode, false)
+            nextRealmAt = t + 22f + Random.nextFloat() * 10f
+        }
+
+        realmTransitionStart = t
+
+        Log.i(
+            "FractalDrift",
+            "REALM transition from=$previous to=$realmMode quality=$qualityLevel"
+        )
     }
 
     fun enqueueSeed(x: Float, y: Float, kind: Float) {
@@ -1355,7 +1373,7 @@ float satelliteForm(
 
                     vec3 creationCenter = vec3(
                         birthDrift + touchOffset,
-                        -2.9 + birthTime * 0.20 + 5.0
+                        -2.9 + birthTime * 0.26 + 5.0
                     );
 
                     vec3 creationPoint = p - creationCenter;
@@ -1576,7 +1594,7 @@ vec3 render3DRealm(
     vec3 ro = vec3(
         sin(time * 0.045) * 0.28,
         cos(time * 0.038) * 0.18,
-        -2.9 + time * 0.20
+        -2.9 + time * 0.26
     );
 
     float travel = 0.0;
@@ -1636,13 +1654,20 @@ vec3 render3DRealm(
 
     vec3 sky = vec3(0.003, 0.006, 0.018);
 
-    float stars = dustLayer(
+    float nearDust = dustLayer(
         uv * 1.1 + vec2(time * 0.014, -time * 0.008),
         time,
-        40.0
+        24.0
     );
 
-    sky += vec3(0.24, 0.42, 0.76) * stars * 0.16;
+    float farDust = dustLayer(
+        uv * 0.72 + vec2(-time * 0.006, time * 0.004),
+        time * 0.55,
+        58.0
+    );
+
+    sky += vec3(0.28, 0.40, 0.72) * nearDust * 0.10;
+    sky += vec3(0.38, 0.25, 0.65) * farDust * 0.08;
 
     float nebula = exp(-dot(uv, uv) * 2.2);
     vec3 atmosphere = realmSpectrum(
