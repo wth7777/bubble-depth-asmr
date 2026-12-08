@@ -1521,7 +1521,7 @@ vec3 render2DRealm(
         + ambientWave * 0.018
     );
 
-    if (mode == 0) {'''
+    if (mode == 0) {
         float axisA, circleA, axisB, circleB;
 
         float m = mandelbrotField(
@@ -1565,7 +1565,7 @@ vec3 render2DRealm(
         return color * (0.78 + mids * 0.35) + realmBed;
     }
 
-    if (mode == 1) {'''
+    if (mode == 1) {
         float spiral = fibonacciGlow(p, time);
 
         float radius = length(p);
@@ -1816,7 +1816,7 @@ sky += realmSpectrum(phase + time * 0.012, float(kind) + 1.0)
         color = mix(sky, color, exp(-travel * 0.045));
     }
 
-    color *= 1.0 + bass * 0.12;'''
+    color *= 1.0 + bass * 0.12;
     color += atmosphere * mids * 0.10;
     color += vec3(0.06, 0.05, 0.10) * highs * 0.08;
 
