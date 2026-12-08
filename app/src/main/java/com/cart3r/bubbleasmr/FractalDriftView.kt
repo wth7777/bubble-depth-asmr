@@ -332,6 +332,7 @@ private class FractalRenderer(private val onFailure: (String, Throwable?) -> Uni
     private var cameraPitch = 0f
 
     private var lastFrameNs = 0L
+    private var lastTouchParticleNs = 0L
     private var lastAudioLogNs = 0L
     private var smoothedFrameMs = 16.7f
     private var slowFrameCount = 0
@@ -439,7 +440,7 @@ private class FractalRenderer(private val onFailure: (String, Throwable?) -> Uni
             pendingSeedCount.decrementAndGet()
 
             synchronized(seeds) {
-                if (seeds.size >= 6) {
+                if (seeds.size >= 8) {
                     seeds.removeAt(0)
                 }
 
@@ -715,6 +716,12 @@ private class FractalRenderer(private val onFailure: (String, Throwable?) -> Uni
 
                 targetPitch = (targetPitch - dy * 1.20f)
                     .coerceIn(-0.52f, 0.52f)
+
+                val nowNs = System.nanoTime()
+                if (nowNs - lastTouchParticleNs >= 90_000_000L) {
+                    enqueueSeed(x, y, 1f)
+                    lastTouchParticleNs = nowNs
+                }
             }
 
             2 -> {
@@ -1315,7 +1322,7 @@ float satelliteForm(
                 float phase,
                 out float trap
             ) {
-                const float spacing = 8.6;
+                const float spacing = 5.8;
 
                 // Repeat the world at a slower, more spacious interval.
                 float cell = floor(
@@ -1339,12 +1346,12 @@ float satelliteForm(
                 float baseTrap = 10.0;
 
                 float baseDistance = miniBulbDE(
-                    q * 0.82,
+                    q * 0.62,
                     6.8,
                     kind,
                     phase,
                     baseTrap
-                ) / 0.82;
+                ) / 0.62;
 
                 float result = baseDistance;
                 trap = baseTrap;
@@ -1371,7 +1378,7 @@ float satelliteForm(
 
                     vec3 creationCenter = vec3(
                         birthDrift + touchOffset,
-                        -2.9 + birthTime * 0.26 + 5.0
+                        -2.9 + birthTime * 0.36 + 5.0
                     );
 
                     vec3 creationPoint = p - creationCenter;
@@ -1592,7 +1599,7 @@ vec3 render3DRealm(
     vec3 ro = vec3(
         sin(time * 0.045) * 0.28,
         cos(time * 0.038) * 0.18,
-        -2.9 + time * 0.26
+        -2.9 + time * 0.36
     );
 
     float travel = 0.0;
@@ -1603,19 +1610,20 @@ vec3 render3DRealm(
     float nearCount = 0.0;
 
     vec3 hitPoint = ro;
+    float hitDepth = 1.0;
 
     float startTrap = 10.0;
     float startDistance = journeyDE(ro, kind, phase, startTrap);
 
     // A camera already very close to a fractal surface enters
     // protected passage mode instead of attempting unstable shading.
-    if (startDistance < 0.012) {
+    if (startDistance < -0.06) {
         passage = 1.0;
     }
 
     int maxSteps =
-        uQuality > 1.5 ? 28 :
-        uQuality > 0.5 ? 18 : 10;
+        uQuality > 1.5 ? 30 :
+        uQuality > 0.5 ? 24 : 18;
 
     for (int i = 0; i < 32; i++) {
         if (i >= maxSteps) break;
@@ -1626,7 +1634,7 @@ vec3 render3DRealm(
         float d = journeyDE(p, kind, phase, localTrap);
         trap = min(trap, localTrap);
 
-        accumulatedGlow += exp(-max(d, 0.0) * 5.0) * 0.00065;
+        accumulatedGlow += exp(-max(d, 0.0) * 4.0) * 0.0038;
 
         if (d < 0.014) {
             nearCount += 1.0;
@@ -1634,25 +1642,27 @@ vec3 render3DRealm(
             nearCount = max(nearCount - 1.0, 0.0);
         }
 
-        // Consecutive near-surface samples or negative DE values
-        // indicate a possible crossing/interior. Never shade it.
-        if (d < -0.002 || nearCount >= 3.0) {
+        // Only enter protected passage when genuinely inside a structure.
+        if (d < -0.035) {
             passage = 1.0;
             break;
         }
 
-        if (d < 0.0035) {
+        // A near-surface run is a visible surface encounter, not a reason
+        // to hide the entire fractal behind the background.
+        if (d < 0.008 || nearCount >= 5.0) {
             hit = 1.0;
             hitPoint = p;
+            hitDepth = d;
             break;
         }
 
-        travel += clamp(d * 0.52, 0.012, 0.24);
+        travel += clamp(d * 0.62, 0.016, 0.42);
 
-        if (travel > 16.0) break;
+        if (travel > 18.0) break;
     }
 
-    vec3 sky = vec3(0.003, 0.006, 0.018);
+    vec3 sky = vec3(0.012, 0.018, 0.045);
 
     float nearDust = dustLayer(
         uv * 1.1 + vec2(time * 0.014, -time * 0.008),
@@ -1666,8 +1676,15 @@ vec3 render3DRealm(
         58.0
     );
 
-    sky += vec3(0.28, 0.40, 0.72) * nearDust * 0.10;
-    sky += vec3(0.38, 0.25, 0.65) * farDust * 0.08;
+    float midDust = dustLayer(
+        uv * 0.86 + vec2(time * 0.009, time * 0.006),
+        time * 0.72,
+        13.0
+    );
+
+    sky += vec3(0.28, 0.40, 0.72) * nearDust * 0.18;
+    sky += vec3(0.38, 0.25, 0.65) * farDust * 0.14;
+    sky += vec3(0.22, 0.62, 0.72) * midDust * 0.09;
 
     float nebula = exp(-dot(uv, uv) * 2.2);
     vec3 atmosphere = realmSpectrum(
@@ -1676,15 +1693,42 @@ vec3 render3DRealm(
     );
 sky += atmosphere * nebula * 0.055;
 
+vec2 cloudA = uv * vec2(1.15, 1.75);
+vec2 cloudB = (
+    uv - vec2(
+        sin(time * 0.035) * 0.22,
+        cos(time * 0.029) * 0.18
+    )
+) * vec2(0.85, 1.35);
+
+float nebulaA = exp(-dot(cloudA, cloudA) * 1.65);
+float nebulaB = exp(-dot(cloudB, cloudB) * 3.8);
+
+float streamWave = 0.5 + 0.5 * sin(
+    uv.x * 8.0
+    + sin(uv.y * 3.0 + time * 0.035) * 2.0
+    - time * 0.12
+);
+
+float auroraFilament = pow(max(streamWave, 0.0), 9.0);
+
+sky += atmosphere * (nebulaA * 0.12 + nebulaB * 0.09);
+sky += realmSpectrum(phase + time * 0.012, float(kind) + 1.0)
+    * auroraFilament * 0.035;
+
     vec3 color = sky;
 
-    if (hit > 0.5 && passage < 0.5) {
+    // Volumetric light from nearby fractal structures.
+    // This remains visible even when a ray does not produce a surface hit.
+    color += atmosphere * accumulatedGlow * 0.85;
+
+    if (hit > 0.5) {
         float diffuse = 0.62;
         float rim = 0.0;
 
         // Four additional distance-estimator evaluations are expensive.
         // Keep full normal-based lighting at Balanced and High quality.
-        if (uQuality > 0.5) {
+        if (uQuality > 0.5 && hitDepth >= 0.0 && passage < 0.5) {
             vec3 normal = journeyNormal(hitPoint, kind, phase);
 
             vec3 lightDirection = normalize(vec3(-0.42, 0.72, -0.55));
@@ -1718,13 +1762,17 @@ sky += atmosphere * nebula * 0.055;
         color = mix(sky, color, exp(-travel * 0.045));
     }
 
-    // Protected passage: atmospheric color only.
-    // No interior normals, no unstable surface lighting, no flashes.
     if (passage > 0.5) {
-        float passageGlow = 0.16 + accumulatedGlow * 2.0;
+        float passageGlow = 0.42 + accumulatedGlow * 3.2;
+
         vec3 passageColor = sky
             + atmosphere * passageGlow
-            + vec3(0.035, 0.045, 0.09) * (0.7 + bass * 0.35);
+            + realmSpectrum(
+                trap * 2.4 + phase,
+                float(kind) + 1.0
+            ) * 0.18
+            + vec3(0.035, 0.055, 0.11)
+                * (0.8 + bass * 0.35);
 
         color = passageColor;
     }
@@ -1791,8 +1839,48 @@ sky += atmosphere * nebula * 0.055;
                 * 0.24
                 * sin(age * 1.4);
         } else if (eventKind < 2.0) {
-            // Attraction toward the touched location.
-            rayUV -= delta * influence * 0.20;
+            // Six soft particles bloom outward, then gently drift inward.
+            // Their positions are deterministic from the touch seed.
+            float expansion = smoothstep(0.0, 0.65, age);
+            float absorption = 1.0 - 0.38 * smoothstep(1.0, 3.2, age);
+            float spread = (0.035 + 0.18 * expansion) * absorption;
+
+            for (int particle = 0; particle < 6; particle++) {
+                float fi = float(particle);
+
+                float randomValue = hash21(
+                    vec2(
+                        fi + s.x * 17.0,
+                        s.y * 31.0 + s.w
+                    )
+                );
+
+                float angle =
+                    fi * 2.399963
+                    + s.w * 6.28318
+                    + age * (0.42 + randomValue * 0.28);
+
+                float particleDistance =
+                    spread * (0.72 + randomValue * 0.55);
+
+                vec2 particlePosition = center
+                    + vec2(cos(angle), sin(angle)) * particleDistance;
+float particleRadius = 0.010 + randomValue * 0.012;
+                vec2 particleDelta = uv - particlePosition;
+                float particleD2 = dot(particleDelta, particleDelta);
+
+                float core = exp(
+                    -particleD2 / (particleRadius * particleRadius * 2.0)
+                );
+
+                float halo = exp(
+                    -particleD2 / (particleRadius * particleRadius * 15.0)
+                );
+
+                col += eventColor
+                    * (core * 0.42 + halo * 0.12)
+                    * fade;
+            }
         } else if (eventKind < 3.0) {
             // Expanding radial wave.
             rayUV += normalize(delta + vec2(0.0001))
