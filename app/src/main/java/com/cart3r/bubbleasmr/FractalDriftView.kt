@@ -608,21 +608,11 @@ private class FractalRenderer(private val onFailure: (String, Throwable?) -> Uni
     private fun updateRealm(t: Float) {
         if (!realmInitialized) {
             realmInitialized = true
-            realmMode = if (qualityLevel > 0) 3 else chooseRealm(-1, false)
-            realmFrom = realmMode
+            realmMode = 3
+            realmFrom = 3
             realmTransitionStart = t - 3f
             nextRealmAt = t + 42f + Random.nextFloat() * 12f
-        }
-
-        // Safe mode never executes the expensive 3D renderer.
-        if (qualityLevel == 0 && (realmMode == 3 || realmFrom == 3)) {
-            realmFrom = if (realmFrom == 3) 0 else realmFrom
-            realmMode = 0
-            realmTransitionStart = t
-            nextRealmAt = t + 22f + Random.nextFloat() * 10f
-
-            Log.i("FractalDrift", "REALM safe fallback=2D")
-            return
+            Log.i("FractalDrift", "REALM initialized=3D_JOURNEY")
         }
 
         // Never interrupt a realm while its 3-second crossfade is active.
@@ -632,7 +622,7 @@ private class FractalRenderer(private val onFailure: (String, Throwable?) -> Uni
 
         val previous = realmMode
 
-        if (qualityLevel > 0 && realmMode != 3) {
+        if (realmMode != 3) {
             // After a short 2D interlude, return to the flying journey.
             realmFrom = realmMode
             realmMode = 3
@@ -889,7 +879,11 @@ private class FractalRenderer(private val onFailure: (String, Throwable?) -> Uni
             float miniBulbCore(vec3 p,float power,vec3 constant,out float trap){
                 vec3 z=p; float dr=1.0; float r=0.0; trap=10.0;
                 for(int j=0;j<7;j++){
-                    if (float(j) >= (uQuality > 1.5 ? 7.0 : 5.0)) break;
+                    float bulbIterations =
+                        uQuality > 1.5 ? 7.0 :
+                        uQuality > 0.5 ? 5.0 : 3.0;
+
+                    if (float(j) >= bulbIterations) break;
                     r=length(z);
                     trap=min(trap,min(abs(z.x),min(abs(z.y),abs(z.z))));
                     if(r>3.0) break;
@@ -905,7 +899,11 @@ private class FractalRenderer(private val onFailure: (String, Throwable?) -> Uni
             float miniBoxDE(vec3 p,out float trap){
                 vec3 z=p; float dr=1.0; trap=10.0;
                 for(int j=0;j<9;j++){
-                    if (float(j) >= (uQuality > 1.5 ? 9.0 : 6.0)) break;
+                    float boxIterations =
+                        uQuality > 1.5 ? 9.0 :
+                        uQuality > 0.5 ? 6.0 : 4.0;
+
+                    if (float(j) >= boxIterations) break;
                     z=clamp(z,-1.0,1.0)*2.0-z;
                     float r2=dot(z,z);
                     if(r2<0.25){ z*=4.0; dr*=4.0; }
@@ -1615,7 +1613,9 @@ vec3 render3DRealm(
         passage = 1.0;
     }
 
-    int maxSteps = uQuality > 1.5 ? 32 : 24;
+    int maxSteps =
+        uQuality > 1.5 ? 28 :
+        uQuality > 0.5 ? 18 : 10;
 
     for (int i = 0; i < 32; i++) {
         if (i >= maxSteps) break;
@@ -1679,15 +1679,21 @@ sky += atmosphere * nebula * 0.055;
     vec3 color = sky;
 
     if (hit > 0.5 && passage < 0.5) {
-        vec3 normal = journeyNormal(hitPoint, kind, phase);
+        float diffuse = 0.62;
+        float rim = 0.0;
 
-        vec3 lightDirection = normalize(vec3(-0.42, 0.72, -0.55));
+        // Four additional distance-estimator evaluations are expensive.
+        // Keep full normal-based lighting at Balanced and High quality.
+        if (uQuality > 0.5) {
+            vec3 normal = journeyNormal(hitPoint, kind, phase);
 
-        float diffuse = max(dot(normal, lightDirection), 0.0);
-        float rim = pow(
-            1.0 - max(dot(normal, -rd), 0.0),
-            2.3
-        );
+            vec3 lightDirection = normalize(vec3(-0.42, 0.72, -0.55));
+            diffuse = max(dot(normal, lightDirection), 0.0);
+            rim = pow(
+                1.0 - max(dot(normal, -rd), 0.0),
+                2.3
+            );
+        }
 
         float coordinate = trap * 2.7
             + travel * 0.075
@@ -1805,10 +1811,8 @@ sky += atmosphere * nebula * 0.055;
     int fromMode = int(floor(uRealmFrom + 0.5));
     int toMode = int(floor(uRealmMode + 0.5));
 
-    if (uQuality < 0.5) {
-        fromMode = 0;
-        toMode = 0;
-    }
+    // Quality level adjusts rendering cost, not realm selection.
+    // Every quality tier can render the selected realm (2D or 3D).
 
     vec3 fromColor;
     vec3 toColor;
