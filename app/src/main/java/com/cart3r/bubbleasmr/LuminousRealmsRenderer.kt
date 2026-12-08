@@ -150,7 +150,7 @@ class LuminousRealmsRenderer(
         GLES30.glDisableVertexAttribArray(aPosition)
     }
 
-    private inline fun update(transform: (Controls) -> Controls) {
+    private fun update(transform: (Controls) -> Controls) {
         controls.updateAndGet(transform)
     }
 
