@@ -487,21 +487,46 @@ private class FractalRenderer(private val onFailure: (String, Throwable?) -> Uni
             uniform vec4 uSeeds[8];
             const float PI=3.14159265359;
             vec2 rot(vec2 p,float a){float c=cos(a),s=sin(a);return mat2(c,-s,s,c)*p;}
-            float bulbDE(vec3 p){
-                vec3 z=p; float dr=1.0; float r=0.0;
-                float midPulse=smoothstep(0.02,0.42,uAudio.y);
-                float power=8.0+0.20*sin(uTime*0.11)+midPulse*0.62;
-                for(int i=0;i<9;i++){
-                    r=length(z); if(r>3.2) break;
-                    float theta=acos(clamp(z.z/max(r,0.00001),-1.0,1.0));
-                    float phi=atan(z.y,z.x);
-                    dr=pow(max(r,0.00001),power-1.0)*power*dr+1.0;
-                    float zr=pow(max(r,0.00001),power);
-                    theta*=power; phi*=power;
-                    z=zr*vec3(sin(theta)*cos(phi),sin(phi)*sin(theta),cos(theta))+p;
-                }
-                return 0.5*log(max(r,0.00001))*r/max(dr,0.00001);
+            
+            int luminousSpeciesForCycle(int cycle){
+                float h=fract(sin(float(cycle)*127.1+311.7)*43758.5453);
+                return int(floor(h*4.0));
             }
+
+            float fractalMorphDE(vec3 p){
+                float cycleFloat=floor(uTime/40.0);
+                int cycle=int(cycleFloat);
+                float localTime=mod(uTime,40.0);
+
+                int fromKind=(cycle==0)?0:luminousSpeciesForCycle(cycle);
+                int toKind=luminousSpeciesForCycle(cycle+1);
+
+                if(toKind==fromKind){
+                    toKind=(toKind+1)%4;
+                }
+
+                // Eight-second cross-morph; the completed destination becomes
+                // the next cycle's starting world, so there is no boundary jump.
+                float morph=smoothstep(32.0,40.0,localTime);
+
+                float power=7.2+0.55*sin(uTime*0.021);
+                float phase=fract(float(cycle+1)*0.61803398875);
+
+                float trapA=10.0;
+                float trapB=10.0;
+
+                float da=miniBulbDE(p,power,fromKind,phase,trapA);
+                float db=miniBulbDE(p,power,toKind,phase+0.37,trapB);
+
+                float d=mix(da,db,morph);
+
+                return d;
+            }
+
+            float bulbDE(vec3 p){
+                return fractalMorphDE(p);
+            }
+
             float miniBulbCore(vec3 p,float power,vec3 constant,out float trap){
                 vec3 z=p; float dr=1.0; float r=0.0; trap=10.0;
                 for(int j=0;j<7;j++){
@@ -581,7 +606,9 @@ private class FractalRenderer(private val onFailure: (String, Throwable?) -> Uni
                 // The linear yaw keeps the journey progressing; two incommensurate
                 // slow waves vary zoom and pitch without a visible cycle boundary.
                 float luminousPhase2Camera=t;
-                float zoom=3.05+0.82*sin(luminousPhase2Camera*0.0067+0.4)
+                float diveIn=1.0-exp(-luminousPhase2Camera*0.0030);
+                float zoom=(3.05-1.05*diveIn)
+                           +0.24*sin(luminousPhase2Camera*0.0067+0.4)
                                   +0.18*sin(luminousPhase2Camera*0.0173+2.1);
                 float orbitYaw=luminousPhase2Camera*0.0065
                                   +0.13*sin(luminousPhase2Camera*0.013+0.7)
