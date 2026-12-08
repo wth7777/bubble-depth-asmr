@@ -101,7 +101,7 @@ class FractalDriftView(
     }
 
 
-    fun setMood(value: Int) { renderer?.setMood(value.coerceIn(0, 3)) }
+    fun setMood(value: Int) { renderer?.setMood(value.toFloat().coerceIn(0f, 2f)) }
 
     /** Call from the host Activity/Compose lifecycle when the screen becomes visible. */
     fun onHostResume() {
