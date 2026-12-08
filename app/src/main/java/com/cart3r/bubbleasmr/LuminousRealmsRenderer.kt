@@ -72,6 +72,7 @@ class LuminousRealmsRenderer(
     private var surfaceTime = -1
     private var surfaceAudio = -1
     private var surfaceCamera = -1
+    private var surfaceQuality = -1
     private var surfaceMood = -1
 
     override fun onSurfaceCreated(gl: GL10?, config: EGLConfig?) {

@@ -54,7 +54,7 @@ class FractalDriftView(
     private var disposed = false
     private var hostResumed = false
     private var audioPermissionRequested = false
-    private val audioPoller = Runnable {
+    private val audioPoller: Runnable = Runnable {
         if (!disposed && hostResumed && renderer != null) {
             val snap = FractalAudioBus.snapshot()
             renderer?.setAudioLevels(snap.bass, snap.mids, snap.highs)
