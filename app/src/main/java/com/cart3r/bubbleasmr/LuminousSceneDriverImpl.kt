@@ -38,6 +38,8 @@ class LuminousSceneDriverImpl(
         DEPARTURE
     }
 
+    internal typealias JourneyPhase = Phase
+
     private val lock = Any()
 
     private var width = 1
