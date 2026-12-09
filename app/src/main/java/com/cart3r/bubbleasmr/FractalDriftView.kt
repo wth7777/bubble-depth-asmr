@@ -46,10 +46,13 @@ private fun nextLuminousSessionSeed(context: Context): LuminousSessionSeed {
     var family = Random.nextInt(0, 7)
     if (species == previousSpecies) species = (species + Random.nextInt(1, 4)) % 4
     if (family == previousFamily) family = (family + Random.nextInt(1, 7)) % 7
-    prefs.edit()
+    // Commit synchronously: this is a tiny preference record and guarantees
+    // the next renderer session can reject the previous opening combination.
+    val saved = prefs.edit()
         .putInt("last_opening_species", species)
         .putInt("last_opening_family", family)
-        .apply()
+        .commit()
+    if (!saved) Log.w("FractalDrift", "Could not persist the previous opening selection")
     return LuminousSessionSeed(Random.nextFloat(), species, family)
 }
 
@@ -390,6 +393,7 @@ private class FractalRenderer(
             val glError = GLES30.glGetError()
             check(glError == GLES30.GL_NO_ERROR) { "OpenGL error after shader setup: 0x${glError.toString(16)}" }
             startNs = System.nanoTime()
+            Log.i("FractalDrift", "REALM_SESSION seed=${sessionSeed.seed} openingSpecies=${sessionSeed.openingSpecies} openingFamily=${sessionSeed.openingFamily}")
         } catch (t: Throwable) {
             program = 0
             val detail = "Fractal initialization failed during $stage: ${t.javaClass.simpleName}: ${t.message ?: "no exception message"}"
@@ -723,13 +727,16 @@ private class FractalRenderer(
             }
 
             int luminousSpeciesForCycle(int cycle){
-                if (cycle == 0) return int(uOpeningSpecies + 0.5);
-                return int(floor(worldHash(float(cycle) * 1.731 + 0.37) * 4.0));
+                int opening = int(uOpeningSpecies + 0.5);
+                if (cycle == 0) return opening;
+                // A launch-randomized forward or reverse permutation guarantees
+                // adjacent destinations never reuse the same 3D base species.
+                int step = worldHash(71.9) < 0.5 ? 1 : 3;
+                return (opening + cycle * step) % 4;
             }
 
-            // Seven bounded 2D complex-plane families. These are rendered as
-            // detailed spatial overlays on the 3D journey, not misrepresented
-            // as 3D distance estimators.
+            // Seven bounded complex-plane families. Their orbit fields provide
+            // detail and drive distinct spatial coordinate warps in the 3D realm.
             vec2 cmul(vec2 a, vec2 b) {
                 return vec2(a.x*b.x-a.y*b.y, a.x*b.y+a.y*b.x);
             }
@@ -782,6 +789,91 @@ private class FractalRenderer(
                 }
                 float filaments = exp(-trap * 7.5);
                 return clamp(filaments * 0.78 + escaped * 0.42, 0.0, 1.0);
+            }
+
+            // Each 2D family now deforms the actual 3D realm coordinates before
+            // the 3D distance estimator is evaluated. This changes silhouettes
+            // and folds, not merely a decorative color overlay.
+            vec3 applyFractalFamilyWarp(vec3 q, int family, float phase) {
+                vec2 base = q.xy * 0.42;
+                vec2 z = base;
+                vec2 c = base * 0.22 + vec2(
+                    -0.16 + 0.08 * cos(phase),
+                     0.12 + 0.07 * sin(phase * 0.73)
+                );
+
+                if (family == 0) {
+                    // Burning Ship: repeated absolute-value folds.
+                    z = base;
+                    for (int i = 0; i < 3; i++) {
+                        z = abs(z);
+                        z = rot(z, 0.38 + phase * 0.035 + float(i) * 0.17);
+                        z = clamp(z * 1.18 - vec2(0.16, 0.12), vec2(-1.8), vec2(1.8));
+                    }
+                    q.xy += (z - base) * 0.92;
+                    q.z += abs(base.x * base.y) * 0.16;
+                } else if (family == 1) {
+                    // Tricorn: conjugate-square reflection gives a mirrored fold.
+                    z = vec2(base.x, -base.y);
+                    for (int i = 0; i < 3; i++) {
+                        z = vec2(z.x*z.x-z.y*z.y, -2.0*z.x*z.y) + c * 0.42;
+                        z = clamp(z, vec2(-1.7), vec2(1.7));
+                    }
+                    q.xy += (z - base) * 0.78;
+                    q.z += (base.x * base.x - base.y * base.y) * 0.10;
+                } else if (family == 2) {
+                    // Cubic Multibrot: threefold angular branching.
+                    float radius = max(length(base), 0.0001);
+                    float angle = atan(base.y, base.x);
+                    vec2 cubic = vec2(cos(angle * 3.0), sin(angle * 3.0)) * pow(radius, 1.12);
+                    q.xy += (cubic - base) * 0.88;
+                    q.z += sin(angle * 3.0 + phase) * radius * 0.12;
+                } else if (family == 3) {
+                    // Phoenix: bounded two-step recurrence with memory.
+                    z = base * 0.48;
+                    vec2 previous = vec2(0.0);
+                    for (int i = 0; i < 3; i++) {
+                        vec2 nextZ = cmul(z, z) + c * 0.55 + cmul(vec2(-0.16, 0.07), previous);
+                        previous = z;
+                        z = clamp(nextZ, vec2(-1.65), vec2(1.65));
+                    }
+                    q.xy += (z - base * 0.48) * 0.92;
+                    q.z += (z.x - z.y) * 0.10;
+                } else if (family == 4) {
+                    // Nova-style relaxed Newton transform for z^3 - 1.
+                    z = base * 0.52 + vec2(0.12, 0.04);
+                    for (int i = 0; i < 3; i++) {
+                        vec2 z2 = cmul(z, z);
+                        vec2 z3m1 = cmul(z2, z) - vec2(1.0, 0.0);
+                        float denom = max(dot(z2, z2), 0.09);
+                        vec2 quotient = vec2(
+                            (z3m1.x*z2.x + z3m1.y*z2.y) / denom,
+                            (z3m1.y*z2.x - z3m1.x*z2.y) / denom
+                        ) / 3.0;
+                        z = clamp(z - quotient * 0.16 + base * 0.018, vec2(-1.7), vec2(1.7));
+                    }
+                    q.xy += (z - base * 0.52) * 0.78;
+                    q.z += length(z) * 0.09;
+                } else if (family == 5) {
+                    // Mandelbrot: parameter-plane orbit drives broad ridges.
+                    z = vec2(0.0);
+                    for (int i = 0; i < 4; i++) {
+                        z = clamp(cmul(z, z) + c, vec2(-1.8), vec2(1.8));
+                    }
+                    q.xy += z * 0.48;
+                    q.z += (z.x * z.y) * 0.14;
+                } else {
+                    // Julia: launch-specific constant and orbit-driven lobes.
+                    z = base * 0.48;
+                    vec2 juliaC = vec2(-0.18 + 0.10*cos(phase), 0.64 + 0.08*sin(phase*0.7));
+                    for (int i = 0; i < 4; i++) {
+                        z = clamp(cmul(z, z) + juliaC * 0.48, vec2(-1.8), vec2(1.8));
+                    }
+                    q.xy += (z - base * 0.48) * 0.88;
+                    q.z += (z.x + z.y) * 0.10;
+                }
+
+                return q;
             }
 
             float miniBulbDE(vec3 p, float power, int kind, float phase, out float trap);
@@ -1255,6 +1347,7 @@ float satelliteForm(
             float journeyDE(
                 vec3 p,
                 int kind,
+                int family,
                 float phase,
                 out float trap
             ) {
@@ -1288,13 +1381,16 @@ float satelliteForm(
                 q.xy += vec2(
                     sin(q.z * 0.72 + phase * 2.0),
                     cos(q.z * 0.61 - phase * 1.7)
-                ) * bassShape * 0.105;
-                q.xy = rot(q.xy, midShape * 0.13 +
-                    sin(q.z * 0.34 + phase) * midShape * 0.045);
+                ) * bassShape * 0.20;
+                q.xy = rot(q.xy, midShape * 0.24 +
+                    sin(q.z * 0.34 + phase) * midShape * 0.075);
                 q.z += sin(length(q.xy) * 3.1 + phase * 2.0)
-                    * bassShape * 0.045;
+                    * bassShape * 0.085;
                 q += normalize(q + vec3(0.0001)) *
-                    sin(q.x * 8.0 + q.y * 6.0 + phase) * highDetail * 0.012;
+                    sin(q.x * 8.0 + q.y * 6.0 + phase) * highDetail * 0.032;
+
+                // Distinct fractal family transforms are part of the 3D field.
+                q = applyFractalFamilyWarp(q, family, phase);
 
                 float baseTrap = 10.0;
 
@@ -1364,6 +1460,7 @@ float satelliteForm(
             vec3 journeyNormal(
                 vec3 p,
                 int kind,
+                int family,
                 float phase
             ) {
                 float e = 0.0028;
@@ -1374,10 +1471,10 @@ float satelliteForm(
 
                 float a, b, c, d;
 
-                journeyDE(p + k1 * e, kind, phase, a);
-                journeyDE(p + k2 * e, kind, phase, b);
-                journeyDE(p + k3 * e, kind, phase, c);
-                journeyDE(p + k4 * e, kind, phase, d);
+                journeyDE(p + k1 * e, kind, family, phase, a);
+                journeyDE(p + k2 * e, kind, family, phase, b);
+                journeyDE(p + k3 * e, kind, family, phase, c);
+                journeyDE(p + k4 * e, kind, family, phase, d);
 
                 return normalize(k1 * a + k2 * b + k3 * c + k4 * d);
             }
@@ -1394,9 +1491,14 @@ float satelliteForm(
     float midPulse = smoothstep(0.008, 0.20, uAudio.y);
     float highPulse = smoothstep(0.006, 0.18, uAudio.z);
 
-    // Slowly evolving species cycle.
-    float cycle = floor(t / 48.0);
+    // Each 43-second leg advances exactly one 8.6-unit realm interval.
+    // The camera approaches from the front, stays outside the structure,
+    // turns away at closest approach, and arcs toward the next destination.
+    const float realmSpacing = 8.6;
+    const float legDuration = 43.0;
+    float cycle = floor(t / legDuration);
     int cycleIndex = int(cycle);
+    float journeyPhase = fract(t / legDuration);
     int kind = luminousSpeciesForCycle(cycleIndex);
     int family = cycleIndex == 0
         ? int(uOpeningFamily + 0.5)
@@ -1405,17 +1507,36 @@ float satelliteForm(
         family = (family + 1) % 7;
     }
     float destinationSeed = worldHash(float(cycleIndex) * 2.17 + 4.9);
-    float journeyPhase = fract(t / 48.0);
-    float previousRouteSeed = cycleIndex == 0
-        ? 0.5
-        : worldHash(float(cycleIndex - 1) * 2.17 + 4.9);
-    float previousRouteYaw = (previousRouteSeed - 0.5) * 0.48;
-    float currentRouteYaw = (destinationSeed - 0.5) * 0.48;
-    float routeTurn = smoothstep(0.58, 0.82, journeyPhase);
-    float routeYaw = mix(previousRouteYaw, currentRouteYaw, routeTurn);
-    float previousRoutePitch = (worldHash(float(cycleIndex - 1) * 3.11 + 8.2) - 0.5) * 0.12;
-    float currentRoutePitch = (worldHash(float(cycleIndex) * 3.11 + 8.2) - 0.5) * 0.12;
-    float routePitch = mix(previousRoutePitch, currentRoutePitch, routeTurn);
+    float currentSide = worldHash(float(cycleIndex) + 18.3) < 0.5 ? -1.0 : 1.0;
+    float nextSide = worldHash(float(cycleIndex + 1) + 18.3) < 0.5 ? -1.0 : 1.0;
+    float sideTransition = smoothstep(0.72, 1.0, journeyPhase);
+    float routeSide = mix(currentSide, nextSide, sideTransition);
+
+    float realmCenterZ = float(cycleIndex) * realmSpacing;
+    float realmCenterX = sin(realmCenterZ * 0.025) * 0.72;
+    float realmCenterY = cos(realmCenterZ * 0.019) * 0.48;
+    float relativeZ = -realmSpacing * 0.5 + journeyPhase * realmSpacing;
+    float cameraZ = realmCenterZ + relativeZ;
+    // Follow the same slow centreline drift used by the realm geometry. The
+    // lateral offset creates a real fly-by path with a minimum 3.15-unit
+    // clearance from the realm centre instead of a straight collision course.
+    float cameraCenterX = sin(cameraZ * 0.025) * 0.72;
+    float cameraCenterY = cos(cameraZ * 0.019) * 0.48;
+    float cameraX = cameraCenterX + routeSide * 3.15;
+    float cameraY = cameraCenterY + sin(t * 0.037 + uWorldSeed * 6.28318) * 0.20;
+
+    // The GLSL yaw/pitch convention rotates +Z toward +X/+Y for positive
+    // angles, so aim vectors use target-minus-camera in both components.
+    float approachYaw = atan(realmCenterX - cameraX, realmCenterZ - cameraZ);
+    float approachPitch = atan(realmCenterY - cameraY, realmCenterZ - cameraZ);
+    float nextCenterZ = realmCenterZ + realmSpacing;
+    float nextCenterX = sin(nextCenterZ * 0.025) * 0.72;
+    float nextCenterY = cos(nextCenterZ * 0.019) * 0.48;
+    float departureYaw = atan(nextCenterX - cameraX, nextCenterZ - cameraZ);
+    float departurePitch = atan(nextCenterY - cameraY, nextCenterZ - cameraZ);
+    float turnProgress = smoothstep(0.34, 0.72, journeyPhase);
+    float routeYaw = mix(approachYaw, departureYaw, turnProgress);
+    float routePitch = mix(approachPitch, departurePitch, turnProgress);
 
     float phase =
         worldHash(float(cycleIndex) + 0.61) * 6.2831853
@@ -1489,13 +1610,10 @@ float satelliteForm(
         1.32
     ));
 
-    // Each 48-second passage approaches a realm, makes a slow guided turn,
-    // then carries the camera forward toward the next randomly selected world.
-    float gentleYaw =
-        uCamera.x + routeYaw + sin(t * 0.018) * 0.025;
-
-    float gentlePitch =
-        uCamera.y + routePitch + cos(t * 0.014) * 0.018;
+    // Camera orientation follows the actual curved flight path. Touch input
+    // remains additive and can still steer the journey.
+    float gentleYaw = uCamera.x + routeYaw + sin(t * 0.018) * 0.018;
+    float gentlePitch = uCamera.y + routePitch + cos(t * 0.014) * 0.014;
 
     float cy = cos(gentleYaw);
     float sy = sin(gentleYaw);
@@ -1509,18 +1627,9 @@ float satelliteForm(
 
     rd = normalize(rd);
 
-    // Slow, weightless travel.
-    // Bass no longer accelerates the camera.
-    float flightSpeed = 0.20;
-
-    float routeArc = sin(journeyPhase * PI);
-    vec3 ro = vec3(
-        sin(t * 0.045 + destinationSeed * 2.0) * 0.28 +
-            routeArc * (destinationSeed - 0.5) * 0.34,
-        cos(t * 0.038 + destinationSeed * 1.4) * 0.18 +
-            routeArc * (worldHash(float(cycleIndex) + 12.7) - 0.5) * 0.18,
-        -2.9 + t * flightSpeed
-    );
+    // This is the camera's world-space position, not just a rotated view ray.
+    // Its lateral clearance keeps it outside the fractal while it passes by.
+    vec3 ro = vec3(cameraX, cameraY, cameraZ);
 
     // Bounded mobile raymarch.
     float travel = 0.0;
@@ -1538,6 +1647,7 @@ float satelliteForm(
         float distanceField = journeyDE(
             p,
             kind,
+            family,
             phase,
             localTrap
         );
@@ -1557,9 +1667,9 @@ float satelliteForm(
         }
 
         float safeStep = clamp(
-            distanceField * 0.62,
-            0.012,
-            0.28
+            distanceField * 0.42,
+            0.008,
+            0.20
         );
 
         travel += safeStep;
@@ -1609,6 +1719,7 @@ float satelliteForm(
         vec3 normal = journeyNormal(
             hitPoint,
             kind,
+            family,
             phase
         );
 
@@ -1657,7 +1768,7 @@ float satelliteForm(
             familyDetail * 0.72 + phase * 0.04 + float(family) * 0.13,
             float(family) + 2.0
         );
-        col += familyTint * familyDetail * (0.075 + midPulse * 0.055 + highPulse * 0.065);
+        col += familyTint * familyDetail * (0.10 + midPulse * 0.065 + highPulse * 0.075);
 
         // Distance fog preserves the sense of depth.
         float fog = exp(-travel * 0.045);
