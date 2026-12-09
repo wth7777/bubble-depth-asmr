@@ -32,6 +32,27 @@ import java.util.concurrent.atomic.AtomicInteger
 import javax.microedition.khronos.opengles.GL10
 import kotlin.random.Random
 
+private data class LuminousSessionSeed(
+    val seed: Float,
+    val openingSpecies: Int,
+    val openingFamily: Int
+)
+
+private fun nextLuminousSessionSeed(context: Context): LuminousSessionSeed {
+    val prefs = context.getSharedPreferences("luminous_realms_session", Context.MODE_PRIVATE)
+    val previousSpecies = prefs.getInt("last_opening_species", -1)
+    val previousFamily = prefs.getInt("last_opening_family", -1)
+    var species = Random.nextInt(0, 4)
+    var family = Random.nextInt(0, 7)
+    if (species == previousSpecies) species = (species + Random.nextInt(1, 4)) % 4
+    if (family == previousFamily) family = (family + Random.nextInt(1, 7)) % 7
+    prefs.edit()
+        .putInt("last_opening_species", species)
+        .putInt("last_opening_family", family)
+        .apply()
+    return LuminousSessionSeed(Random.nextFloat(), species, family)
+}
+
 /**
  * Safe host for the GLES3 scene. It probes ES3 before starting GLSurfaceView's GL thread,
  * catches renderer/shader failures, and exposes explicit host lifecycle methods for Compose.
@@ -63,7 +84,7 @@ class FractalDriftView(
             showFallback("This device does not report OpenGL ES 3.0 support.")
         } else {
             try {
-                val scene = FractalRenderer { message, error ->
+                val scene = FractalRenderer(nextLuminousSessionSeed(context)) { message, error ->
                     mainHandler.post { showFallback(message, error) }
                 }
                 val gl = TouchGLSurfaceView(context) { x, y, dx, dy, phase -> scene.onGesture(x, y, dx, dy, phase) }
@@ -315,7 +336,10 @@ private class TouchGLSurfaceView(
     }
 }
 
-private class FractalRenderer(private val onFailure: (String, Throwable?) -> Unit) : GLSurfaceView.Renderer {
+private class FractalRenderer(
+    private val sessionSeed: LuminousSessionSeed,
+    private val onFailure: (String, Throwable?) -> Unit
+) : GLSurfaceView.Renderer {
     @Volatile var audioReactive = true
     @Volatile var mood = 0
     private var program = 0
@@ -330,6 +354,14 @@ private class FractalRenderer(private val onFailure: (String, Throwable?) -> Uni
 
     private var cameraYaw = 0f
     private var cameraPitch = 0f
+    // A new seed is generated for each renderer/session so the opening realm,
+    // fractal family order, parameters and palette are not fixed between launches.
+    private val worldSeed = sessionSeed.seed
+    private var lastAudioSampleNs = 0L
+    private var smoothBass = 0f
+    private var smoothMids = 0f
+    private var smoothHighs = 0f
+    private var lastAudioLogNs = 0L
         private data class SeedRequest(
         val x: Float,
         val y: Float,
@@ -385,8 +417,26 @@ private class FractalRenderer(private val onFailure: (String, Throwable?) -> Uni
         try {
             GLES30.glClear(GLES30.GL_COLOR_BUFFER_BIT)
             if (program == 0) return
-        val t=(System.nanoTime()-startNs)/1_000_000_000f
-        val a=if(audioReactive) FractalAudioBus.snapshot() else FractalAudioBus.Snapshot(0f,0f,0f,0f)
+        val nowNs = System.nanoTime()
+        val t = (nowNs - startNs) / 1_000_000_000f
+        val audio = if (audioReactive) FractalAudioBus.snapshot()
+            else FractalAudioBus.Snapshot(0f, 0f, 0f, 0f)
+        val audioDt = if (lastAudioSampleNs == 0L) 0.016f
+            else ((nowNs - lastAudioSampleNs) / 1_000_000_000f).coerceIn(0.001f, 0.05f)
+        lastAudioSampleNs = nowNs
+        // Smooth attack/release envelopes: musical changes reshape the world
+        // gradually instead of producing beat-synchronous bouncing.
+        smoothBass = smoothAudioBand(smoothBass, audio.bass, audioDt)
+        smoothMids = smoothAudioBand(smoothMids, audio.mids, audioDt)
+        smoothHighs = smoothAudioBand(smoothHighs, audio.highs, audioDt)
+        if (nowNs - lastAudioLogNs >= 5_000_000_000L) {
+            lastAudioLogNs = nowNs
+            Log.i(
+                "FractalDrift",
+                "AUDIO_BANDS enabled=$audioReactive raw=${audio.bass},${audio.mids},${audio.highs} " +
+                    "smoothed=$smoothBass,$smoothMids,$smoothHighs"
+            )
+        }
 
         cameraYaw += (targetYaw - cameraYaw) * 0.035f
         cameraPitch += (targetPitch - cameraPitch) * 0.035f
@@ -424,7 +474,10 @@ private class FractalRenderer(private val onFailure: (String, Throwable?) -> Uni
         GLES30.glEnableVertexAttribArray(pos)
         GLES30.glVertexAttribPointer(pos,2,GLES30.GL_FLOAT,false,0,quad)
         uniform1f("uTime",t); uniform2f("uResolution",width.toFloat(),height.toFloat())
-        uniform3f("uAudio",a.bass,a.mids,a.highs)
+        uniform3f("uAudio", smoothBass, smoothMids, smoothHighs)
+        uniform1f("uWorldSeed", worldSeed)
+        uniform1f("uOpeningSpecies", sessionSeed.openingSpecies.toFloat())
+        uniform1f("uOpeningFamily", sessionSeed.openingFamily.toFloat())
         uniform1f("uMood",mood.toFloat())
         uniform4f(
             "uCamera",
@@ -471,6 +524,13 @@ private class FractalRenderer(private val onFailure: (String, Throwable?) -> Uni
             }
         }
     }
+    private fun smoothAudioBand(current: Float, raw: Float, dt: Float): Float {
+        val target = raw.coerceIn(0f, 1f)
+        val rate = if (target > current) 2.6f else 0.72f
+        val blend = 1f - kotlin.math.exp(-rate * dt)
+        return (current + (target - current) * blend).coerceIn(0f, 1f)
+    }
+
     fun release() {
         if (program != 0) {
             GLES30.glDeleteProgram(program)
@@ -648,6 +708,9 @@ private class FractalRenderer(private val onFailure: (String, Throwable?) -> Uni
             uniform float uTime;
             uniform vec2 uResolution;
             uniform vec3 uAudio;
+            uniform float uWorldSeed;
+            uniform float uOpeningSpecies;
+            uniform float uOpeningFamily;
             uniform float uMood;
             uniform vec4 uSeeds[8];
             uniform vec4 uCamera;
@@ -655,9 +718,70 @@ private class FractalRenderer(private val onFailure: (String, Throwable?) -> Uni
             const float PI=3.14159265359;
             vec2 rot(vec2 p,float a){float c=cos(a),s=sin(a);return mat2(c,-s,s,c)*p;}
             
+            float worldHash(float x) {
+                return fract(sin(x * 127.1 + uWorldSeed * 311.7) * 43758.5453);
+            }
+
             int luminousSpeciesForCycle(int cycle){
-                float h=fract(sin(float(cycle)*127.1+311.7)*43758.5453);
-                return int(floor(h*4.0));
+                if (cycle == 0) return int(uOpeningSpecies + 0.5);
+                return int(floor(worldHash(float(cycle) * 1.731 + 0.37) * 4.0));
+            }
+
+            // Seven bounded 2D complex-plane families. These are rendered as
+            // detailed spatial overlays on the 3D journey, not misrepresented
+            // as 3D distance estimators.
+            vec2 cmul(vec2 a, vec2 b) {
+                return vec2(a.x*b.x-a.y*b.y, a.x*b.y+a.y*b.x);
+            }
+
+            float fractalFamilyField(vec2 point, int family, float phase) {
+                vec2 c = point * 0.78;
+                vec2 z = (family == 5) ? vec2(0.0) : c;
+                vec2 previous = vec2(0.0);
+                vec2 zBeforePrevious = vec2(0.0);
+                vec2 juliaC = vec2(-0.19 + 0.11*cos(phase), 0.66 + 0.10*sin(phase*0.73));
+                float trap = 4.0;
+                float escaped = 0.0;
+                for (int i=0; i<12; i++) {
+                    previous = z;
+                    if (family == 0) {
+                        // Burning Ship: fold both components before squaring.
+                        z = abs(z);
+                        z = cmul(z,z) + c;
+                    } else if (family == 1) {
+                        // Tricorn: conjugate before squaring.
+                        z = vec2(z.x*z.x-z.y*z.y, -2.0*z.x*z.y) + c;
+                    } else if (family == 2) {
+                        // Cubic Multibrot.
+                        vec2 z2 = cmul(z,z);
+                        z = cmul(z2,z) + c;
+                    } else if (family == 3) {
+                        // Phoenix recurrence with a bounded previous-orbit term.
+                        z = cmul(z,z) + c + cmul(vec2(-0.19,0.08), zBeforePrevious);
+                    } else if (family == 4) {
+                        // Nova-style relaxed Newton iteration for z^3-1.
+                        vec2 z2 = cmul(z,z);
+                        vec2 z3 = cmul(z2,z) - vec2(1.0,0.0);
+                        float denom = max(dot(z2,z2), 0.025);
+                        vec2 quotient = vec2(
+                            (z3.x*z2.x + z3.y*z2.y)/denom,
+                            (z3.y*z2.x - z3.x*z2.y)/denom
+                        ) / 3.0;
+                        z = z - quotient * 0.78 + c * 0.035;
+                    } else if (family == 5) {
+                        // Classic Mandelbrot.
+                        z = cmul(z,z) + c;
+                    } else {
+                        // Julia set with a launch-specific parameter.
+                        z = cmul(z,z) + juliaC;
+                    }
+                    zBeforePrevious = previous;
+                    float r2 = dot(z,z);
+                    trap = min(trap, abs(r2 - (0.58 + 0.08*sin(phase))));
+                    if (r2 > 36.0) { escaped = float(i+1)/12.0; break; }
+                }
+                float filaments = exp(-trap * 7.5);
+                return clamp(filaments * 0.78 + escaped * 0.42, 0.0, 1.0);
             }
 
             float miniBulbDE(vec3 p, float power, int kind, float phase, out float trap);
@@ -1126,8 +1250,6 @@ float satelliteForm(
 
 
 
-
-
                                     // Repeated 3D fractal structures create the illusion of an endless world.
             // The camera physically travels through successive instances.
             float journeyDE(
@@ -1156,6 +1278,23 @@ float satelliteForm(
                     p.xy - center,
                     localZ
                 );
+
+                // Continuous musical deformation of the actual 3D field.
+                // Bass bends broad structures; mids twist/fold them; highs
+                // add a restrained fine-scale surface displacement.
+                float bassShape = clamp(uAudio.x, 0.0, 1.0);
+                float midShape = clamp(uAudio.y, 0.0, 1.0);
+                float highDetail = clamp(uAudio.z, 0.0, 1.0);
+                q.xy += vec2(
+                    sin(q.z * 0.72 + phase * 2.0),
+                    cos(q.z * 0.61 - phase * 1.7)
+                ) * bassShape * 0.105;
+                q.xy = rot(q.xy, midShape * 0.13 +
+                    sin(q.z * 0.34 + phase) * midShape * 0.045);
+                q.z += sin(length(q.xy) * 3.1 + phase * 2.0)
+                    * bassShape * 0.045;
+                q += normalize(q + vec3(0.0001)) *
+                    sin(q.x * 8.0 + q.y * 6.0 + phase) * highDetail * 0.012;
 
                 float baseTrap = 10.0;
 
@@ -1256,18 +1395,46 @@ float satelliteForm(
     float highPulse = smoothstep(0.006, 0.18, uAudio.z);
 
     // Slowly evolving species cycle.
-    float cycle = floor(t / 110.0);
-    int kind = luminousSpeciesForCycle(int(cycle));
+    float cycle = floor(t / 48.0);
+    int cycleIndex = int(cycle);
+    int kind = luminousSpeciesForCycle(cycleIndex);
+    int family = cycleIndex == 0
+        ? int(uOpeningFamily + 0.5)
+        : int(mod(floor(uWorldSeed * 7.0) + float(cycleIndex) * 3.0, 7.0));
+    if (cycleIndex > 0 && family == int(uOpeningFamily + 0.5)) {
+        family = (family + 1) % 7;
+    }
+    float destinationSeed = worldHash(float(cycleIndex) * 2.17 + 4.9);
+    float journeyPhase = fract(t / 48.0);
+    float previousRouteSeed = cycleIndex == 0
+        ? 0.5
+        : worldHash(float(cycleIndex - 1) * 2.17 + 4.9);
+    float previousRouteYaw = (previousRouteSeed - 0.5) * 0.48;
+    float currentRouteYaw = (destinationSeed - 0.5) * 0.48;
+    float routeTurn = smoothstep(0.58, 0.82, journeyPhase);
+    float routeYaw = mix(previousRouteYaw, currentRouteYaw, routeTurn);
+    float previousRoutePitch = (worldHash(float(cycleIndex - 1) * 3.11 + 8.2) - 0.5) * 0.12;
+    float currentRoutePitch = (worldHash(float(cycleIndex) * 3.11 + 8.2) - 0.5) * 0.12;
+    float routePitch = mix(previousRoutePitch, currentRoutePitch, routeTurn);
 
     float phase =
-        fract(float(int(cycle) + 1) * 0.61803398875)
-        * 6.2831853
-        + sin(t * 0.025) * 0.035
-        + midPulse * 0.025;
+        worldHash(float(cycleIndex) + 0.61) * 6.2831853
+        + sin(t * 0.025 + destinationSeed * 6.28318) * 0.035
+        + midPulse * 0.12;
+    float familyDetail = fractalFamilyField(
+        uv * (1.35 + destinationSeed * 0.42) +
+        vec2(destinationSeed * 1.7, phase * 0.11),
+        family,
+        phase
+    );
 
     // Touch events bend the view in different ways.
     // Their effects are temporary and naturally dissolve.
     vec2 rayUV = uv;
+    rayUV += vec2(
+        sin(uv.y * 5.0 + phase + familyDetail * 2.0),
+        cos(uv.x * 4.0 - phase + familyDetail * 2.0)
+    ) * (familyDetail - 0.32) * 0.018;
 
     for (int i = 0; i < 8; i++) {
         vec4 s = uSeeds[i];
@@ -1322,11 +1489,13 @@ float satelliteForm(
         1.32
     ));
 
+    // Each 48-second passage approaches a realm, makes a slow guided turn,
+    // then carries the camera forward toward the next randomly selected world.
     float gentleYaw =
-        uCamera.x + sin(t * 0.018) * 0.025;
+        uCamera.x + routeYaw + sin(t * 0.018) * 0.025;
 
     float gentlePitch =
-        uCamera.y + cos(t * 0.014) * 0.018;
+        uCamera.y + routePitch + cos(t * 0.014) * 0.018;
 
     float cy = cos(gentleYaw);
     float sy = sin(gentleYaw);
@@ -1344,9 +1513,12 @@ float satelliteForm(
     // Bass no longer accelerates the camera.
     float flightSpeed = 0.20;
 
+    float routeArc = sin(journeyPhase * PI);
     vec3 ro = vec3(
-        sin(t * 0.045) * 0.28,
-        cos(t * 0.038) * 0.18,
+        sin(t * 0.045 + destinationSeed * 2.0) * 0.28 +
+            routeArc * (destinationSeed - 0.5) * 0.34,
+        cos(t * 0.038 + destinationSeed * 1.4) * 0.18 +
+            routeArc * (worldHash(float(cycleIndex) + 12.7) - 0.5) * 0.18,
         -2.9 + t * flightSpeed
     );
 
@@ -1458,7 +1630,9 @@ float satelliteForm(
             trap * 2.7
             + travel * 0.075
             + phase * 0.06
-            + midPulse * 0.07;
+            + midPulse * 0.24
+            + familyDetail * 0.62
+            + highPulse * 0.11;
 
         vec3 surfaceColor = miniSpeciesPalette(
             surfaceCoordinate,
@@ -1472,12 +1646,18 @@ float satelliteForm(
         );
 
         float lighting = 0.25 + diffuse * 0.78;
+        lighting *= 1.0 + bassPulse * 0.045 + midPulse * 0.035;
 
         col = surfaceColor * lighting;
         col += secondaryColor * rim * 0.38;
 
         // Soft volumetric light around the fractal surface.
-        col += secondaryColor * accumulatedGlow * 1.8;
+        col += secondaryColor * accumulatedGlow * (1.8 + highPulse * 0.22);
+        vec3 familyTint = realmSpectrum(
+            familyDetail * 0.72 + phase * 0.04 + float(family) * 0.13,
+            float(family) + 2.0
+        );
+        col += familyTint * familyDetail * (0.075 + midPulse * 0.055 + highPulse * 0.065);
 
         // Distance fog preserves the sense of depth.
         float fog = exp(-travel * 0.045);
@@ -1572,16 +1752,17 @@ float satelliteForm(
         }
     }
 
-    // Music remains atmospheric, never strobing.
-    col *= 1.0 + bassPulse * 0.025;
-
+    // Music response is slow and structural, never beat-bouncy or strobing.
+    // Each band contributes to a different visual scale.
+    col *= 1.0 + bassPulse * 0.035;
     col += realmSpectrum(
-        0.55 + phase * 0.03,
+        0.55 + phase * 0.03 + familyDetail * 0.18,
         float(kind) + 2.0
-    ) * midPulse * 0.012;
-
-    col += vec3(0.05, 0.04, 0.08)
-        * highPulse * 0.012;
+    ) * midPulse * 0.045;
+    col += realmSpectrum(
+        familyDetail * 0.8 + phase * 0.07,
+        float(family) + 3.0
+    ) * highPulse * (0.018 + familyDetail * 0.025);
 
     // Gentle vignette and display response.
     float vignette = 1.0 - smoothstep(
