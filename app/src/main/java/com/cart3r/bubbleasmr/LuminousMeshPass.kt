@@ -43,6 +43,7 @@ class LuminousMeshPass(
     private var lightLocation = -1
     private var glowLocation = -1
     private var colorShiftLocation = -1
+    private var uOpacity = -1
 
     private val combinedMatrix = FloatArray(16)
 
@@ -80,7 +81,8 @@ class LuminousMeshPass(
         viewProjection: FloatArray,
         model: FloatArray,
         glow: Float,
-        colorShift: Float
+        colorShift: Float,
+        opacity: Float = 1f
     ) {
         if (!surfaceReady || program == 0) return
 
@@ -141,22 +143,33 @@ class LuminousMeshPass(
             colorShift.coerceIn(-1f, 1f)
         )
 
-        GLES30.glEnable(GLES30.GL_DEPTH_TEST)
-        GLES30.glDepthMask(true)
+        GLES30.glUniform1f(
+            uOpacity,
+            opacity.coerceIn(0f, 1f)
+        )
+
+        val alpha = opacity.coerceIn(0f, 1f)
+
         GLES30.glEnable(GLES30.GL_BLEND)
         GLES30.glBlendFunc(
             GLES30.GL_SRC_ALPHA,
             GLES30.GL_ONE_MINUS_SRC_ALPHA
         )
 
-        GLES30.glBindVertexArray(gpuMesh.vao)
+        GLES30.glDepthMask(alpha >= 0.999f)
 
-        GLES30.glDrawElements(
-            GLES30.GL_TRIANGLES,
-            gpuMesh.indexCount,
-            GLES30.GL_UNSIGNED_INT,
-            0
-        )
+        try {
+            GLES30.glBindVertexArray(gpuMesh.vao)
+
+            GLES30.glDrawElements(
+                GLES30.GL_TRIANGLES,
+                gpuMesh.indexCount,
+                GLES30.GL_UNSIGNED_INT,
+                0
+            )
+        } finally {
+            GLES30.glDepthMask(true)
+        }
 
         GLES30.glBindVertexArray(0)
         GLES30.glUseProgram(0)

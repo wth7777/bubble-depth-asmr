@@ -86,6 +86,7 @@ class LuminousSceneDriverImpl(
     private var loadedDestination = -1
 
     private val atmosphereTouches = FloatArray(32)
+    private val retryAfterNanos = HashMap<Int, Long>()
 
     private val preparedWorlds = LinkedHashMap<Int, List<MeshPacket>>()
     private val requestedWorlds = HashSet<Int>()
@@ -118,15 +119,8 @@ class LuminousSceneDriverImpl(
         )
     }
 
-    /**
-     * Audio input is expected to be normalized to 0..1.
-     * Existing internal and external audio capture should call this.
-     */
-    fun setAudioLevels(
-        bass: Float,
-        mids: Float,
-        highs: Float
-    ) {
+    /** Audio input is expected to be normalized to 0..1. Existing internal and external audio capture should call this. */
+    fun setAudioLevels(bass: Float, mids: Float, highs: Float) {
         synchronized(lock) {
             bassInput = bass.coerceIn(0f, 1f)
             midsInput = mids.coerceIn(0f, 1f)
@@ -134,10 +128,7 @@ class LuminousSceneDriverImpl(
         }
     }
 
-    /**
-     * Steering is independent of the guided journey.
-     * Inputs are bounded offsets, not absolute world coordinates.
-     */
+    /** Steering is independent of the guided journey. Inputs are bounded offsets, not absolute world coordinates. */
     fun setSteering(x: Float, y: Float) {
         synchronized(lock) {
             steeringTargetX = x.coerceIn(-1f, 1f)
@@ -152,17 +143,8 @@ class LuminousSceneDriverImpl(
         }
     }
 
-    /**
-     * Touch coordinates are normalized to 0..1.
-     * A released touch remains visible and fades naturally.
-     */
-    fun setTouch(
-        slot: Int,
-        x: Float,
-        y: Float,
-        strength: Float,
-        lifetimeSeconds: Float = 5f
-    ) {
+    /** Touch coordinates are normalized to 0..1. A released touch remains visible and fades naturally. */
+    fun setTouch(slot: Int, x: Float, y: Float, strength: Float, lifetimeSeconds: Float = 5f) {
         if (slot !in 0..7) return
 
         synchronized(lock) {
@@ -177,15 +159,17 @@ class LuminousSceneDriverImpl(
 
     private fun requestWorld(id: Int) {
         val selectedRealm = realmFor(id)
+        val now = System.nanoTime()
 
         val shouldRequest = synchronized(lock) {
-            if (requestedWorlds.contains(id) ||
-                preparedWorlds.containsKey(id)
-            ) {
+            if (requestedWorlds.contains(id) || preparedWorlds.containsKey(id)) {
                 false
             } else {
-                requestedWorlds.add(id)
-                true
+                val retryAt = retryAfterNanos[id] ?: 0L
+                if (now < retryAt) false else {
+                    requestedWorlds.add(id)
+                    true
+                }
             }
         }
 
@@ -198,6 +182,7 @@ class LuminousSceneDriverImpl(
                 synchronized(lock) {
                     requestedWorlds.remove(id)
                     preparedWorlds[id] = packets.toList()
+                    retryAfterNanos.remove(id)
 
                     // Keep only the current and immediately upcoming worlds.
                     while (preparedWorlds.size > 2) {
@@ -213,25 +198,16 @@ class LuminousSceneDriverImpl(
                 }
             },
             onError = { error ->
-                onError(error)
+                synchronized(lock) {
+                    requestedWorlds.remove(id)
+                }
+                retryAfterNanos[id] = System.nanoTime() + 3_000_000_000L
             }
         )
     }
 
-    private fun onWorldError(id: Int, error: String) {
-        synchronized(lock) {
-            requestedWorlds.remove(id)
-        }
-    }
-
-    /**
-     * A world can be submitted by a preparation worker.
-     * The supplied arrays must not be mutated after submission.
-     */
-    fun submitWorld(
-        id: Int,
-        packets: List<MeshPacket>
-    ) {
+    /** A world can be submitted by a preparation worker. The supplied arrays must not be mutated after submission. */
+    fun submitWorld(id: Int, packets: List<MeshPacket>) {
         synchronized(lock) {
             if (id == destinationId) {
                 currentMeshes = packets.toList()
@@ -251,29 +227,16 @@ class LuminousSceneDriverImpl(
         updateJourney(dt)
         updateCamera(dt)
 
-        Matrix.setLookAtM(
-            view, 0,
-            cameraX, cameraY, cameraZ,
-            targetX, targetY, targetZ,
-            0f, 1f, 0f
-        )
+        Matrix.setLookAtM(view, 0, cameraX, cameraY, cameraZ, targetX, targetY, targetZ, 0f, 1f, 0f)
 
-        Matrix.multiplyMM(
-            viewProjection, 0,
-            projection, 0,
-            view, 0
-        )
+        Matrix.multiplyMM(viewProjection, 0, projection, 0, view, 0)
 
         cameraPosition[0] = cameraX
         cameraPosition[1] = cameraY
         cameraPosition[2] = cameraZ
 
         synchronized(lock) {
-            System.arraycopy(
-                touchData, 0,
-                atmosphereTouches, 0,
-                touchData.size
-            )
+            System.arraycopy(touchData, 0, atmosphereTouches, 0, touchData.size)
         }
 
         val atmosphere = LuminousAtmospherePass.Frame(
@@ -299,22 +262,12 @@ class LuminousSceneDriverImpl(
         )
     }
 
-    override fun drawMeshes(
-        meshPass: LuminousMeshPass,
-        frame: LuminousSceneDriver.Frame,
-        elapsedSeconds: Float
-    ) {
-        val packets = synchronized(lock) {
-            currentMeshes
-        }
+    override fun drawMeshes(meshPass: LuminousMeshPass, frame: LuminousSceneDriver.Frame, elapsedSeconds: Float) {
+        val packets = synchronized(lock) { currentMeshes }
 
         for (packet in packets) {
             Matrix.setIdentityM(model, 0)
-            System.arraycopy(
-                packet.modelMatrix, 0,
-                model, 0,
-                16
-            )
+            System.arraycopy(packet.modelMatrix, 0, model, 0, 16)
 
             meshPass.draw(
                 cacheKey = "${frame.destinationId}:${packet.key}",
@@ -330,9 +283,7 @@ class LuminousSceneDriverImpl(
     }
 
     private fun updateAudio(dt: Float) {
-        val input = synchronized(lock) {
-            floatArrayOf(bassInput, midsInput, highsInput)
-        }
+        val input = synchronized(lock) { floatArrayOf(bassInput, midsInput, highsInput) }
 
         val smoothing = 1f - kotlin.math.exp(-dt * 5.5f)
 
@@ -342,12 +293,9 @@ class LuminousSceneDriverImpl(
 
         // Musical movement is broad and gentle, never a flash.
         travel += dt * (0.012f + bass * 0.035f)
-        glow = (0.68f + bass * 0.22f + highs * 0.12f)
-            .coerceIn(0.55f, 1.1f)
+        glow = (0.68f + bass * 0.22f + highs * 0.12f).coerceIn(0.55f, 1.1f)
 
-        colorShift += (
-            mids * 0.12f + highs * 0.08f - colorShift
-        ) * smoothing * 0.35f
+        colorShift += (mids * 0.12f + highs * 0.08f - colorShift) * smoothing * 0.35f
     }
 
     private fun updateSteering(dt: Float) {
@@ -370,13 +318,10 @@ class LuminousSceneDriverImpl(
                 }
 
                 touchLife[i] = (touchLife[i] - dt).coerceAtLeast(0f)
-
                 val remaining = touchLife[i] / 18f
                 touchData[offset + 3] = remaining.coerceIn(0f, 1f)
 
-                if (touchLife[i] <= 0f) {
-                    touchData[offset + 2] = 0f
-                }
+                if (touchLife[i] <= 0f) touchData[offset + 2] = 0f
             }
         }
     }
@@ -425,9 +370,7 @@ class LuminousSceneDriverImpl(
                     destinationId = nextId
 
                     synchronized(lock) {
-                        currentMeshes =
-                            preparedWorlds[destinationId] ?: emptyList()
-
+                        currentMeshes = preparedWorlds[destinationId] ?: emptyList()
                         loadedDestination = destinationId
                     }
 
@@ -439,15 +382,12 @@ class LuminousSceneDriverImpl(
             }
         }
 
-        if (phase == Phase.DISCOVERY) {
-            realm = realmFor(destinationId)
-        }
+        if (phase == Phase.DISCOVERY) realm = realmFor(destinationId)
     }
 
     private fun updateCamera(dt: Float) {
         val centerZ = -30f - destinationId * 44f
-        val startZ = if (destinationId == 0) 14f
-                     else centerZ + 44f + 12f
+        val startZ = if (destinationId == 0) 14f else centerZ + 44f + 12f
         val viewingDistance = 11f
 
         val steerX = steeringX * 2.2f
@@ -465,7 +405,6 @@ class LuminousSceneDriverImpl(
 
             Phase.APPROACH -> {
                 val t = smooth(phaseTime / 10f)
-
                 val approachZ = centerZ + viewingDistance
                 cameraX = lerp(0f, steerX, 0.6f)
                 cameraY = 4f + steerY
@@ -480,8 +419,7 @@ class LuminousSceneDriverImpl(
                 val t = smooth(phaseTime / 2.5f)
                 cameraX = steerX * 0.7f
                 cameraY = 4f + steerY * 0.6f
-                cameraZ = centerZ + viewingDistance +
-                    sin(t * PI.toFloat()) * 0.35f
+                cameraZ = centerZ + viewingDistance + sin(t * PI.toFloat()) * 0.35f
 
                 targetX = 0f
                 targetY = 2f
@@ -513,18 +451,19 @@ class LuminousSceneDriverImpl(
             }
 
             Phase.DEPARTURE -> {
-                val t = smooth(phaseTime / 5f)
-                cameraX = lerp(2f + steerX, 0f, t)
-                cameraY = lerp(4.5f + steerY, 4f, t)
-                cameraZ = lerp(
-                    centerZ + viewingDistance + 1.5f,
-                    centerZ - 32f,
-                    t
-                )
+                val t = smooth(phaseTime / 7f)
+                val centerZ = -30f - destinationId * 44f
 
-                targetX = 0f
+                // Arc around the formation instead of flying through it.
+                val lateralArc = sin(t * PI.toFloat()) * 20f
+
+                cameraX = lateralArc + steeringX * 1.5f
+                cameraY = lerp(4.5f, 4f, t) + steerY
+                cameraZ = lerp(centerZ + 12.5f, centerZ - 32f, t)
+
+                targetX = lerp(0f, 0f, t)
                 targetY = 2.4f
-                targetZ = centerZ - 44f
+                targetZ = lerp(centerZ, centerZ - 44f, t)
             }
         }
 
@@ -558,20 +497,13 @@ class LuminousSceneDriverImpl(
         return t * t * (3f - 2f * t)
     }
 
-    private fun lerp(a: Float, b: Float, t: Float): Float {
-        return a + (b - a) * t
-    }
+    private fun lerp(a: Float, b: Float, t: Float): Float = a + (b - a) * t
 }
 
-/**
- * Supplies already-built CPU mesh packets.
- *
- * Implement this using the existing RealmWorldGenerator and
- * RealmStructureBuilder. Do not perform world generation on
- * the GL rendering thread.
- */
+/** Supplies already-built CPU mesh packets. Implement this using the existing RealmWorldGenerator and RealmStructureBuilder. Do not perform world generation on the GL rendering thread. */
 interface LuminousWorldSource {
 
+    /** Build CPU-side world data away from the GL thread. The callback supplies immutable mesh packets. It must never make OpenGL calls. */
     fun prepareDestination(
         destinationId: Int,
         realm: Int,

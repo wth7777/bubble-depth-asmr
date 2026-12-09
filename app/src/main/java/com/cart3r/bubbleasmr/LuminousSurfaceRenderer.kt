@@ -22,7 +22,7 @@ import javax.microedition.khronos.opengles.GL10
 class LuminousSurfaceRenderer(
     context: Context,
     private val scene: LuminousSceneDriver,
-    onError: (String) -> Unit
+    private val onError: (String) -> Unit
 ) : GLSurfaceView.Renderer {
 
     private val atmosphere =

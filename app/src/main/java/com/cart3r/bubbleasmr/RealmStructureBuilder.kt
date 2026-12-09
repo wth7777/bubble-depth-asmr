@@ -1,8 +1,13 @@
 package com.cart3r.bubbleasmr
 
+import com.cart3r.bubbleasmr.luminous.Vec3
 import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.math.cos
+import kotlin.math.max
+import kotlin.math.min
 import kotlin.math.sin
+import kotlin.math.sqrt
 
 /**
  * Converts generated realm structures into bounded triangle meshes.
