@@ -7,7 +7,6 @@ import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
 import kotlin.math.sqrt
-import com.cart3r.bubbleasmr.RealmJourneyTiming
 
 /**
  * CPU-side scene director.
@@ -30,21 +29,12 @@ class LuminousSceneDriverImpl(
         val colorShift: Float = 0f
     )
 
-    public enum class Phase {
-        DISCOVERY,
-        APPROACH,
-        ARRIVAL,
-        ORBIT,
-        REVEAL,
-        DEPARTURE
-    }
-
     private val lock = Any()
 
     private var width = 1
     private var height = 1
 
-    private var phase = Phase.DISCOVERY
+    private var phase = JourneyPhase.DISCOVERY
     private var phaseTime = 0f
     private var elapsed = 0f
     private var destinationId = 0
@@ -441,7 +431,7 @@ class LuminousSceneDriverImpl(
         val profile = journeyTiming.profile(phase)
         val duration = profile.duration
 
-        if (phase == Phase.ORBIT && phaseTime >= 1f) {
+        if (phase == JourneyPhase.ORBIT && phaseTime >= 1f) {
             val nextId = destinationId + 1
 
             if (nextWorldRequestedFor != destinationId) {
@@ -455,12 +445,12 @@ class LuminousSceneDriverImpl(
         phaseTime = 0f
 
         phase = when (phase) {
-            Phase.DISCOVERY -> Phase.APPROACH
-            Phase.APPROACH -> Phase.ARRIVAL
-            Phase.ARRIVAL -> Phase.ORBIT
-            Phase.ORBIT -> Phase.REVEAL
-            Phase.REVEAL -> Phase.DEPARTURE
-            Phase.DEPARTURE -> {
+            JourneyPhase.DISCOVERY -> JourneyPhase.APPROACH
+            JourneyPhase.APPROACH -> JourneyPhase.ARRIVAL
+            JourneyPhase.ARRIVAL -> JourneyPhase.ORBIT
+            JourneyPhase.ORBIT -> JourneyPhase.REVEAL
+            JourneyPhase.REVEAL -> JourneyPhase.DEPARTURE
+            JourneyPhase.DEPARTURE -> {
                 val nextId = destinationId + 1
 
                 val nextIsReady = synchronized(lock) {
@@ -470,7 +460,7 @@ class LuminousSceneDriverImpl(
                 if (!nextIsReady) {
                     phaseTime = duration
                     requestWorld(nextId)
-                    Phase.DEPARTURE
+                    JourneyPhase.DEPARTURE
                 } else {
                     destinationId = nextId
 
@@ -479,12 +469,12 @@ class LuminousSceneDriverImpl(
                     nextWorldRequestedFor = -1
                     realm = realmFor(destinationId)
 
-                    Phase.DISCOVERY
+                    JourneyPhase.DISCOVERY
                 }
             }
         }
 
-        if (phase == Phase.DISCOVERY) realm = realmFor(destinationId)
+        if (phase == JourneyPhase.DISCOVERY) realm = realmFor(destinationId)
     }
 
     private fun updateCamera(dt: Float) {
@@ -497,7 +487,7 @@ class LuminousSceneDriverImpl(
         val steerY = touchResponseFrame.steeringY * 1.3f
 
         when (phase) {
-            Phase.DISCOVERY -> {
+            JourneyPhase.DISCOVERY -> {
                 val t = journeyTiming.smoothStep(journeyTiming.phaseProgress(phaseTime, phase))
                 cameraX = steerX
                 cameraY = 4f + steerY
@@ -507,7 +497,7 @@ class LuminousSceneDriverImpl(
                 targetZ = centerZ
             }
 
-            Phase.APPROACH -> {
+            JourneyPhase.APPROACH -> {
                 val t = journeyTiming.smoothStep(journeyTiming.phaseProgress(phaseTime, phase))
                 val approachZ = centerZ + viewingDistance
                 cameraX = lerp(0f, steerX, 0.6f)
@@ -519,7 +509,7 @@ class LuminousSceneDriverImpl(
                 targetZ = centerZ
             }
 
-            Phase.ARRIVAL -> {
+            JourneyPhase.ARRIVAL -> {
                 val t = journeyTiming.smootherStep(journeyTiming.phaseProgress(phaseTime, phase))
                 cameraX = steerX * 0.7f
                 cameraY = 4f + steerY * 0.6f
@@ -530,7 +520,7 @@ class LuminousSceneDriverImpl(
                 targetZ = centerZ
             }
 
-            Phase.ORBIT -> {
+            JourneyPhase.ORBIT -> {
                 val angle = phaseTime / profile.duration * PI.toFloat() * 0.8f
                 val radius = 11f + sin(angle) * 1.1f
 
@@ -543,7 +533,7 @@ class LuminousSceneDriverImpl(
                 targetZ = centerZ
             }
 
-            Phase.REVEAL -> {
+            JourneyPhase.REVEAL -> {
                 val t = journeyTiming.smoothStep(journeyTiming.phaseProgress(phaseTime, phase))
                 cameraX = lerp(0f, 2f + steerX, t)
                 cameraY = 4.5f + steerY
@@ -554,7 +544,7 @@ class LuminousSceneDriverImpl(
                 targetZ = centerZ
             }
 
-            Phase.DEPARTURE -> {
+            JourneyPhase.DEPARTURE -> {
                 val t = journeyTiming.cosineEase(journeyTiming.phaseProgress(phaseTime, phase))
                 val centerZ = -30f - destinationId * 44f
 

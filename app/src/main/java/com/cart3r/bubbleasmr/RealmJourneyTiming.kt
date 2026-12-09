@@ -4,7 +4,17 @@ import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.exp
 
+enum class JourneyPhase {
+    DISCOVERY,
+    APPROACH,
+    ARRIVAL,
+    ORBIT,
+    REVEAL,
+    DEPARTURE
+}
+
 object RealmJourneyTiming {
+
     data class PhaseProfile(
         val duration: Float,
         val startSpeed: Float,
@@ -14,9 +24,9 @@ object RealmJourneyTiming {
         val orbitAmount: Float
     )
 
-    fun profile(phase: LuminousSceneDriverImpl.Phase): PhaseProfile {
+    fun profile(phase: JourneyPhase): PhaseProfile {
         return when (phase) {
-            LuminousSceneDriverImpl.Phase.DISCOVERY ->
+            JourneyPhase.DISCOVERY ->
                 PhaseProfile(
                     duration = 7.5f,
                     startSpeed = 0.12f,
@@ -26,7 +36,7 @@ object RealmJourneyTiming {
                     orbitAmount = 0.08f
                 )
 
-            LuminousSceneDriverImpl.Phase.APPROACH ->
+            JourneyPhase.APPROACH ->
                 PhaseProfile(
                     duration = 8.0f,
                     startSpeed = 0.30f,
@@ -36,7 +46,7 @@ object RealmJourneyTiming {
                     orbitAmount = 0.14f
                 )
 
-            LuminousSceneDriverImpl.Phase.ARRIVAL ->
+            JourneyPhase.ARRIVAL ->
                 PhaseProfile(
                     duration = 5.5f,
                     startSpeed = 0.72f,
@@ -46,7 +56,7 @@ object RealmJourneyTiming {
                     orbitAmount = 0.20f
                 )
 
-            LuminousSceneDriverImpl.Phase.ORBIT ->
+            JourneyPhase.ORBIT ->
                 PhaseProfile(
                     duration = 13.0f,
                     startSpeed = 0.06f,
@@ -56,7 +66,7 @@ object RealmJourneyTiming {
                     orbitAmount = 0.55f
                 )
 
-            LuminousSceneDriverImpl.Phase.REVEAL ->
+            JourneyPhase.REVEAL ->
                 PhaseProfile(
                     duration = 8.0f,
                     startSpeed = 0.06f,
@@ -66,7 +76,7 @@ object RealmJourneyTiming {
                     orbitAmount = 0.32f
                 )
 
-            LuminousSceneDriverImpl.Phase.DEPARTURE ->
+            JourneyPhase.DEPARTURE ->
                 PhaseProfile(
                     duration = 6.5f,
                     startSpeed = 0.12f,
@@ -106,7 +116,7 @@ object RealmJourneyTiming {
 
     fun phaseProgress(
         elapsed: Float,
-        phase: LuminousSceneDriverImpl.Phase
+        phase: JourneyPhase
     ): Float {
         val duration = profile(phase).duration.coerceAtLeast(0.1f)
         return (elapsed / duration).coerceIn(0f, 1f)
