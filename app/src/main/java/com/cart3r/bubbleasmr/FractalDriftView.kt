@@ -53,6 +53,7 @@ class FractalDriftView(
     private var renderer: LuminousSurfaceRenderer? = null
     private var sceneDriver: LuminousSceneDriverImpl? = null
     private var worldSource: LuminousWorldSourceImpl? = null
+    private var touchResponse: RealmTouchResponse? = null
     private var disposed = false
     private var hostResumed = false
     private var audioPermissionRequested = false
@@ -84,20 +85,20 @@ class FractalDriftView(
                 }
                 worldSource = ws
                 sceneDriver = driver
+                touchResponse = RealmTouchResponse()
                 renderer = scene
 
                 val gl = TouchGLSurfaceView(context) { x, y, dx, dy, phase ->
+                    touchResponse?.let { tr ->
+                        when (phase) {
+                            0 -> tr.pointerDown(x, y)
+                            1 -> tr.pointerMove(x, y)
+                            2 -> tr.pointerUp()
+                        }
+                    }
                     driver?.let { d ->
                         when (phase) {
-                            0 -> d.setTouch(0, x, y, 1.0f, 5.0f)
-                            1 -> {
-                                d.setSteering(dx * 4f, dy * 4f)
-                                d.setTouch(0, x, y, 1.0f, 5.0f)
-                            }
-                            2 -> {
-                                d.setTouch(0, x, y, 0f, 0f)
-                                d.releaseSteering()
-                            }
+                            2 -> d.releaseSteering()
                         }
                     }
                 }
@@ -182,15 +183,18 @@ class FractalDriftView(
         val scene = renderer
         val driver = sceneDriver
         val source = worldSource
+        val touch = touchResponse
         if (gl != null && scene != null) {
             runCatching { gl.queueEvent { scene.release() } }
             runCatching { gl.onPause() }
         }
         source?.close()
+        touch?.reset()
         glView = null
         renderer = null
         sceneDriver = null
         worldSource = null
+        touchResponse = null
         removeAllViews()
         onDisposed?.invoke(this)
     }
@@ -204,7 +208,7 @@ class FractalDriftView(
         glView = null
         renderer = null
         sceneDriver = null
-        worldSource = null
+        touchResponse = null
         FractalAudioBus.setEnabled(false)
         val detail = error?.let { "\n\nDiagnostic: ${it.javaClass.simpleName}: ${it.message ?: "no exception message"}" }.orEmpty()
         fallback.text = "LUMINOUS REALMS\n\n$message$detail\n\nBubble Drift and Sand Drift remain available."

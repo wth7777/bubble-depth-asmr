@@ -64,6 +64,11 @@ class LuminousSceneDriverImpl(
     private var steeringTargetX = 0f
     private var steeringTargetY = 0f
 
+    private val touchResponse = RealmTouchResponse()
+    private var touchResponseFrame = RealmTouchResponse.Frame(
+        0f, 0f, 0f, 0f, 0f, 0f, 0f, 10f, 0f, 0f, 0f, false
+    )
+
     private val touchData = FloatArray(32)
     private val touchLife = FloatArray(8)
 
@@ -262,8 +267,7 @@ class LuminousSceneDriverImpl(
         phaseTime += dt
 
         updateAudio(dt)
-        updateSteering(dt)
-        updateTouchEffects(dt)
+        touchResponseFrame = touchResponse.update(dt, realm)
         updateJourney(dt)
         updateCamera(dt)
         updateWorldTransition(dt)
@@ -319,23 +323,17 @@ class LuminousSceneDriverImpl(
 
         val packedEffects = FloatArray(32)
         var effectCount = 0
-        synchronized(lock) {
-            for (i in 0 until 8) {
-                val offset = i * 4
-                if (touchLife[i] <= 0f) continue
-
-                val source = i * 4
-                val target = effectCount * 8
-                packedEffects[target] = touchData[source]
-                packedEffects[target + 1] = touchData[source + 1]
-                packedEffects[target + 2] = 0f
-                packedEffects[target + 3] = touchData[source + 2]
-                packedEffects[target + 4] = 0.6f
-                packedEffects[target + 5] = touchData[source + 3]
-                packedEffects[target + 6] = 0f
-                packedEffects[target + 7] = 1f
-                effectCount++
-            }
+        if (touchResponseFrame.active) {
+            val target = 0
+            packedEffects[target] = touchResponseFrame.touchX
+            packedEffects[target + 1] = touchResponseFrame.touchY
+            packedEffects[target + 2] = 0f
+            packedEffects[target + 3] = touchResponseFrame.touchStrength
+            packedEffects[target + 4] = 0.6f
+            packedEffects[target + 5] = touchResponseFrame.touchAge
+            packedEffects[target + 6] = 0f
+            packedEffects[target + 7] = 1f
+            effectCount = 1
         }
 
         val outgoingAlpha = 1f - progress
@@ -426,34 +424,6 @@ class LuminousSceneDriverImpl(
         previousBassForBeat = bass
     }
 
-    private fun updateSteering(dt: Float) {
-        val smoothing = 1f - kotlin.math.exp(-dt * 3.2f)
-
-        synchronized(lock) {
-            steeringX += (steeringTargetX - steeringX) * smoothing
-            steeringY += (steeringTargetY - steeringY) * smoothing
-        }
-    }
-
-    private fun updateTouchEffects(dt: Float) {
-        synchronized(lock) {
-            for (i in 0 until 8) {
-                val offset = i * 4
-                if (touchLife[i] <= 0f) {
-                    touchData[offset + 2] = 0f
-                    touchData[offset + 3] = 0f
-                    continue
-                }
-
-                touchLife[i] = (touchLife[i] - dt).coerceAtLeast(0f)
-                val remaining = touchLife[i] / 18f
-                touchData[offset + 3] = remaining.coerceIn(0f, 1f)
-
-                if (touchLife[i] <= 0f) touchData[offset + 2] = 0f
-            }
-        }
-    }
-
     private fun updateJourney(dt: Float) {
         val duration = when (phase) {
             Phase.DISCOVERY -> 2.8f
@@ -515,8 +485,8 @@ class LuminousSceneDriverImpl(
         val startZ = if (destinationId == 0) 14f else centerZ + 44f + 12f
         val viewingDistance = 11f
 
-        val steerX = steeringX * 2.2f
-        val steerY = steeringY * 1.3f
+        val steerX = touchResponseFrame.steeringX * 2.2f
+        val steerY = touchResponseFrame.steeringY * 1.3f
 
         when (phase) {
             Phase.DISCOVERY -> {
