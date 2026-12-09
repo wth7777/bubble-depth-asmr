@@ -303,8 +303,13 @@ class LuminousSceneDriverImpl(
         frame: LuminousSceneDriver.Frame,
         elapsedSeconds: Float
     ) {
-        val (outgoing, incoming, progress) = synchronized(lock) {
-            currentMeshes to incomingMeshes to transitionProgress
+        val outgoing: List<MeshPacket>
+        val incoming: List<MeshPacket>
+        val progress: Float
+        synchronized(lock) {
+            outgoing = currentMeshes
+            incoming = incomingMeshes
+            progress = transitionProgress
         }
 
         val packedEffects = FloatArray(32)
