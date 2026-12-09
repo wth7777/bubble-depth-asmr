@@ -237,7 +237,7 @@ class FractalDriftView(
                     EGL14.EGL_RENDERABLE_TYPE, EGL_OPENGL_ES3_BIT_KHR,
                     EGL14.EGL_SURFACE_TYPE, EGL14.EGL_WINDOW_BIT,
                     EGL14.EGL_RED_SIZE, 8, EGL14.EGL_GREEN_SIZE, 8,
-                    EGL14.EGL_ALPHA_SIZE, 8,
+                    EGL14.EGL_BLUE_SIZE, 8, EGL14.EGL_ALPHA_SIZE, 8,
                     EGL14.EGL_NONE
                 )
                 val configs = arrayOfNulls<android.opengl.EGLConfig>(1)
@@ -357,8 +357,8 @@ private class FractalRenderer(
 
     private var cameraYaw = 0f
     private var cameraPitch = 0f
-    // A new seed is generated for each renderer/session so the opening realm,
-    // fractal family order, parameters and palette are not fixed between launches.
+    // A new seed is generated for each renderer/session so the opening 2D fractal
+    // family, destination sequence, parameters and palette vary between launches.
     private val worldSeed = sessionSeed.seed
     private var lastAudioSampleNs = 0L
     private var smoothBass = 0f
@@ -1340,9 +1340,7 @@ float satelliteForm(
     return exp(-abs(warpedRadius - 0.38) * 17.0);
 }
 
-
-
-                                    // Repeated 3D fractal structures create the illusion of an endless world.
+                                // Repeated 3D fractal structures create the illusion of an endless world.
             // The camera physically travels through successive instances.
             float journeyDE(
                 vec3 p,
@@ -1781,121 +1779,104 @@ float satelliteForm(
     }
 
     // Randomized touch-created environmental events.
-    for (int i = 0; i < 8; i++) {
-        vec4 s = uSeeds[i];
+    for(int i=0;i<8;i++){
+        vec4 s=uSeeds[i];
 
-        if (s.z < 0.0 || s.z > 8.5) {
-            continue;
-        }
+        if(s.z<0.0||s.z>8.5)continue;
 
-        float age = s.z;
-        float fade = 1.0 - smoothstep(5.5, 8.5, age);
+        float age=s.z;
+        float fade=1.0-smoothstep(5.5,8.5,age);
 
-        vec2 center = (
-            vec2(s.x, 1.0 - s.y) - 0.5
-        ) * vec2(
-            uResolution.x / uResolution.y,
+        vec2 center=(
+            vec2(s.x,1.0-s.y)-0.5
+        )*vec2(
+            uResolution.x/uResolution.y,
             1.0
         );
 
-        vec2 delta = uv - center;
-        float radius = length(delta);
-        float eventKind = floor(s.w + 0.5);
+        vec2 delta=uv-center;
+        float radius=length(delta);
+        float eventKind=floor(s.w+0.5);
 
-        vec3 eventColor = realmSpectrum(
-            s.w * 2.3 + age * 0.035 + phase,
-            eventKind + 1.0
+        vec3 eventColor=realmSpectrum(
+            s.w*2.3+age*0.035+phase,
+            eventKind+1.0
         );
 
-        if (eventKind < 1.0) {
-            float organicRadius =
+        if(eventKind<1.0){
+            float organicRadius=
                 0.30
-                + 0.075 * sin(
-                    atan(delta.y, delta.x) * 5.0
-                    + age * 1.2
-                    + s.w * 12.0
+                +0.075*sin(
+                    atan(delta.y,delta.x)*5.0
+                    +age*1.2
+                    +s.w*12.0
                 );
 
-            float portal = exp(
-                -abs(radius - organicRadius) * 24.0
+            float portal=exp(
+                -abs(radius-organicRadius)*24.0
             );
 
-            col += eventColor * portal * fade * 0.20;
+            col+=eventColor*portal*fade*0.20;
 
-        } else if (eventKind < 2.0) {
-            float burst = dustLayer(
-                delta * 3.0 + vec2(age * 0.12, -age * 0.16),
-                age * 1.8,
+        } else if(eventKind<2.0){
+            float burst=dustLayer(
+                delta*3.0+vec2(age*0.12,-age*0.16),
+                age*1.8,
                 19.0
             );
 
-            float expansion = smoothstep(
+            float expansion=smoothstep(
                 0.04,
                 0.42,
                 age
             );
 
-            col += eventColor
-                * burst
-                * expansion
-                * fade
-                * 0.30;
+            col+=eventColor
+                *burst
+                *expansion
+                *fade
+                *0.30;
 
-        } else if (eventKind < 3.0) {
+        } else if(eventKind<3.0){
             // Kind 2: real 3D fractal creation handled by journeyDE via uCreation.
             // Only a subtle temporary glow around the touched position.
-            float creationGlow = exp(-radius * radius * 6.0) * fade * 0.15;
+            float creationGlow=exp(-radius*radius*6.0)*fade*0.15;
 
-            col += eventColor * creationGlow;
+            col+=eventColor*creationGlow;
 
         } else {
-            float bloom = exp(
-                -radius * radius * 8.0
+            float bloom=exp(
+                -radius*radius*8.0
             );
-            float breathing = 0.8
-                + 0.2 * sin(age * 1.6 + s.w * 9.0);
+            float breathing=0.8
+                +0.2*sin(age*1.8+s.w*9.0);
 
-            col += eventColor
-                * bloom
-                * breathing
-                * fade
-                * 0.25;
+            col+=eventColor
+                *bloom
+                *breathing
+                *fade
+                *0.25;
         }
     }
 
     // Music response is slow and structural, never beat-bouncy or strobing.
     // Each band contributes to a different visual scale.
-    col *= 1.0 + bassPulse * 0.035;
-    col += realmSpectrum(
-        0.55 + phase * 0.03 + familyDetail * 0.18,
-        float(kind) + 2.0
-    ) * midPulse * 0.045;
-    col += realmSpectrum(
-        familyDetail * 0.8 + phase * 0.07,
-        float(family) + 3.0
-    ) * highPulse * (0.018 + familyDetail * 0.025);
+    col*=1.0+bass*0.045;
+    col+=palette(phase+field.y,float(species)+1.0,float(family))*mids*0.055;
+    col+=edgeColor*highs*(0.018+filaments*0.045);
 
-    // Gentle vignette and display response.
-    float vignette = 1.0 - smoothstep(
-        0.48,
-        1.25,
-        length(uv)
-    );
-
-    col *= 0.78 + 0.22 * vignette;
-
-    col = max(col, vec3(0.0));
-    col = col / (vec3(1.0) + col);
-
-    col = pow(
-        col,
-        vec3(0.95)
-    );
-
-    fragColor = vec4(
-        clamp(col, vec3(0.0), vec3(1.0)),
-        1.0
-    );
+    // Distance/turn atmosphere: soften the realm during departure, then
+    // let the next randomized realm reveal at a comfortable wide scale.
+    float realmReveal=smoothstep(0.0,0.11,phaseLeg);
+    float realmDeparture=1.0-smoothstep(0.86,1.0,phaseLeg);
+    float distanceFade=realmReveal*realmDeparture;
+    col=mix(sky,col,distanceFade);
+    float vignette=1.0-smoothstep(0.52,1.28,length(screen));
+    col*=0.76+0.24*vignette;
+    col=max(col,vec3(0.0));
+    col=col/(vec3(1.0)+col);
+    col=pow(col,vec3(0.94));
+    fragColor=vec4(clamp(col,vec3(0.0),vec3(1.0)),1.0);
 }"""
     }
 }
