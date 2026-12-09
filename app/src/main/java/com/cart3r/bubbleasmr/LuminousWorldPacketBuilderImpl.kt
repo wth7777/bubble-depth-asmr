@@ -125,9 +125,9 @@ class LuminousWorldPacketBuilderImpl : LuminousWorldPacketBuilder {
         comp: RealmCompositionDirector.Composition,
         destinationId: Int
     ): List<LuminousSceneDriverImpl.MeshPacket> {
-        val meshData = RealmCompositionMeshBuilder.buildForest(layout)
+        val meshData = RealmCompositionMeshBuilder().buildForest(layout)
 
-        if (meshData.positions.isEmpty() || meshData.indices.isEmpty()) {
+        if (meshData.positions.size == 0 || meshData.indices.size == 0) {
             return emptyList()
         }
 
@@ -182,9 +182,9 @@ class LuminousWorldPacketBuilderImpl : LuminousWorldPacketBuilder {
         comp: RealmCompositionDirector.Composition,
         destinationId: Int
     ): List<LuminousSceneDriverImpl.MeshPacket> {
-        val meshData = RealmCompositionMeshBuilder.buildGeometry(layout)
+        val meshData = RealmCompositionMeshBuilder().buildGeometry(layout)
 
-        if (meshData.positions.isEmpty() || meshData.indices.isEmpty()) {
+        if (meshData.positions.size == 0 || meshData.indices.size == 0) {
             return emptyList()
         }
 
