@@ -213,7 +213,7 @@ class FractalDriftView(
                     EGL14.EGL_RENDERABLE_TYPE, EGL_OPENGL_ES3_BIT_KHR,
                     EGL14.EGL_SURFACE_TYPE, EGL14.EGL_WINDOW_BIT,
                     EGL14.EGL_RED_SIZE, 8, EGL14.EGL_GREEN_SIZE, 8,
-                    EGL14.EGL_BLUE_SIZE, 8, EGL14.EGL_ALPHA_SIZE, 8,
+                    EGL14.EGL_ALPHA_SIZE, 8,
                     EGL14.EGL_NONE
                 )
                 val configs = arrayOfNulls<android.opengl.EGLConfig>(1)
