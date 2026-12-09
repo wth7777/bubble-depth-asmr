@@ -45,7 +45,6 @@ class LuminousMeshPass(
     private var glowLocation = -1
     private var colorShiftLocation = -1
     private var uOpacity = -1
-    private var uViewProjection = -1
     private var uTime = -1
     private var uRealm = -1
 
@@ -113,7 +112,7 @@ class LuminousMeshPass(
         GLES30.glUseProgram(program)
 
         GLES30.glUniformMatrix4fv(
-            uViewProjection,
+            mvpLocation,
             1,
             false,
             viewProjection,
@@ -187,6 +186,11 @@ class LuminousMeshPass(
 
         GLES30.glBindVertexArray(0)
         GLES30.glUseProgram(0)
+
+        val drawGlError = GLES30.glGetError()
+        if (drawGlError != GLES30.GL_NO_ERROR) {
+            Log.e("LuminousRealms", "GL error after mesh draw: $drawGlError")
+        }
     }
 
     /** Replaces an existing cached mesh with new data, freeing the old GL resources. */
@@ -409,6 +413,11 @@ class LuminousMeshPass(
             error("Mesh shader link failed: $log")
         }
 
+        val linkGlError = GLES30.glGetError()
+        if (linkGlError != GLES30.GL_NO_ERROR) {
+            Log.e("LuminousRealms", "GL error after mesh program link: $linkGlError")
+        }
+
         return result
     }
 
@@ -437,8 +446,18 @@ class LuminousMeshPass(
     }
 
     private fun cacheUniforms() {
-        uViewProjection = GLES30.glGetUniformLocation(program, "uViewProjection")
+        mvpLocation = GLES30.glGetUniformLocation(program, "uMvp")
         modelLocation = GLES30.glGetUniformLocation(program, "uModel")
+        if (mvpLocation == -1) {
+            Log.e("LuminousRealms", "Mesh uniform uMvp not found in program (R.raw.realm_mesh_vert / R.raw.realm_mesh_frag)")
+        }
+        if (modelLocation == -1) {
+            Log.e("LuminousRealms", "Mesh uniform uModel not found in program (R.raw.realm_mesh_vert / R.raw.realm_mesh_frag)")
+        }
+        Log.i(
+            "LuminousRealms",
+            "MESH_UNIFORMS_BOUND uMvp=$mvpLocation uModel=$modelLocation"
+        )
         lightLocation = GLES30.glGetUniformLocation(
             program,
             "uLightDirection"
