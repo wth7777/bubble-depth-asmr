@@ -44,6 +44,18 @@ class RealmGrowthEngine(
         val age: Float
     )
 
+    data class RealmGrowthSnapshot(
+        val destinationId: Int,
+        val seed: Int,
+        val realm: Int,
+        val branches: FloatArray,
+        val branchCount: Int,
+        val forms: FloatArray,
+        val formCount: Int,
+        val elapsedSeconds: Float,
+        val randomState: Int
+    )
+
     private class TouchAnchor {
         var active = false
         var held = false
@@ -67,6 +79,7 @@ class RealmGrowthEngine(
     private var highs = 0f
 
     private var elapsed = 0f
+    private var elapsedSeconds = 0f
     private var geometryRevision = 0L
     private var randomState = 0x13579BDF
 
@@ -141,14 +154,15 @@ class RealmGrowthEngine(
 
     @Synchronized
     fun update(deltaSeconds: Float) {
-        val dt = deltaSeconds.coerceIn(0f, 0.05f)
-        elapsed += dt
+        val safeDt = deltaSeconds.coerceIn(0f, 0.05f)
+        elapsed += safeDt
+        elapsedSeconds += safeDt
 
         for (anchor in anchors) {
             if (!anchor.active || !anchor.held) continue
 
-            anchor.holdTime += dt
-            anchor.growthTimer += dt
+            anchor.holdTime += safeDt
+            anchor.growthTimer += safeDt
 
             // Give the user time to settle their finger.
             if (anchor.holdTime < 0.65f) continue
@@ -163,7 +177,120 @@ class RealmGrowthEngine(
             }
         }
 
-        ageStructures(dt)
+        ageStructures(safeDt)
+    }
+
+    @Synchronized
+    fun clearTouchAnchors() {
+        for (anchor in anchors) {
+            anchor.active = false
+            anchor.held = false
+        }
+    }
+
+    /**
+     * Capture the current growth state as a snapshot.
+     */
+    @Synchronized
+    fun createSnapshot(
+        destinationId: Int,
+        seed: Int,
+        realm: Int
+    ): RealmGrowthSnapshot {
+        val branchData = FloatArray(branchCount * 12)
+        val formData = FloatArray(formCount * 8)
+
+        val savedBranchCount = copyBranchesTo(branchData)
+        val savedFormCount = copyFormsTo(formData)
+
+        return RealmGrowthSnapshot(
+            destinationId = destinationId,
+            seed = seed,
+            realm = realm,
+            branches = branchData,
+            branchCount = savedBranchCount,
+            forms = formData,
+            formCount = savedFormCount,
+            elapsedSeconds = elapsedSeconds,
+            randomState = randomState
+        )
+    }
+
+    /**
+     * Restore a previously captured snapshot, reconstructing the
+     * original branch and form data rather than generating new growth.
+     */
+    @Synchronized
+    fun restoreSnapshot(snapshot: RealmGrowthSnapshot): Boolean {
+        if (snapshot.branchCount > maxBranches) return false
+        if (snapshot.formCount > maxForms) return false
+
+        if (snapshot.branches.size < snapshot.branchCount * 12) {
+            return false
+        }
+
+        if (snapshot.forms.size < snapshot.formCount * 8) {
+            return false
+        }
+
+        for (i in branches.indices) branches[i] = null
+        for (i in forms.indices) forms[i] = null
+
+        branchCount = 0
+        formCount = 0
+
+        for (i in 0 until snapshot.branchCount) {
+            val o = i * 12
+
+            val start = Point(
+                snapshot.branches[o],
+                snapshot.branches[o + 1],
+                snapshot.branches[o + 2]
+            )
+
+            val end = Point(
+                snapshot.branches[o + 3],
+                snapshot.branches[o + 4],
+                snapshot.branches[o + 5]
+            )
+
+            branches[branchCount++] = Branch(
+                start = start,
+                end = end,
+                thickness = snapshot.branches[o + 6],
+                glow = snapshot.branches[o + 7],
+                age = snapshot.branches[o + 8],
+                depth = snapshot.branches[o + 9].toInt(),
+                growth = snapshot.branches[o + 10]
+            )
+        }
+
+        for (i in 0 until snapshot.formCount) {
+            val o = i * 8
+
+            forms[formCount++] = Form(
+                position = Point(
+                    snapshot.forms[o],
+                    snapshot.forms[o + 1],
+                    snapshot.forms[o + 2]
+                ),
+                scale = snapshot.forms[o + 3],
+                rotation = snapshot.forms[o + 4],
+                glow = snapshot.forms[o + 5],
+                layer = snapshot.forms[o + 6].toInt(),
+                age = snapshot.forms[o + 7]
+            )
+        }
+
+        elapsedSeconds = snapshot.elapsedSeconds
+        randomState = snapshot.randomState
+
+        // Do not restore an active finger press.
+        // Previously created structures remain intact.
+        clearTouchAnchors()
+
+        geometryRevision++
+        return true
     }
 
     private fun createInitialResponse(anchor: TouchAnchor) {
