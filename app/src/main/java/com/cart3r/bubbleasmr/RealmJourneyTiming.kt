@@ -5,7 +5,6 @@ import kotlin.math.cos
 import kotlin.math.exp
 
 object RealmJourneyTiming {
-
     data class PhaseProfile(
         val duration: Float,
         val startSpeed: Float,
@@ -15,7 +14,7 @@ object RealmJourneyTiming {
         val orbitAmount: Float
     )
 
-    internal fun profile(phase: LuminousSceneDriverImpl.Phase): PhaseProfile {
+    fun profile(phase: LuminousSceneDriverImpl.Phase): PhaseProfile {
         return when (phase) {
             LuminousSceneDriverImpl.Phase.DISCOVERY ->
                 PhaseProfile(
@@ -79,22 +78,22 @@ object RealmJourneyTiming {
         }
     }
 
-    internal fun smoothStep(value: Float): Float {
+    fun smoothStep(value: Float): Float {
         val t = value.coerceIn(0f, 1f)
         return t * t * (3f - 2f * t)
     }
 
-    internal fun smootherStep(value: Float): Float {
+    fun smootherStep(value: Float): Float {
         val t = value.coerceIn(0f, 1f)
         return t * t * t * (t * (t * 6f - 15f) + 10f)
     }
 
-    internal fun cosineEase(value: Float): Float {
+    fun cosineEase(value: Float): Float {
         val t = value.coerceIn(0f, 1f)
         return (1f - cos(t * PI.toFloat())) * 0.5f
     }
 
-    internal fun damp(
+    fun damp(
         current: Float,
         target: Float,
         dt: Float,
@@ -105,7 +104,7 @@ object RealmJourneyTiming {
         return current + (target - current) * alpha
     }
 
-    internal fun phaseProgress(
+    fun phaseProgress(
         elapsed: Float,
         phase: LuminousSceneDriverImpl.Phase
     ): Float {
