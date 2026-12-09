@@ -68,6 +68,8 @@ class LuminousSceneDriverImpl(
 
     private val touchInteraction = RealmTouchInteraction()
 
+    private val livingDetail = RealmLivingDetail()
+
     private val touchData = FloatArray(32)
     private val touchLife = FloatArray(8)
 
@@ -297,6 +299,9 @@ class LuminousSceneDriverImpl(
         realmAtmosphereProfile.update(dt)
         touchInteraction.setRealm(realm)
         touchInteraction.update(dt)
+        livingDetail.setRealm(realm)
+        livingDetail.setAudioLevels(bass, mids, highs)
+        val livingDetailFrame = livingDetail.update(dt)
         updateJourney(dt)
         updateCamera(dt)
         updateWorldTransition(dt)
