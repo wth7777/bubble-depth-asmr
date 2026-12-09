@@ -64,6 +64,8 @@ class LuminousSceneDriverImpl(
 
     private val realmAtmosphereProfile = RealmAtmosphereProfile()
 
+    private val transitionEnvelope = RealmTransitionEnvelope()
+
     private val touchData = FloatArray(32)
     private val touchLife = FloatArray(8)
 
@@ -248,6 +250,8 @@ class LuminousSceneDriverImpl(
                 transitionProgress + dt / 4.5f
             ).coerceIn(0f, 1f)
 
+            transitionEnvelope.update(transitionProgress, dt)
+
             if (transitionProgress >= 1f) {
                 currentMeshes = incomingMeshes
                 incomingMeshes = emptyList()
@@ -334,11 +338,9 @@ class LuminousSceneDriverImpl(
     ) {
         val outgoing: List<MeshPacket>
         val incoming: List<MeshPacket>
-        val progress: Float
         synchronized(lock) {
             outgoing = currentMeshes
             incoming = incomingMeshes
-            progress = transitionProgress
         }
 
         val packedEffects = FloatArray(32)
@@ -356,8 +358,8 @@ class LuminousSceneDriverImpl(
             effectCount = 1
         }
 
-        val outgoingAlpha = 1f - progress
-        val incomingAlpha = progress
+        val outgoingAlpha = transitionEnvelope.outgoingWeight
+        val incomingAlpha = transitionEnvelope.incomingWeight
 
         for (packet in outgoing) {
             Matrix.setIdentityM(model, 0)
@@ -615,6 +617,13 @@ class LuminousSceneDriverImpl(
             cameraX = targetX + dx * scale
             cameraY = targetY + dy * scale
             cameraZ = targetZ + dz * scale
+        }
+
+        // Apply transition arc and lift during destination crossfade.
+        // Both return to zero at the beginning and end of the transition.
+        if (transitionEnvelope.isTransitioning) {
+            cameraX += transitionEnvelope.cameraArc
+            cameraY += transitionEnvelope.cameraLift
         }
     }
 
