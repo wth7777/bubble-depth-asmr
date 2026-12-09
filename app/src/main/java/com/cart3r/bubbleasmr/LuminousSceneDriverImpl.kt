@@ -262,8 +262,33 @@ class LuminousSceneDriverImpl(
         )
     }
 
-    override fun drawMeshes(meshPass: LuminousMeshPass, frame: LuminousSceneDriver.Frame, elapsedSeconds: Float) {
+    override fun drawMeshes(
+        meshPass: LuminousMeshPass,
+        frame: LuminousSceneDriver.Frame,
+        elapsedSeconds: Float
+    ) {
         val packets = synchronized(lock) { currentMeshes }
+
+        val packedEffects = FloatArray(32)
+        var effectCount = 0
+        synchronized(lock) {
+            for (i in 0 until 8) {
+                val offset = i * 4
+                if (touchLife[i] <= 0f) continue
+
+                val source = i * 4
+                val target = effectCount * 8
+                packedEffects[target] = touchData[source]
+                packedEffects[target + 1] = touchData[source + 1]
+                packedEffects[target + 2] = 0f
+                packedEffects[target + 3] = touchData[source + 2]
+                packedEffects[target + 4] = 0.6f
+                packedEffects[target + 5] = touchData[source + 3]
+                packedEffects[target + 6] = 0f
+                packedEffects[target + 7] = 1f
+                effectCount++
+            }
+        }
 
         for (packet in packets) {
             Matrix.setIdentityM(model, 0)
@@ -277,7 +302,12 @@ class LuminousSceneDriverImpl(
                 viewProjection = frame.viewProjection,
                 model = model,
                 glow = packet.glow * glow,
-                colorShift = packet.colorShift + colorShift
+                colorShift = packet.colorShift + colorShift,
+                opacity = 1f,
+                elapsedSeconds = elapsedSeconds,
+                realmId = realm,
+                packedEffects = packedEffects,
+                effectCount = effectCount
             )
         }
     }

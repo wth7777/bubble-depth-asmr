@@ -44,6 +44,11 @@ class LuminousMeshPass(
     private var glowLocation = -1
     private var colorShiftLocation = -1
     private var uOpacity = -1
+    private var uViewProjection = -1
+    private var uTime = -1
+    private var uRealm = -1
+
+    private lateinit var touchUniforms: RealmTouchUniforms
 
     private val combinedMatrix = FloatArray(16)
 
@@ -82,7 +87,11 @@ class LuminousMeshPass(
         model: FloatArray,
         glow: Float,
         colorShift: Float,
-        opacity: Float = 1f
+        opacity: Float = 1f,
+        elapsedSeconds: Float = 0f,
+        realmId: Int = 0,
+        packedEffects: FloatArray = floatArrayOf(),
+        effectCount: Int = 0
     ) {
         if (!surfaceReady || program == 0) return
 
@@ -111,7 +120,7 @@ class LuminousMeshPass(
         GLES30.glUseProgram(program)
 
         GLES30.glUniformMatrix4fv(
-            mvpLocation,
+            uViewProjection,
             1,
             false,
             combinedMatrix,
@@ -147,6 +156,18 @@ class LuminousMeshPass(
             uOpacity,
             opacity.coerceIn(0f, 1f)
         )
+
+        GLES30.glUniform1f(
+            uTime,
+            elapsedSeconds
+        )
+
+        GLES30.glUniform1f(
+            uRealm,
+            realmId.toFloat()
+        )
+
+        touchUniforms.upload(packedEffects, effectCount)
 
         val alpha = opacity.coerceIn(0f, 1f)
 
@@ -404,7 +425,7 @@ class LuminousMeshPass(
     }
 
     private fun cacheUniforms() {
-        mvpLocation = GLES30.glGetUniformLocation(program, "uMvp")
+        uViewProjection = GLES30.glGetUniformLocation(program, "uViewProjection")
         modelLocation = GLES30.glGetUniformLocation(program, "uModel")
         lightLocation = GLES30.glGetUniformLocation(
             program,
@@ -415,6 +436,10 @@ class LuminousMeshPass(
             program,
             "uColorShift"
         )
+        uOpacity = GLES30.glGetUniformLocation(program, "uOpacity")
+        uTime = GLES30.glGetUniformLocation(program, "uTime")
+        uRealm = GLES30.glGetUniformLocation(program, "uRealm")
+        touchUniforms = RealmTouchUniforms(program)
     }
 
     private fun readRaw(resourceId: Int): String {
