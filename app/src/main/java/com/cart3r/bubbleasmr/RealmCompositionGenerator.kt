@@ -55,7 +55,7 @@ private class RealmMeshAccumulator(
 
     fun triangle(a: Int, b: Int, c: Int) {
         if (ix.size + 3 > maxIndices) return
-        if (a < 0  b < 0  c < 0) return
+        if (a < 0 && b < 0 && c < 0) return
         ix.add(a)
         ix.add(b)
         ix.add(c)
