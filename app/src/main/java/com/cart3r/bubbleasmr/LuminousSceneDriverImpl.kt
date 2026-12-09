@@ -367,6 +367,11 @@ class LuminousSceneDriverImpl(
                 audioMids = mids,
                 audioHighs = highs,
                 audioBeat = audioBeat,
+                touchX = touchResponseFrame.touchX,
+                touchY = touchResponseFrame.touchY,
+                touchStrength = touchResponseFrame.touchStrength,
+                touchAge = touchResponseFrame.touchAge,
+                touchMode = touchResponseFrame.steeringX.coerceIn(0f, 2f),
                 packedEffects = packedEffects,
                 effectCount = effectCount
             )
@@ -392,6 +397,11 @@ class LuminousSceneDriverImpl(
                 audioMids = mids,
                 audioHighs = highs,
                 audioBeat = audioBeat,
+                touchX = touchResponseFrame.touchX,
+                touchY = touchResponseFrame.touchY,
+                touchStrength = touchResponseFrame.touchStrength,
+                touchAge = touchResponseFrame.touchAge,
+                touchMode = touchResponseFrame.steeringX.coerceIn(0f, 2f),
                 packedEffects = packedEffects,
                 effectCount = effectCount
             )

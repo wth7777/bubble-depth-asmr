@@ -90,9 +90,11 @@ class FractalDriftView(
 
                 val gl = TouchGLSurfaceView(context) { x, y, dx, dy, phase ->
                     touchResponse?.let { tr ->
+                        val nx = x.coerceIn(0f, 1f) * 2f - 1f
+                        val ny = 1f - y.coerceIn(0f, 1f) * 2f
                         when (phase) {
-                            0 -> tr.pointerDown(x, y)
-                            1 -> tr.pointerMove(x, y)
+                            0 -> tr.pointerDown(nx, ny)
+                            1 -> tr.pointerMove(nx, ny)
                             2 -> tr.pointerUp()
                         }
                     }

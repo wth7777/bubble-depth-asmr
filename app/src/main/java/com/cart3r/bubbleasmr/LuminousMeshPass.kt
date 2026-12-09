@@ -51,6 +51,10 @@ class LuminousMeshPass(
     private var audioMidsLocation = -1
     private var audioHighsLocation = -1
     private var audioBeatLocation = -1
+    private var touchPositionLocation = -1
+    private var touchStrengthLocation = -1
+    private var touchAgeLocation = -1
+    private var touchModeLocation = -1
 
     private lateinit var touchUniforms: RealmTouchUniforms
 
@@ -99,6 +103,11 @@ class LuminousMeshPass(
         audioMids: Float = 0f,
         audioHighs: Float = 0f,
         audioBeat: Float = 0f,
+        touchX: Float = 0f,
+        touchY: Float = 0f,
+        touchStrength: Float = 0f,
+        touchAge: Float = 0f,
+        touchMode: Float = 0f,
         packedEffects: FloatArray = floatArrayOf(),
         effectCount: Int = 0
     ) {
@@ -192,6 +201,35 @@ class LuminousMeshPass(
             GLES30.glUniform1f(
                 audioBeatLocation,
                 audioBeat.coerceIn(0f, 1f)
+            )
+        }
+
+        if (touchPositionLocation >= 0) {
+            GLES30.glUniform2f(
+                touchPositionLocation,
+                touchX.coerceIn(-1f, 1f),
+                touchY.coerceIn(-1f, 1f)
+            )
+        }
+
+        if (touchStrengthLocation >= 0) {
+            GLES30.glUniform1f(
+                touchStrengthLocation,
+                touchStrength.coerceIn(0f, 1f)
+            )
+        }
+
+        if (touchAgeLocation >= 0) {
+            GLES30.glUniform1f(
+                touchAgeLocation,
+                touchAge.coerceIn(0f, 10f)
+            )
+        }
+
+        if (touchModeLocation >= 0) {
+            GLES30.glUniform1f(
+                touchModeLocation,
+                touchMode.coerceIn(0f, 2f)
             )
         }
 
@@ -510,6 +548,10 @@ class LuminousMeshPass(
         audioMidsLocation = GLES30.glGetUniformLocation(program, "uAudioMids")
         audioHighsLocation = GLES30.glGetUniformLocation(program, "uAudioHighs")
         audioBeatLocation = GLES30.glGetUniformLocation(program, "uAudioBeat")
+        touchPositionLocation = GLES30.glGetUniformLocation(program, "uTouchPosition")
+        touchStrengthLocation = GLES30.glGetUniformLocation(program, "uTouchStrength")
+        touchAgeLocation = GLES30.glGetUniformLocation(program, "uTouchAge")
+        touchModeLocation = GLES30.glGetUniformLocation(program, "uTouchMode")
         touchUniforms = RealmTouchUniforms(program)
     }
 

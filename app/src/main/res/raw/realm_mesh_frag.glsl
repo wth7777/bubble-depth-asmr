@@ -13,6 +13,7 @@ uniform float uAudioBeat;
 in vec3 vWorldPosition;
 in vec3 vColor;
 in float vAudioDetail;
+in float vTouchInfluence;
 
 out vec4 fragColor;
 
@@ -26,7 +27,6 @@ void main() {
     );
 
     float lighting = 0.68 + 0.32 * heightFactor;
-
     vec3 color = baseColor * lighting;
 
     vec3 coolTint = vec3(0.025, 0.075, 0.12);
@@ -35,14 +35,19 @@ void main() {
     color += coolTint * uAudioBass * 0.16;
     color += violetTint * uAudioMids * 0.13;
 
-    float fineHighlight = vAudioDetail * uAudioHighs * 0.30;
-    float beatHighlight = uAudioBeat * 0.16;
-
     vec3 highlightColor = vec3(0.30, 0.72, 0.78);
     vec3 warmAccent = vec3(0.85, 0.56, 0.30);
 
-    color += highlightColor * fineHighlight;
-    color += warmAccent * beatHighlight;
+    color += highlightColor * vAudioDetail * 0.30;
+    color += warmAccent * uAudioBeat * 0.16;
+// Local touch illumination, softened at its edges.
+    vec3 touchColor = mix(
+        vec3(0.12, 0.58, 0.62),
+        vec3(0.48, 0.34, 0.78),
+        clamp(uColorShift * 0.5 + 0.5, 0.0, 1.0)
+    );
+
+    color += touchColor * vTouchInfluence * 0.42;
 
     color += color * clamp(uGlow, 0.0, 1.4) * 0.28;
 
