@@ -420,22 +420,22 @@ class LuminousSceneDriverImpl(
                 if (!nextIsReady) {
                     phaseTime = duration
                     requestWorld(nextId)
-                    break@when
+                    Phase.DEPARTURE
+                } else {
+                    destinationId = nextId
+
+                    synchronized(lock) {
+                        currentMeshes =
+                            preparedWorlds[destinationId] ?: emptyList()
+
+                        loadedDestination = destinationId
+                    }
+
+                    nextWorldRequestedFor = -1
+                    realm = realmFor(destinationId)
+
+                    Phase.DISCOVERY
                 }
-
-                destinationId = nextId
-
-                synchronized(lock) {
-                    currentMeshes =
-                        preparedWorlds[destinationId] ?: emptyList()
-
-                    loadedDestination = destinationId
-                }
-
-                nextWorldRequestedFor = -1
-                realm = realmFor(destinationId)
-
-                Phase.DISCOVERY
             }
         }
 

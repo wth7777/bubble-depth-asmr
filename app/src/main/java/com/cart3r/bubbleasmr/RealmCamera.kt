@@ -1,5 +1,6 @@
 package com.cart3r.bubbleasmr
 
+import com.cart3r.bubbleasmr.luminous.Vec3
 import android.opengl.Matrix
 import kotlin.math.PI
 import kotlin.math.abs
