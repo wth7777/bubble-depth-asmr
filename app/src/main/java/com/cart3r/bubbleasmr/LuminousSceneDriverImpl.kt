@@ -13,7 +13,8 @@ import kotlin.math.sqrt
  * All world mesh data must be prepared before it is submitted here.
  */
 class LuminousSceneDriverImpl(
-    private val worldSource: LuminousWorldSource
+    private val worldSource: LuminousWorldSource,
+    private val onError: (String) -> Unit
 ) : LuminousSceneDriver {
 
     data class MeshPacket(
@@ -85,6 +86,14 @@ class LuminousSceneDriverImpl(
     private var loadedDestination = -1
 
     private val atmosphereTouches = FloatArray(32)
+
+    private val preparedWorlds = LinkedHashMap<Int, List<MeshPacket>>()
+    private val requestedWorlds = HashSet<Int>()
+    private var nextWorldRequestedFor = -1
+
+    init {
+        requestWorld(0)
+    }
 
     override fun onGlContextCreated() {
         // Mesh GPU resources belong to LuminousMeshPass.
@@ -163,6 +172,55 @@ class LuminousSceneDriverImpl(
             touchData[offset + 2] = strength.coerceIn(0f, 1f)
             touchData[offset + 3] = 1f
             touchLife[slot] = lifetimeSeconds.coerceIn(0.2f, 18f)
+        }
+    }
+
+    private fun requestWorld(id: Int) {
+        val selectedRealm = realmFor(id)
+
+        val shouldRequest = synchronized(lock) {
+            if (requestedWorlds.contains(id) ||
+                preparedWorlds.containsKey(id)
+            ) {
+                false
+            } else {
+                requestedWorlds.add(id)
+                true
+            }
+        }
+
+        if (!shouldRequest) return
+
+        worldSource.prepareDestination(
+            destinationId = id,
+            realm = selectedRealm,
+            onReady = { packets ->
+                synchronized(lock) {
+                    requestedWorlds.remove(id)
+                    preparedWorlds[id] = packets.toList()
+
+                    // Keep only the current and immediately upcoming worlds.
+                    while (preparedWorlds.size > 2) {
+                        val oldest = preparedWorlds.keys.first()
+                        if (oldest == destinationId) break
+                        preparedWorlds.remove(oldest)
+                    }
+
+                    if (id == destinationId) {
+                        currentMeshes = preparedWorlds[id] ?: emptyList()
+                        loadedDestination = id
+                    }
+                }
+            },
+            onError = { error ->
+                onError(error)
+            }
+        )
+    }
+
+    private fun onWorldError(id: Int, error: String) {
+        synchronized(lock) {
+            requestedWorlds.remove(id)
         }
     }
 
@@ -333,6 +391,15 @@ class LuminousSceneDriverImpl(
             Phase.DEPARTURE -> 5f
         }
 
+        if (phase == Phase.ORBIT && phaseTime >= 1f) {
+            val nextId = destinationId + 1
+
+            if (nextWorldRequestedFor != destinationId) {
+                nextWorldRequestedFor = destinationId
+                requestWorld(nextId)
+            }
+        }
+
         if (phaseTime < duration) return
 
         phaseTime = 0f
@@ -344,9 +411,30 @@ class LuminousSceneDriverImpl(
             Phase.ORBIT -> Phase.REVEAL
             Phase.REVEAL -> Phase.DEPARTURE
             Phase.DEPARTURE -> {
-                destinationId += 1
-                loadedDestination = -1
-                currentMeshes = emptyList()
+                val nextId = destinationId + 1
+
+                val nextIsReady = synchronized(lock) {
+                    preparedWorlds.containsKey(nextId)
+                }
+
+                if (!nextIsReady) {
+                    phaseTime = duration
+                    requestWorld(nextId)
+                    break@when
+                }
+
+                destinationId = nextId
+
+                synchronized(lock) {
+                    currentMeshes =
+                        preparedWorlds[destinationId] ?: emptyList()
+
+                    loadedDestination = destinationId
+                }
+
+                nextWorldRequestedFor = -1
+                realm = realmFor(destinationId)
+
                 Phase.DISCOVERY
             }
         }
@@ -483,5 +571,11 @@ class LuminousSceneDriverImpl(
  * the GL rendering thread.
  */
 interface LuminousWorldSource {
-    fun prepareDestination(destinationId: Int, realm: Int)
+
+    fun prepareDestination(
+        destinationId: Int,
+        realm: Int,
+        onReady: (List<LuminousSceneDriverImpl.MeshPacket>) -> Unit,
+        onError: (String) -> Unit
+    )
 }

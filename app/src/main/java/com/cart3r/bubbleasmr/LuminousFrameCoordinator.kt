@@ -1,5 +1,6 @@
 package com.cart3r.bubbleasmr
 
+import com.cart3r.bubbleasmr.luminous.Vec3
 import kotlin.math.exp
 
 /**
