@@ -20,8 +20,8 @@ object RealmCompositionPacketAdapter {
         if (realm !in 0..2) return null
 
         val profile = RealmVariationProfile.create(
-            destinationId = destinationId,
-            realm = realm
+            destinationId,
+            realm
         )
 
         val generated = when (realm) {
@@ -33,16 +33,14 @@ object RealmCompositionPacketAdapter {
 
         if (!generated.isValid()) {
             throw IllegalStateException(
-                "Invalid procedural mesh: destination=$destinationId realm=$realm " +
-                    "vertices=${generated.vertexCount} " +
-                    "triangles=${generated.triangleCount}"
+                "Invalid generated realm mesh: destination=$destinationId realm=$realm"
             )
         }
 
         val model = FloatArray(16)
         Matrix.setIdentityM(model, 0)
 
-        // Preserve the existing world spacing used by the journey camera.
+        // Place this destination along the journey.
         Matrix.translateM(
             model,
             0,
@@ -51,23 +49,57 @@ object RealmCompositionPacketAdapter {
             -30f - destinationId.toFloat() * 44f
         )
 
-        val key = when (realm) {
-            0 -> "phase6_landscape_$destinationId"
-            1 -> "phase6_forest_$destinationId"
-            else -> "phase6_geometry_$destinationId"
+        // Give each destination its own stable orientation.
+        Matrix.rotateM(
+            model,
+            0,
+            profile.compositionRotation * 57.29578f,
+            0f,
+            1f,
+            0f
+        )
+
+        // Preserve the family silhouette while varying proportions.
+        val horizontalScale = (
+            profile.scale * profile.horizontalSpread
+        ).coerceIn(0.65f, 1.45f)
+
+        val verticalScale = (
+            profile.scale * profile.verticalVariation
+        ).coerceIn(0.65f, 1.55f)
+
+        Matrix.scaleM(
+            model,
+            0,
+            horizontalScale,
+            verticalScale,
+            horizontalScale
+        )
+
+        val glow = profile.glow.coerceIn(0.35f, 1f)
+
+        // Subtle palette variation, not an overpowering color shift.
+        val colorShift = (
+            (profile.paletteIndex % 5) - 2
+        ) * 0.12f
+
+        val familyName = when (realm) {
+            0 -> "landscape"
+            1 -> "forest"
+            else -> "geometry"
         }
 
-        val glow = profile.glow.coerceIn(0.35f, 1.0f)
+        val key = "living_${familyName}_${profile.familyIndex}_${destinationId}"
 
         return listOf(
             LuminousSceneDriverImpl.MeshPacket(
-                key = key,
-                positions = generated.positions,
-                colors = generated.colors,
-                indices = generated.indices,
-                modelMatrix = model,
-                glow = glow,
-                colorShift = 0f
+                key,
+                generated.positions,
+                generated.colors,
+                generated.indices,
+                model,
+                glow,
+                colorShift
             )
         )
     }
