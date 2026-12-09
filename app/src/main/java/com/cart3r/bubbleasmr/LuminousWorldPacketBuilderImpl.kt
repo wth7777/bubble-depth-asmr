@@ -29,7 +29,7 @@ class LuminousWorldPacketBuilderImpl : LuminousWorldPacketBuilder {
         val comp = composition ?: return emptyList()
 
         // Build the deterministic spatial layout from the composition.
-        val layout = RealmCompositionLayout.build(comp, realm)
+        val layout = RealmCompositionLayout().build(comp, realm)
 
         return when (realm) {
             0 -> buildLandscape(layout, comp, destinationId)
