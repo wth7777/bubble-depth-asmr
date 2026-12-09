@@ -423,8 +423,7 @@ object RealmWorldGenerator {
                         random.nextFloat() * 6.28f
                     ),
                     glow = 0.35f + random.nextFloat() * 0.6f
-                )
-            )
+                ))
         }
 
         return result

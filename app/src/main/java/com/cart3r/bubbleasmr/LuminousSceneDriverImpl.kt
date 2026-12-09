@@ -1,0 +1,487 @@
+package com.cart3r.bubbleasmr
+
+import android.opengl.Matrix
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.sin
+import kotlin.math.sqrt
+
+/**
+ * CPU-side scene director.
+ *
+ * Does not create a GLSurfaceView or own an EGL context.
+ * All world mesh data must be prepared before it is submitted here.
+ */
+class LuminousSceneDriverImpl(
+    private val worldSource: LuminousWorldSource
+) : LuminousSceneDriver {
+
+    data class MeshPacket(
+        val key: String,
+        val positions: FloatArray,
+        val colors: FloatArray,
+        val indices: IntArray,
+        val modelMatrix: FloatArray,
+        val glow: Float = 1f,
+        val colorShift: Float = 0f
+    )
+
+    private enum class Phase {
+        DISCOVERY,
+        APPROACH,
+        ARRIVAL,
+        ORBIT,
+        REVEAL,
+        DEPARTURE
+    }
+
+    private val lock = Any()
+
+    private var width = 1
+    private var height = 1
+
+    private var phase = Phase.DISCOVERY
+    private var phaseTime = 0f
+    private var elapsed = 0f
+    private var destinationId = 0
+
+    private var bassInput = 0f
+    private var midsInput = 0f
+    private var highsInput = 0f
+
+    private var bass = 0f
+    private var mids = 0f
+    private var highs = 0f
+
+    private var steeringX = 0f
+    private var steeringY = 0f
+    private var steeringTargetX = 0f
+    private var steeringTargetY = 0f
+
+    private val touchData = FloatArray(32)
+    private val touchLife = FloatArray(8)
+
+    private var realm = 0
+    private var travel = 0f
+    private var glow = 0.75f
+    private var colorShift = 0f
+
+    private var cameraX = 0f
+    private var cameraY = 4f
+    private var cameraZ = 14f
+
+    private var targetX = 0f
+    private var targetY = 2f
+    private var targetZ = 0f
+
+    private val view = FloatArray(16)
+    private val projection = FloatArray(16)
+    private val viewProjection = FloatArray(16)
+    private val model = FloatArray(16)
+
+    private val cameraPosition = FloatArray(3)
+
+    private var currentMeshes: List<MeshPacket> = emptyList()
+    private var loadedDestination = -1
+
+    private val atmosphereTouches = FloatArray(32)
+
+    override fun onGlContextCreated() {
+        // Mesh GPU resources belong to LuminousMeshPass.
+        // CPU world data remains valid across EGL context recreation.
+    }
+
+    override fun onGlContextReleased() {
+        // The mesh pass releases its own GL objects.
+    }
+
+    override fun onSurfaceChanged(width: Int, height: Int) {
+        this.width = width.coerceAtLeast(1)
+        this.height = height.coerceAtLeast(1)
+
+        Matrix.perspectiveM(
+            projection,
+            0,
+            54f,
+            this.width.toFloat() / this.height.toFloat(),
+            0.1f,
+            180f
+        )
+    }
+
+    /**
+     * Audio input is expected to be normalized to 0..1.
+     * Existing internal and external audio capture should call this.
+     */
+    fun setAudioLevels(
+        bass: Float,
+        mids: Float,
+        highs: Float
+    ) {
+        synchronized(lock) {
+            bassInput = bass.coerceIn(0f, 1f)
+            midsInput = mids.coerceIn(0f, 1f)
+            highsInput = highs.coerceIn(0f, 1f)
+        }
+    }
+
+    /**
+     * Steering is independent of the guided journey.
+     * Inputs are bounded offsets, not absolute world coordinates.
+     */
+    fun setSteering(x: Float, y: Float) {
+        synchronized(lock) {
+            steeringTargetX = x.coerceIn(-1f, 1f)
+            steeringTargetY = y.coerceIn(-1f, 1f)
+        }
+    }
+
+    fun releaseSteering() {
+        synchronized(lock) {
+            steeringTargetX = 0f
+            steeringTargetY = 0f
+        }
+    }
+
+    /**
+     * Touch coordinates are normalized to 0..1.
+     * A released touch remains visible and fades naturally.
+     */
+    fun setTouch(
+        slot: Int,
+        x: Float,
+        y: Float,
+        strength: Float,
+        lifetimeSeconds: Float = 5f
+    ) {
+        if (slot !in 0..7) return
+
+        synchronized(lock) {
+            val offset = slot * 4
+            touchData[offset] = x.coerceIn(0f, 1f)
+            touchData[offset + 1] = y.coerceIn(0f, 1f)
+            touchData[offset + 2] = strength.coerceIn(0f, 1f)
+            touchData[offset + 3] = 1f
+            touchLife[slot] = lifetimeSeconds.coerceIn(0.2f, 18f)
+        }
+    }
+
+    /**
+     * A world can be submitted by a preparation worker.
+     * The supplied arrays must not be mutated after submission.
+     */
+    fun submitWorld(
+        id: Int,
+        packets: List<MeshPacket>
+    ) {
+        synchronized(lock) {
+            if (id == destinationId) {
+                currentMeshes = packets.toList()
+                loadedDestination = id
+            }
+        }
+    }
+
+    override fun update(deltaSeconds: Float): LuminousSceneDriver.Frame {
+        val dt = deltaSeconds.coerceIn(0f, 0.05f)
+        elapsed += dt
+        phaseTime += dt
+
+        updateAudio(dt)
+        updateSteering(dt)
+        updateTouchEffects(dt)
+        updateJourney(dt)
+        updateCamera(dt)
+
+        Matrix.setLookAtM(
+            view, 0,
+            cameraX, cameraY, cameraZ,
+            targetX, targetY, targetZ,
+            0f, 1f, 0f
+        )
+
+        Matrix.multiplyMM(
+            viewProjection, 0,
+            projection, 0,
+            view, 0
+        )
+
+        cameraPosition[0] = cameraX
+        cameraPosition[1] = cameraY
+        cameraPosition[2] = cameraZ
+
+        synchronized(lock) {
+            System.arraycopy(
+                touchData, 0,
+                atmosphereTouches, 0,
+                touchData.size
+            )
+        }
+
+        val atmosphere = LuminousAtmospherePass.Frame(
+            time = elapsed,
+            travel = travel,
+            cameraX = cameraX * 0.025f,
+            cameraY = cameraY * 0.025f,
+            bass = bass,
+            mids = mids,
+            highs = highs,
+            glow = glow,
+            colorShift = colorShift,
+            realm = realm,
+            touches = atmosphereTouches
+        )
+
+        return LuminousSceneDriver.Frame(
+            atmosphere = atmosphere,
+            viewProjection = viewProjection.copyOf(),
+            cameraPosition = cameraPosition.copyOf(),
+            transitionMix = 0f,
+            destinationId = destinationId
+        )
+    }
+
+    override fun drawMeshes(
+        meshPass: LuminousMeshPass,
+        frame: LuminousSceneDriver.Frame,
+        elapsedSeconds: Float
+    ) {
+        val packets = synchronized(lock) {
+            currentMeshes
+        }
+
+        for (packet in packets) {
+            Matrix.setIdentityM(model, 0)
+            System.arraycopy(
+                packet.modelMatrix, 0,
+                model, 0,
+                16
+            )
+
+            meshPass.draw(
+                cacheKey = "${frame.destinationId}:${packet.key}",
+                positions = packet.positions,
+                colors = packet.colors,
+                indices = packet.indices,
+                viewProjection = frame.viewProjection,
+                model = model,
+                glow = packet.glow * glow,
+                colorShift = packet.colorShift + colorShift
+            )
+        }
+    }
+
+    private fun updateAudio(dt: Float) {
+        val input = synchronized(lock) {
+            floatArrayOf(bassInput, midsInput, highsInput)
+        }
+
+        val smoothing = 1f - kotlin.math.exp(-dt * 5.5f)
+
+        bass += (input[0] - bass) * smoothing
+        mids += (input[1] - mids) * smoothing
+        highs += (input[2] - highs) * smoothing
+
+        // Musical movement is broad and gentle, never a flash.
+        travel += dt * (0.012f + bass * 0.035f)
+        glow = (0.68f + bass * 0.22f + highs * 0.12f)
+            .coerceIn(0.55f, 1.1f)
+
+        colorShift += (
+            mids * 0.12f + highs * 0.08f - colorShift
+        ) * smoothing * 0.35f
+    }
+
+    private fun updateSteering(dt: Float) {
+        val smoothing = 1f - kotlin.math.exp(-dt * 3.2f)
+
+        synchronized(lock) {
+            steeringX += (steeringTargetX - steeringX) * smoothing
+            steeringY += (steeringTargetY - steeringY) * smoothing
+        }
+    }
+
+    private fun updateTouchEffects(dt: Float) {
+        synchronized(lock) {
+            for (i in 0 until 8) {
+                val offset = i * 4
+                if (touchLife[i] <= 0f) {
+                    touchData[offset + 2] = 0f
+                    touchData[offset + 3] = 0f
+                    continue
+                }
+
+                touchLife[i] = (touchLife[i] - dt).coerceAtLeast(0f)
+
+                val remaining = touchLife[i] / 18f
+                touchData[offset + 3] = remaining.coerceIn(0f, 1f)
+
+                if (touchLife[i] <= 0f) {
+                    touchData[offset + 2] = 0f
+                }
+            }
+        }
+    }
+
+    private fun updateJourney(dt: Float) {
+        val duration = when (phase) {
+            Phase.DISCOVERY -> 2.8f
+            Phase.APPROACH -> 10f
+            Phase.ARRIVAL -> 2.5f
+            Phase.ORBIT -> 9f
+            Phase.REVEAL -> 4f
+            Phase.DEPARTURE -> 5f
+        }
+
+        if (phaseTime < duration) return
+
+        phaseTime = 0f
+
+        phase = when (phase) {
+            Phase.DISCOVERY -> Phase.APPROACH
+            Phase.APPROACH -> Phase.ARRIVAL
+            Phase.ARRIVAL -> Phase.ORBIT
+            Phase.ORBIT -> Phase.REVEAL
+            Phase.REVEAL -> Phase.DEPARTURE
+            Phase.DEPARTURE -> {
+                destinationId += 1
+                loadedDestination = -1
+                currentMeshes = emptyList()
+                Phase.DISCOVERY
+            }
+        }
+
+        if (phase == Phase.DISCOVERY) {
+            realm = realmFor(destinationId)
+        }
+    }
+
+    private fun updateCamera(dt: Float) {
+        val centerZ = -30f - destinationId * 44f
+        val startZ = if (destinationId == 0) 14f
+                     else centerZ + 44f + 12f
+        val viewingDistance = 11f
+
+        val steerX = steeringX * 2.2f
+        val steerY = steeringY * 1.3f
+
+        when (phase) {
+            Phase.DISCOVERY -> {
+                cameraX = steerX
+                cameraY = 4f + steerY
+                cameraZ = startZ
+                targetX = 0f
+                targetY = 2.4f
+                targetZ = centerZ
+            }
+
+            Phase.APPROACH -> {
+                val t = smooth(phaseTime / 10f)
+
+                val approachZ = centerZ + viewingDistance
+                cameraX = lerp(0f, steerX, 0.6f)
+                cameraY = 4f + steerY
+                cameraZ = lerp(startZ, approachZ, t)
+
+                targetX = steerX * 0.25f
+                targetY = lerp(2.4f, 2f + mids * 0.3f, t)
+                targetZ = centerZ
+            }
+
+            Phase.ARRIVAL -> {
+                val t = smooth(phaseTime / 2.5f)
+                cameraX = steerX * 0.7f
+                cameraY = 4f + steerY * 0.6f
+                cameraZ = centerZ + viewingDistance +
+                    sin(t * PI.toFloat()) * 0.35f
+
+                targetX = 0f
+                targetY = 2f
+                targetZ = centerZ
+            }
+
+            Phase.ORBIT -> {
+                val angle = phaseTime / 9f * PI.toFloat() * 0.8f
+                val radius = 11f + sin(angle) * 1.1f
+
+                cameraX = cos(angle) * radius + steerX
+                cameraY = 4f + sin(angle * 0.7f) * 1.2f + steerY
+                cameraZ = centerZ + sin(angle) * radius
+
+                targetX = 0f
+                targetY = 2.2f
+                targetZ = centerZ
+            }
+
+            Phase.REVEAL -> {
+                val t = smooth(phaseTime / 4f)
+                cameraX = lerp(0f, 2f + steerX, t)
+                cameraY = 4.5f + steerY
+                cameraZ = centerZ + viewingDistance + 1.5f
+
+                targetX = lerp(0f, -1f, t)
+                targetY = 2.3f + mids * 0.25f
+                targetZ = centerZ
+            }
+
+            Phase.DEPARTURE -> {
+                val t = smooth(phaseTime / 5f)
+                cameraX = lerp(2f + steerX, 0f, t)
+                cameraY = lerp(4.5f + steerY, 4f, t)
+                cameraZ = lerp(
+                    centerZ + viewingDistance + 1.5f,
+                    centerZ - 32f,
+                    t
+                )
+
+                targetX = 0f
+                targetY = 2.4f
+                targetZ = centerZ - 44f
+            }
+        }
+
+        // Keep the camera outside the formation's viewing envelope.
+        val dx = cameraX - targetX
+        val dy = cameraY - targetY
+        val dz = cameraZ - targetZ
+        val distance = sqrt(dx * dx + dy * dy + dz * dz)
+
+        if (distance < 7.5f) {
+            val scale = 7.5f / distance.coerceAtLeast(0.001f)
+            cameraX = targetX + dx * scale
+            cameraY = targetY + dy * scale
+            cameraZ = targetZ + dz * scale
+        }
+    }
+
+    private fun realmFor(id: Int): Int {
+        // Rare special sculpture encounters; never the default realm.
+        if (id > 0 && id % 13 == 9) return 3
+
+        return when (id % 3) {
+            0 -> 0 // Fractal landscape
+            1 -> 1 // Fractal forest
+            else -> 2 // Living geometry
+        }
+    }
+
+    private fun smooth(value: Float): Float {
+        val t = value.coerceIn(0f, 1f)
+        return t * t * (3f - 2f * t)
+    }
+
+    private fun lerp(a: Float, b: Float, t: Float): Float {
+        return a + (b - a) * t
+    }
+}
+
+/**
+ * Supplies already-built CPU mesh packets.
+ *
+ * Implement this using the existing RealmWorldGenerator and
+ * RealmStructureBuilder. Do not perform world generation on
+ * the GL rendering thread.
+ */
+interface LuminousWorldSource {
+    fun prepareDestination(destinationId: Int, realm: Int)
+}

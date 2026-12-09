@@ -1,5 +1,7 @@
 package com.cart3r.bubbleasmr
 
+import com.cart3r.bubbleasmr.luminous.JourneySnapshot
+import com.cart3r.bubbleasmr.luminous.RealmJourneyEngine
 import com.cart3r.bubbleasmr.luminous.RealmType
 import kotlin.math.max
 import kotlin.math.min
@@ -132,6 +134,8 @@ class LuminousWorldController(
 
                 RealmType.MANDELBULB ->
                     WorldStructure.MANDELBULB
+
+                else -> WorldStructure.LANDSCAPE
             }
 
             currentSeed = nextSeed()
