@@ -196,6 +196,25 @@ class LuminousMeshPass(
         GLES30.glUseProgram(0)
     }
 
+    /** Replaces an existing cached mesh with new data, freeing the old GL resources. */
+    fun replaceMesh(
+        cacheKey: String,
+        positions: FloatArray,
+        colors: FloatArray,
+        indices: IntArray
+    ) {
+        val oldMesh = meshes.remove(cacheKey)
+
+        if (oldMesh != null) {
+            deleteMesh(oldMesh)
+        }
+
+        val replacement = uploadMesh(positions, colors, indices) ?: return
+
+        meshes[cacheKey] = replacement
+        trimCache()
+    }
+
     private fun uploadMesh(
         positions: FloatArray,
         colors: FloatArray,
