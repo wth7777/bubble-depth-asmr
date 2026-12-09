@@ -5,6 +5,7 @@ in vec3 vColor;
 uniform vec3 uLightDirection;
 uniform float uGlow;
 uniform float uColorShift;
+uniform float uOpacity;
 out vec4 fragColor;
 vec3 tintShift(vec3 color, float shift) {
     vec3 warm = vec3(0.12, 0.055, 0.015);

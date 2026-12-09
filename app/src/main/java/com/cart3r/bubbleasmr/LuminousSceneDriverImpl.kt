@@ -84,6 +84,9 @@ class LuminousSceneDriverImpl(
     private val cameraPosition = FloatArray(3)
 
     private var currentMeshes: List<MeshPacket> = emptyList()
+    private var incomingMeshes: List<MeshPacket> = emptyList()
+    private var transitionProgress = 0f
+    private var transitionActive = false
     private var loadedDestination = -1
 
     private val atmosphereTouches = FloatArray(32)
@@ -199,8 +202,7 @@ class LuminousSceneDriverImpl(
                     }
 
                     if (id == destinationId) {
-                        currentMeshes = preparedWorlds[id] ?: emptyList()
-                        loadedDestination = id
+                        beginWorldTransition(packets)
                     }
                 }
             },
@@ -223,6 +225,32 @@ class LuminousSceneDriverImpl(
         }
     }
 
+    /** Starts a crossfade transition to the next world's meshes. */
+    private fun beginWorldTransition(packets: List<MeshPacket>) {
+        synchronized(lock) {
+            incomingMeshes = packets
+            transitionProgress = 0f
+            transitionActive = true
+        }
+    }
+
+    /** Advances the crossfade transition each frame. */
+    private fun updateWorldTransition(dt: Float) {
+        synchronized(lock) {
+            if (!transitionActive) return
+
+            transitionProgress = (
+                transitionProgress + dt / 4.5f
+            ).coerceIn(0f, 1f)
+
+            if (transitionProgress >= 1f) {
+                currentMeshes = incomingMeshes
+                incomingMeshes = emptyList()
+                transitionActive = false
+            }
+        }
+    }
+
     override fun update(deltaSeconds: Float): LuminousSceneDriver.Frame {
         val dt = deltaSeconds.coerceIn(0f, 0.05f)
         elapsed += dt
@@ -233,6 +261,7 @@ class LuminousSceneDriverImpl(
         updateTouchEffects(dt)
         updateJourney(dt)
         updateCamera(dt)
+        updateWorldTransition(dt)
 
         Matrix.setLookAtM(view, 0, cameraX, cameraY, cameraZ, targetX, targetY, targetZ, 0f, 1f, 0f)
 
@@ -274,7 +303,9 @@ class LuminousSceneDriverImpl(
         frame: LuminousSceneDriver.Frame,
         elapsedSeconds: Float
     ) {
-        val packets = synchronized(lock) { currentMeshes }
+        val (outgoing, incoming, progress) = synchronized(lock) {
+            currentMeshes to incomingMeshes to transitionProgress
+        }
 
         val packedEffects = FloatArray(32)
         var effectCount = 0
@@ -297,7 +328,10 @@ class LuminousSceneDriverImpl(
             }
         }
 
-        for (packet in packets) {
+        val outgoingAlpha = 1f - progress
+        val incomingAlpha = progress
+
+        for (packet in outgoing) {
             Matrix.setIdentityM(model, 0)
             System.arraycopy(packet.modelMatrix, 0, model, 0, 16)
 
@@ -310,7 +344,28 @@ class LuminousSceneDriverImpl(
                 model = model,
                 glow = packet.glow * glow,
                 colorShift = packet.colorShift + colorShift,
-                opacity = 1f,
+                opacity = outgoingAlpha,
+                elapsedSeconds = elapsedSeconds,
+                realmId = realm,
+                packedEffects = packedEffects,
+                effectCount = effectCount
+            )
+        }
+
+        for (packet in incoming) {
+            Matrix.setIdentityM(model, 0)
+            System.arraycopy(packet.modelMatrix, 0, model, 0, 16)
+
+            meshPass.draw(
+                cacheKey = "${frame.destinationId}:incoming:${packet.key}",
+                positions = packet.positions,
+                colors = packet.colors,
+                indices = packet.indices,
+                viewProjection = frame.viewProjection,
+                model = model,
+                glow = packet.glow * glow,
+                colorShift = packet.colorShift + colorShift,
+                opacity = incomingAlpha,
                 elapsedSeconds = elapsedSeconds,
                 realmId = realm,
                 packedEffects = packedEffects,
@@ -406,10 +461,7 @@ class LuminousSceneDriverImpl(
                 } else {
                     destinationId = nextId
 
-                    synchronized(lock) {
-                        currentMeshes = preparedWorlds[destinationId] ?: emptyList()
-                        loadedDestination = destinationId
-                    }
+                    beginWorldTransition(preparedWorlds[destinationId] ?: emptyList())
 
                     nextWorldRequestedFor = -1
                     realm = realmFor(destinationId)

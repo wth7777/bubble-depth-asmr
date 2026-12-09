@@ -59,7 +59,7 @@ class LuminousGrowthPersistence(
         if (saved.realm != expectedRealm) return false
         if (!saved.isValid()) return false
 
-        val growthSnapshot = RealmGrowthSnapshot(
+        val growthSnapshot = RealmGrowthEngine.RealmGrowthSnapshot(
             destinationId = saved.destinationId,
             seed = saved.seed,
             realm = saved.realm,
