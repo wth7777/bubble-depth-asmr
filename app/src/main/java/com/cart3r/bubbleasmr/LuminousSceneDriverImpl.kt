@@ -1,6 +1,7 @@
 package com.cart3r.bubbleasmr
 
 import android.opengl.Matrix
+import com.cart3r.bubbleasmr.luminous.Vec3
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
@@ -88,9 +89,15 @@ class LuminousSceneDriverImpl(
     private val atmosphereTouches = FloatArray(32)
     private val retryAfterNanos = HashMap<Int, Long>()
 
+    private val branchBuffer = FloatArray(96 * 12)
+    private val formBuffer = FloatArray(48 * 8)
+    private var uploadedGrowthRevision = -1L
+
     private val preparedWorlds = LinkedHashMap<Int, List<MeshPacket>>()
     private val requestedWorlds = HashSet<Int>()
     private var nextWorldRequestedFor = -1
+
+    private var growthEngine: com.cart3r.bubbleasmr.RealmGrowthEngine? = null
 
     init {
         requestWorld(0)
