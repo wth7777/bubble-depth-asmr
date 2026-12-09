@@ -9,5 +9,5 @@ void main() {
     vec4 world = uModel * vec4(aPosition, 1.0);
     vWorldPosition = world.xyz;
     vColor = aColor;
-    gl_Position = uMvp * vec4(aPosition, 1.0);
+    gl_Position = uMvp * world;
 }

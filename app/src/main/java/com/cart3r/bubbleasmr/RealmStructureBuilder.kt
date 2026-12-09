@@ -134,7 +134,7 @@ object RealmStructureBuilder {
                 )
 
                 addTaperedBranch(
-                    mesh = MeshAccumulator(),
+                    mesh = mesh,
                     start = a,
                     end = b,
                     startRadius = max(0.004f, scale * 0.009f),
@@ -145,7 +145,7 @@ object RealmStructureBuilder {
 
             // A restrained inner form makes each structure feel solid.
             addCoreOctahedron(
-                MeshAccumulator(),
+                mesh,
                 item.position,
                 scale * (0.10f + unfold.coerceIn(0f, 1f) * 0.035f),
                 color
