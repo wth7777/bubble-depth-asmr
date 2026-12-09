@@ -15,9 +15,9 @@ object RealmJourneyTiming {
         val orbitAmount: Float
     )
 
-    internal fun profile(phase: LuminousSceneDriverImpl.JourneyPhase): PhaseProfile {
+    internal fun profile(phase: LuminousSceneDriverImpl.Phase): PhaseProfile {
         return when (phase) {
-            LuminousSceneDriverImpl.JourneyPhase.DISCOVERY ->
+            LuminousSceneDriverImpl.Phase.DISCOVERY ->
                 PhaseProfile(
                     duration = 7.5f,
                     startSpeed = 0.12f,
@@ -27,7 +27,7 @@ object RealmJourneyTiming {
                     orbitAmount = 0.08f
                 )
 
-            LuminousSceneDriverImpl.JourneyPhase.APPROACH ->
+            LuminousSceneDriverImpl.Phase.APPROACH ->
                 PhaseProfile(
                     duration = 8.0f,
                     startSpeed = 0.30f,
@@ -37,7 +37,7 @@ object RealmJourneyTiming {
                     orbitAmount = 0.14f
                 )
 
-            LuminousSceneDriverImpl.JourneyPhase.ARRIVAL ->
+            LuminousSceneDriverImpl.Phase.ARRIVAL ->
                 PhaseProfile(
                     duration = 5.5f,
                     startSpeed = 0.72f,
@@ -47,7 +47,7 @@ object RealmJourneyTiming {
                     orbitAmount = 0.20f
                 )
 
-            LuminousSceneDriverImpl.JourneyPhase.ORBIT ->
+            LuminousSceneDriverImpl.Phase.ORBIT ->
                 PhaseProfile(
                     duration = 13.0f,
                     startSpeed = 0.06f,
@@ -57,7 +57,7 @@ object RealmJourneyTiming {
                     orbitAmount = 0.55f
                 )
 
-            LuminousSceneDriverImpl.JourneyPhase.REVEAL ->
+            LuminousSceneDriverImpl.Phase.REVEAL ->
                 PhaseProfile(
                     duration = 8.0f,
                     startSpeed = 0.06f,
@@ -67,7 +67,7 @@ object RealmJourneyTiming {
                     orbitAmount = 0.32f
                 )
 
-            LuminousSceneDriverImpl.JourneyPhase.DEPARTURE ->
+            LuminousSceneDriverImpl.Phase.DEPARTURE ->
                 PhaseProfile(
                     duration = 6.5f,
                     startSpeed = 0.12f,
