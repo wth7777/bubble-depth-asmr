@@ -16,6 +16,15 @@ uniform float uColorShift;
 uniform int uRealm;
 uniform vec4 uTouch[8];
 
+uniform float uFogNear;
+uniform float uFogFar;
+uniform float uHorizonGlow;
+uniform float uAerialPerspective;
+uniform vec3 uLightDirection;
+uniform float uLightIntensity;
+uniform vec3 uAtmosphereColor;
+uniform float uAtmosphereDrift;
+
 const float PI = 3.14159265359;
 
 float hash21(vec2 p) {
@@ -234,6 +243,31 @@ void main() {
     color = applyTouch(color, p);
     float audioGlow = uBass * 0.035 + uMids * 0.025 + uHighs * 0.012;
     color += palette(uColorShift + 0.2) * audioGlow;
+
+    // Apply realm-specific atmosphere color and horizon glow.
+    vec3 skyBase = mix(
+        vec3(0.008, 0.016, 0.055),
+        uAtmosphereColor,
+        uAerialPerspective
+    );
+    color = mix(color, skyBase, 0.15 * uAerialPerspective);
+
+    // Subtle horizon glow based on realm profile.
+    float horizonBand = smoothstep(
+        0.45 - uHorizonGlow * 0.15,
+        0.55 + uHorizonGlow * 0.15,
+        p.y
+    );
+    color += uAtmosphereColor * uHorizonGlow * horizonBand * 0.25;
+
+    // Very slow drifting haze.
+    float driftHaze = 0.5 + 0.5 * sin(uTime * 0.035 + uAtmosphereDrift * 5.0);
+    color += uAtmosphereColor * driftHaze * uAerialPerspective * 0.06;
+
+    // Directional lighting on elevated features.
+    float lightFactor = max(dot(normalize(vec3(0.0, 1.0, 0.0)), uLightDirection), 0.0);
+    color += uLightDirection * 0.0 + vec3(lightFactor * uLightIntensity * 0.12);
+
     float vignette = smoothstep(1.15, 0.25, length((vUv - 0.5) * vec2(1.0, 1.25)));
     color *= 0.72 + vignette * 0.28;
     color = color / (1.0 + color * 0.55);

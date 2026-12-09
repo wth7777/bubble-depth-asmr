@@ -40,7 +40,21 @@ class LuminousAtmospherePass(
         val glow: Float,
         val colorShift: Float,
         val realm: Int,
-        val touches: FloatArray
+        val touches: FloatArray,
+        val fogNear: Float = 18f,
+        val fogFar: Float = 105f,
+        val horizonGlow: Float = 0.28f,
+        val aerialPerspective: Float = 0.65f,
+        val foregroundContrast: Float = 1f,
+        val distantContrast: Float = 0.55f,
+        val lightDirectionX: Float = -0.35f,
+        val lightDirectionY: Float = 0.78f,
+        val lightDirectionZ: Float = 0.50f,
+        val atmosphereRed: Float = 0.025f,
+        val atmosphereGreen: Float = 0.045f,
+        val atmosphereBlue: Float = 0.105f,
+        val lightIntensity: Float = 0.55f,
+        val atmosphereDrift: Float = 0f
     )
 
     private var program = 0
@@ -58,6 +72,15 @@ class LuminousAtmospherePass(
     private var colorShiftLocation = -1
     private var realmLocation = -1
     private var touchesLocation = -1
+
+    private var fogNearLocation = -1
+    private var fogFarLocation = -1
+    private var horizonGlowLocation = -1
+    private var aerialPerspectiveLocation = -1
+    private var lightDirectionLocation = -1
+    private var lightIntensityLocation = -1
+    private var atmosphereColorLocation = -1
+    private var atmosphereDriftLocation = -1
 
     private var width = 1
     private var height = 1
@@ -143,6 +166,41 @@ class LuminousAtmospherePass(
                 touchBuffer,
                 0
             )
+        }
+
+        if (fogNearLocation >= 0) {
+            GLES30.glUniform1f(fogNearLocation, frame.fogNear.coerceAtLeast(1f))
+        }
+        if (fogFarLocation >= 0) {
+            GLES30.glUniform1f(fogFarLocation, frame.fogFar.coerceAtLeast(frame.fogNear + 1f))
+        }
+        if (horizonGlowLocation >= 0) {
+            GLES30.glUniform1f(horizonGlowLocation, frame.horizonGlow.coerceIn(0f, 1f))
+        }
+        if (aerialPerspectiveLocation >= 0) {
+            GLES30.glUniform1f(aerialPerspectiveLocation, frame.aerialPerspective.coerceIn(0f, 1f))
+        }
+        if (lightDirectionLocation >= 0) {
+            GLES30.glUniform3f(
+                lightDirectionLocation,
+                frame.lightDirectionX,
+                frame.lightDirectionY,
+                frame.lightDirectionZ
+            )
+        }
+        if (lightIntensityLocation >= 0) {
+            GLES30.glUniform1f(lightIntensityLocation, frame.lightIntensity.coerceIn(0f, 1f))
+        }
+        if (atmosphereColorLocation >= 0) {
+            GLES30.glUniform3f(
+                atmosphereColorLocation,
+                frame.atmosphereRed,
+                frame.atmosphereGreen,
+                frame.atmosphereBlue
+            )
+        }
+        if (atmosphereDriftLocation >= 0) {
+            GLES30.glUniform1f(atmosphereDriftLocation, frame.atmosphereDrift.coerceIn(-1f, 1f))
         }
 
         GLES30.glBindVertexArray(vao)
@@ -283,6 +341,15 @@ class LuminousAtmospherePass(
         colorShiftLocation = uniform("uColorShift")
         realmLocation = uniform("uRealm")
         touchesLocation = uniform("uTouch[0]")
+
+        fogNearLocation = uniform("uFogNear")
+        fogFarLocation = uniform("uFogFar")
+        horizonGlowLocation = uniform("uHorizonGlow")
+        aerialPerspectiveLocation = uniform("uAerialPerspective")
+        lightDirectionLocation = uniform("uLightDirection")
+        lightIntensityLocation = uniform("uLightIntensity")
+        atmosphereColorLocation = uniform("uAtmosphereColor")
+        atmosphereDriftLocation = uniform("uAtmosphereDrift")
     }
 
     private fun uniform(name: String): Int =

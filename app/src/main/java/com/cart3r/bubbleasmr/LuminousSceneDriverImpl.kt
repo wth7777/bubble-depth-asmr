@@ -62,6 +62,8 @@ class LuminousSceneDriverImpl(
 
     private val worldResponse = RealmWorldResponse()
 
+    private val realmAtmosphereProfile = RealmAtmosphereProfile()
+
     private val touchData = FloatArray(32)
     private val touchLife = FloatArray(8)
 
@@ -269,6 +271,9 @@ class LuminousSceneDriverImpl(
             touchResponseFrame.touchStrength
         )
         worldResponse.update(dt)
+        realmAtmosphereProfile.setRealm(realm)
+        realmAtmosphereProfile.setAudio(bass, mids, highs)
+        realmAtmosphereProfile.update(dt)
         updateJourney(dt)
         updateCamera(dt)
         updateWorldTransition(dt)
@@ -296,7 +301,21 @@ class LuminousSceneDriverImpl(
             glow = glow,
             colorShift = colorShift,
             realm = realm,
-            touches = atmosphereTouches
+            touches = atmosphereTouches,
+            fogNear = realmAtmosphereProfile.fogNear,
+            fogFar = realmAtmosphereProfile.fogFar,
+            horizonGlow = realmAtmosphereProfile.horizonGlow,
+            aerialPerspective = realmAtmosphereProfile.aerialPerspective,
+            foregroundContrast = realmAtmosphereProfile.foregroundContrast,
+            distantContrast = realmAtmosphereProfile.distantContrast,
+            lightDirectionX = realmAtmosphereProfile.lightDirectionX,
+            lightDirectionY = realmAtmosphereProfile.lightDirectionY,
+            lightDirectionZ = realmAtmosphereProfile.lightDirectionZ,
+            atmosphereRed = realmAtmosphereProfile.atmosphereRed,
+            atmosphereGreen = realmAtmosphereProfile.atmosphereGreen,
+            atmosphereBlue = realmAtmosphereProfile.atmosphereBlue,
+            lightIntensity = realmAtmosphereProfile.lightIntensity,
+            atmosphereDrift = realmAtmosphereProfile.atmosphereDrift
         )
 
         return LuminousSceneDriver.Frame(
@@ -379,6 +398,8 @@ class LuminousSceneDriverImpl(
                 touchAfterglow = worldResponse.touchAfterglow,
                 worldTouchPositionX = worldResponse.touchPositionX,
                 worldTouchPositionY = worldResponse.touchPositionY,
+                fogNear = realmAtmosphereProfile.fogNear,
+                fogFar = realmAtmosphereProfile.fogFar,
                 packedEffects = packedEffects,
                 effectCount = effectCount
             )
@@ -415,6 +436,8 @@ class LuminousSceneDriverImpl(
                 touchAfterglow = worldResponse.touchAfterglow,
                 worldTouchPositionX = worldResponse.touchPositionX,
                 worldTouchPositionY = worldResponse.touchPositionY,
+                fogNear = realmAtmosphereProfile.fogNear,
+                fogFar = realmAtmosphereProfile.fogFar,
                 packedEffects = packedEffects,
                 effectCount = effectCount
             )

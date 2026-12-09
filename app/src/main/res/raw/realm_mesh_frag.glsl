@@ -16,6 +16,9 @@ uniform float uAmbientGlow;
 uniform float uTouchAfterglow;
 uniform vec2 uWorldTouchPosition;
 
+uniform float uFogNear;
+uniform float uFogFar;
+
 in vec3 vWorldPosition;
 in vec3 vColor;
 in float vAudioDetail;
@@ -71,7 +74,7 @@ void main() {
     color.b += uColorShift * 0.055;
 
 // Atmospheric depth: distant structures blend into the world.
-float atmosphericFog = smoothstep(32.0, 105.0, vDepth);
+float atmosphericFog = smoothstep(uFogNear, uFogFar, vDepth);
 
 vec3 deepAtmosphere = vec3(0.006, 0.016, 0.042);
 vec3 horizonAtmosphere = vec3(0.018, 0.052, 0.075);
@@ -89,7 +92,8 @@ vec3 fogColor = mix(
 );
 
 // Preserve foreground detail while softening distant geometry.
-color = mix(color, fogColor, atmosphericFog);
+// Fog never completely hides the focal structure: cap fog factor.
+color = mix(color, fogColor, atmosphericFog * 0.85);
 
     fragColor = vec4(max(color, vec3(0.0)), 1.0);
 }

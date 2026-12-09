@@ -62,6 +62,9 @@ class LuminousMeshPass(
     private var touchAfterglowLocation = -1
     private var worldTouchPositionLocation = -1
 
+    private var fogNearLocation = -1
+    private var fogFarLocation = -1
+
     private lateinit var touchUniforms: RealmTouchUniforms
 
     private val combinedMatrix = FloatArray(16)
@@ -120,6 +123,8 @@ class LuminousMeshPass(
         touchAfterglow: Float = 0f,
         worldTouchPositionX: Float = 0f,
         worldTouchPositionY: Float = 0f,
+        fogNear: Float = 18f,
+        fogFar: Float = 105f,
         packedEffects: FloatArray = floatArrayOf(),
         effectCount: Int = 0
     ) {
@@ -278,6 +283,19 @@ class LuminousMeshPass(
                 worldTouchPositionLocation,
                 worldTouchPositionX.coerceIn(-1f, 1f),
                 worldTouchPositionY.coerceIn(-1f, 1f)
+            )
+        }
+
+        if (fogNearLocation >= 0) {
+            GLES30.glUniform1f(
+                fogNearLocation,
+                fogNear.coerceAtLeast(1f)
+            )
+        }
+        if (fogFarLocation >= 0) {
+            GLES30.glUniform1f(
+                fogFarLocation,
+                fogFar.coerceAtLeast(fogNear + 1f)
             )
         }
 
@@ -606,6 +624,9 @@ class LuminousMeshPass(
         ambientGlowLocation = GLES30.glGetUniformLocation(program, "uAmbientGlow")
         touchAfterglowLocation = GLES30.glGetUniformLocation(program, "uTouchAfterglow")
         worldTouchPositionLocation = GLES30.glGetUniformLocation(program, "uWorldTouchPosition")
+
+        fogNearLocation = GLES30.glGetUniformLocation(program, "uFogNear")
+        fogFarLocation = GLES30.glGetUniformLocation(program, "uFogFar")
         touchUniforms = RealmTouchUniforms(program)
     }
 
