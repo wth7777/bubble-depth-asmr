@@ -15,7 +15,7 @@ object RealmJourneyTiming {
         val orbitAmount: Float
     )
 
-    fun profile(phase: LuminousSceneDriverImpl.JourneyPhase): PhaseProfile {
+    internal fun profile(phase: LuminousSceneDriverImpl.JourneyPhase): PhaseProfile {
         return when (phase) {
             LuminousSceneDriverImpl.JourneyPhase.DISCOVERY ->
                 PhaseProfile(
@@ -79,22 +79,22 @@ object RealmJourneyTiming {
         }
     }
 
-    fun smoothStep(value: Float): Float {
+    internal fun smoothStep(value: Float): Float {
         val t = value.coerceIn(0f, 1f)
         return t * t * (3f - 2f * t)
     }
 
-    fun smootherStep(value: Float): Float {
+    internal fun smootherStep(value: Float): Float {
         val t = value.coerceIn(0f, 1f)
         return t * t * t * (t * (t * 6f - 15f) + 10f)
     }
 
-    fun cosineEase(value: Float): Float {
+    internal fun cosineEase(value: Float): Float {
         val t = value.coerceIn(0f, 1f)
         return (1f - cos(t * PI.toFloat())) * 0.5f
     }
 
-    fun damp(
+    internal fun damp(
         current: Float,
         target: Float,
         dt: Float,
@@ -105,7 +105,7 @@ object RealmJourneyTiming {
         return current + (target - current) * alpha
     }
 
-    fun phaseProgress(
+    internal fun phaseProgress(
         elapsed: Float,
         phase: LuminousSceneDriverImpl.JourneyPhase
     ): Float {
