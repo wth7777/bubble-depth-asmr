@@ -24,7 +24,10 @@ class LuminousWorldPacketBuilderImpl : LuminousWorldPacketBuilder {
             else -> WorldStructure.LANDSCAPE
         }
 
-        val seed = deterministicSeed(destinationId, realm)
+        val seed = RealmSeedSequence.seedFor(
+            destinationId = destinationId,
+            realm = realm
+        )
         val world = RealmWorldGenerator.generate(structure, seed)
 
         val model = FloatArray(16)
@@ -226,20 +229,5 @@ class LuminousWorldPacketBuilderImpl : LuminousWorldPacketBuilder {
             g / 255f,
             b / 255f
         )
-    }
-
-    private fun deterministicSeed(
-        destinationId: Int,
-        realm: Int
-    ): Long {
-        var value = destinationId.toLong() xor
-            (realm.toLong() shl 32)
-        value = value xor (value ushr 30)
-        value *= -4658895280553007687L
-        value = value xor (value ushr 27)
-        value *= -7723592293110705685L
-        value = value xor (value ushr 31)
-
-        return value
     }
 }
