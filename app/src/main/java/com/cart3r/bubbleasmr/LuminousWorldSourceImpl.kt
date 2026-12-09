@@ -27,6 +27,7 @@ class LuminousWorldSourceImpl(
     override fun prepareDestination(
         destinationId: Int,
         realm: Int,
+        composition: RealmCompositionDirector.Composition?,
         onReady: (List<LuminousSceneDriverImpl.MeshPacket>) -> Unit,
         onError: (String) -> Unit
     ) {
@@ -38,7 +39,8 @@ class LuminousWorldSourceImpl(
             try {
                 val packets = packetBuilder.build(
                     destinationId,
-                    realm
+                    realm,
+                    composition
                 )
 
                 if (!closed.get()) {
@@ -69,6 +71,7 @@ class LuminousWorldSourceImpl(
 fun interface LuminousWorldPacketBuilder {
     fun build(
         destinationId: Int,
-        realm: Int
+        realm: Int,
+        composition: RealmCompositionDirector.Composition? = null
     ): List<LuminousSceneDriverImpl.MeshPacket>
 }

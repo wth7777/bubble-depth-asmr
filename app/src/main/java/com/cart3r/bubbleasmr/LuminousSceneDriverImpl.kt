@@ -216,6 +216,7 @@ class LuminousSceneDriverImpl(
         worldSource.prepareDestination(
             destinationId = id,
             realm = selectedRealm,
+            composition = compositionDirector.snapshot(),
             onReady = { packets ->
                 synchronized(lock) {
                     requestedWorlds.remove(id)
@@ -690,6 +691,7 @@ interface LuminousWorldSource {
     fun prepareDestination(
         destinationId: Int,
         realm: Int,
+        composition: RealmCompositionDirector.Composition?,
         onReady: (List<LuminousSceneDriverImpl.MeshPacket>) -> Unit,
         onError: (String) -> Unit
     )

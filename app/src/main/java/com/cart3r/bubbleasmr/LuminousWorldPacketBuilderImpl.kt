@@ -2,6 +2,8 @@ package com.cart3r.bubbleasmr
 
 import android.opengl.Matrix
 import kotlin.math.abs
+import kotlin.math.cos
+import kotlin.math.exp
 import kotlin.math.sin
 
 /**
@@ -14,112 +16,226 @@ class LuminousWorldPacketBuilderImpl : LuminousWorldPacketBuilder {
 
     override fun build(
         destinationId: Int,
-        realm: Int
+        realm: Int,
+        composition: RealmCompositionDirector.Composition? = null
     ): List<LuminousSceneDriverImpl.MeshPacket> {
-        RealmCompositionPacketAdapter.buildOrNull(
-            destinationId,
-            realm
-        )?.let { return it }
 
-        val structure = when (realm) {
-            0 -> WorldStructure.LANDSCAPE
-            1 -> WorldStructure.FOREST
-            2 -> WorldStructure.GEOMETRY
-            3 -> WorldStructure.MANDELBULB
-            else -> WorldStructure.LANDSCAPE
+        // Mandelbulb realm (3) keeps its existing separate path.
+        if (realm == 3) {
+            return buildMandelbulb(destinationId, realm)
         }
 
-        val seed = RealmSeedSequence.seedFor(
-            destinationId = destinationId,
-            realm = realm
-        ).toLong()
-        val world = RealmWorldGenerator.generate(structure, seed)
+        // For realms 0-2, require an immutable composition snapshot.
+        val comp = composition ?: return emptyList()
+
+        // Build the deterministic spatial layout from the composition.
+        val layout = RealmCompositionLayout.build(comp, realm)
+
+        return when (realm) {
+            0 -> buildLandscape(layout, comp, destinationId)
+            1 -> buildForest(layout, comp, destinationId)
+            else -> buildGeometry(layout, comp, destinationId)
+        }
+    }
+
+    private fun buildLandscape(
+        layout: RealmCompositionLayout.Layout,
+        comp: RealmCompositionDirector.Composition,
+        destinationId: Int
+    ): List<LuminousSceneDriverImpl.MeshPacket> {
+        // Generate base terrain using existing terrain generator.
+        val profile = RealmVariationProfile.create(destinationId, 0)
+        val generated = RealmCompositionGenerator.landscape(profile)
+
+        if (!generated.isValid()) return emptyList()
+
+        val axis = layout.landscape ?: return emptyList()
+
+        // Deform terrain Y values using layout.landscape values on the CPU.
+        val positions = generated.positions.copyOf()
+        for (i in positions.indices step 3) {
+            val x = positions[i]
+            val z = positions[i + 2]
+            var height = positions[i + 1]
+
+            val routeCenter = axis.valleyDirection * z + axis.secondaryOffset
+            val routeDistance = abs(x - routeCenter)
+
+            val valleyDepression =
+                exp(-routeDistance / axis.routeWidth) * axis.ridgeHeight * 0.55f
+
+            val broadRidge =
+                abs(sin((x + axis.secondaryOffset) * 0.16f)) *
+                    axis.ridgeHeight * 0.35f
+
+            // Gentle foreground elevation.
+            val foregroundContribution =
+                exp(-routeDistance / (axis.routeWidth * 0.5f)) *
+                    axis.foregroundRise * 0.3f
+
+            height += broadRidge - valleyDepression + foregroundContribution
+
+            // Keep deformation bounded.
+            height = height.coerceIn(-12f, 12f)
+
+            positions[i + 1] = height
+        }
 
         val model = FloatArray(16)
         Matrix.setIdentityM(model, 0)
-
-        // Match the destination center used by LuminousSceneDriverImpl.updateCamera().
         Matrix.translateM(
             model, 0,
             0f, 0f,
-            -30f - destinationId * 44f
+            -30f - destinationId.toFloat() * 44f
+        )
+        Matrix.rotateM(
+            model, 0,
+            comp.compositionRotation * 57.29578f,
+            0f, 1f, 0f
         )
 
-        val packet = when (structure) {
-            WorldStructure.LANDSCAPE -> {
-                val terrain = world.terrain ?: return emptyList()
-                createPacket(
-                    key = "landscape_$destinationId",
-                    positions = terrain.positions,
-                    colors = terrain.colors,
-                    indices = terrain.indices,
-                    model = model,
-                    glow = 0.9f
-                )
-            }
+        val horizontalScale = (
+            profile.scale * profile.horizontalSpread
+        ).coerceIn(0.65f, 1.45f)
 
-            WorldStructure.FOREST -> {
-                val mesh = RealmStructureBuilder.buildForest(
-                    branches = world.branches,
-                    growth = 1f,
-                    light = 0.58f
-                )
-                createPacket(
-                    key = "forest_$destinationId",
-                    positions = mesh.positions,
-                    colors = paletteTint(mesh.colors, world.palette),
-                    indices = mesh.indices,
-                    model = model,
-                    glow = 1.05f
-                )
-            }
+        val verticalScale = (
+            profile.scale * profile.verticalVariation
+        ).coerceIn(0.65f, 1.55f)
 
-            WorldStructure.GEOMETRY -> {
-                val mesh = RealmStructureBuilder.buildGeometry(
-                    objects = world.geometry,
-                    unfold = 0.35f,
-                    glow = 0.62f,
-                    time = destinationId * 1.7f
-                )
-                createPacket(
-                    key = "geometry_$destinationId",
-                    positions = mesh.positions,
-                    colors = paletteTint(mesh.colors, world.palette),
-                    indices = mesh.indices,
-                    model = model,
-                    glow = 0.95f
-                )
-            }
+        Matrix.scaleM(model, 0, horizontalScale, verticalScale, horizontalScale)
 
-            WorldStructure.MANDELBULB -> {
-                val sculpture = world.specialSculpture ?: return emptyList()
+        val glow = profile.glow.coerceIn(0.35f, 1f)
+        val colorShift = ((profile.paletteIndex % 5) - 2) * 0.12f
 
-                // SculptureMesh.vertices must be XYZ triples.
-                // Verified against RealmWorldGenerator.generateSculpture():
-                // vertices[p], vertices[p+1], vertices[p+2] = x, y, z
-                if (sculpture.vertices.isEmpty() ||
-                    sculpture.vertices.size % 3 != 0
-                ) {
-                    return emptyList()
-                }
+        return listOf(
+            LuminousSceneDriverImpl.MeshPacket(
+                key = "landscape_layout_$destinationId",
+                positions = positions,
+                colors = generated.colors.copyOf(),
+                indices = generated.indices.copyOf(),
+                modelMatrix = model,
+                glow = glow,
+                colorShift = colorShift
+            )
+        )
+    }
 
-                val colors = sculptureColors(
-                    vertexCount = sculpture.vertices.size / 3,
-                    palette = world.palette
-                )
+    private fun buildForest(
+        layout: RealmCompositionLayout.Layout,
+        comp: RealmCompositionDirector.Composition,
+        destinationId: Int
+    ): List<LuminousSceneDriverImpl.MeshPacket> {
+        val meshData = RealmCompositionMeshBuilder.buildForest(layout)
 
-                createPacket(
-                    key = "sculpture_$destinationId",
-                    positions = sculpture.vertices,
-                    colors = colors,
-                    indices = sculpture.indices,
-                    model = model,
-                    glow = 1.12f
-                )
-            }
+        if (meshData.positions.isEmpty() || meshData.indices.isEmpty()) {
+            return emptyList()
         }
 
-        return if (packet == null) emptyList() else listOf(packet)
+        if (!meshData.positions.all { it.isFinite() } ||
+            !meshData.colors.all { it.isFinite() }) {
+            return emptyList()
+        }
+
+        val vertexCount = meshData.positions.size / 3
+        for (index in meshData.indices) {
+            if (index < 0 || index >= vertexCount) return emptyList()
+        }
+
+        val model = FloatArray(16)
+        Matrix.setIdentityM(model, 0)
+        Matrix.translateM(
+            model, 0,
+            0f, 0f,
+            -30f - destinationId.toFloat() * 44f
+        )
+        Matrix.rotateM(
+            model, 0,
+            comp.compositionRotation * 57.29578f,
+            0f, 1f, 0f
+        )
+
+        val profile = RealmVariationProfile.create(destinationId, 1)
+        val horizontalScale = (
+            profile.scale * profile.horizontalSpread
+        ).coerceIn(0.65f, 1.45f)
+        val verticalScale = (
+            profile.scale * profile.verticalVariation
+        ).coerceIn(0.65f, 1.55f)
+        Matrix.scaleM(model, 0, horizontalScale, verticalScale, horizontalScale)
+
+        val glow = profile.glow.coerceIn(0.35f, 1f)
+        val colorShift = ((profile.paletteIndex % 5) - 2) * 0.12f
+
+        return listOf(
+            LuminousSceneDriverImpl.MeshPacket(
+                key = "forest_layout_$destinationId",
+                positions = meshData.positions,
+                colors = meshData.colors,
+                indices = meshData.indices,
+                modelMatrix = model,
+                glow = glow,
+                colorShift = colorShift
+            )
+        )
+    }
+
+    private fun buildGeometry(
+        layout: RealmCompositionLayout.Layout,
+        comp: RealmCompositionDirector.Composition,
+        destinationId: Int
+    ): List<LuminousSceneDriverImpl.MeshPacket> {
+        val meshData = RealmCompositionMeshBuilder.buildGeometry(layout)
+
+        if (meshData.positions.isEmpty() || meshData.indices.isEmpty()) {
+            return emptyList()
+        }
+
+        if (!meshData.positions.all { it.isFinite() } ||
+            !meshData.colors.all { it.isFinite() }) {
+            return emptyList()
+        }
+
+        val vertexCount = meshData.positions.size / 3
+        for (index in meshData.indices) {
+            if (index < 0 || index >= vertexCount) return emptyList()
+        }
+
+        val model = FloatArray(16)
+        Matrix.setIdentityM(model, 0)
+        Matrix.translateM(
+            model, 0,
+            0f, 0f,
+            -30f - destinationId.toFloat() * 44f
+        )
+        Matrix.rotateM(
+            model, 0,
+            comp.compositionRotation * 57.29578f,
+            0f, 1f, 0f
+        )
+
+        val profile = RealmVariationProfile.create(destinationId, 2)
+        val horizontalScale = (
+            profile.scale * profile.horizontalSpread
+        ).coerceIn(0.65f, 1.45f)
+        val verticalScale = (
+            profile.scale * profile.verticalVariation
+        ).coerceIn(0.65f, 1.55f)
+        Matrix.scaleM(model, 0, horizontalScale, verticalScale, horizontalScale)
+
+        val glow = profile.glow.coerceIn(0.35f, 1f)
+        val colorShift = ((profile.paletteIndex % 5) - 2) * 0.12f
+
+        return listOf(
+            LuminousSceneDriverImpl.MeshPacket(
+                key = "geometry_layout_$destinationId",
+                positions = meshData.positions,
+                colors = meshData.colors,
+                indices = meshData.indices,
+                modelMatrix = model,
+                glow = glow,
+                colorShift = colorShift
+            )
+        )
     }
 
     private fun createPacket(
@@ -233,6 +349,51 @@ class LuminousWorldPacketBuilderImpl : LuminousWorldPacketBuilder {
             r / 255f,
             g / 255f,
             b / 255f
+        )
+    }
+
+    private fun buildMandelbulb(
+        destinationId: Int,
+        realm: Int
+    ): List<LuminousSceneDriverImpl.MeshPacket> {
+        val seed = RealmSeedSequence.seedFor(
+            destinationId = destinationId,
+            realm = realm
+        ).toLong()
+        val world = RealmWorldGenerator.generate(
+            WorldStructure.MANDELBULB, seed
+        )
+
+        val sculpture = world.specialSculpture ?: return emptyList()
+
+        if (sculpture.vertices.isEmpty() ||
+            sculpture.vertices.size % 3 != 0
+        ) {
+            return emptyList()
+        }
+
+        val colors = sculptureColors(
+            vertexCount = sculpture.vertices.size / 3,
+            palette = world.palette
+        )
+
+        val model = FloatArray(16)
+        Matrix.setIdentityM(model, 0)
+        Matrix.translateM(
+            model, 0,
+            0f, 0f,
+            -30f - destinationId.toFloat() * 44f
+        )
+
+        return listOf(
+            LuminousSceneDriverImpl.MeshPacket(
+                key = "sculpture_$destinationId",
+                positions = sculpture.vertices,
+                colors = colors,
+                indices = sculpture.indices,
+                modelMatrix = model,
+                glow = 1.12f
+            )
         )
     }
 }
