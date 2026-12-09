@@ -14,6 +14,7 @@ in vec3 vWorldPosition;
 in vec3 vColor;
 in float vAudioDetail;
 in float vTouchInfluence;
+in float vDepth;
 
 out vec4 fragColor;
 
@@ -53,6 +54,27 @@ void main() {
 
     color.r += uColorShift * 0.035;
     color.b += uColorShift * 0.055;
+
+// Atmospheric depth: distant structures blend into the world.
+float atmosphericFog = smoothstep(32.0, 105.0, vDepth);
+
+vec3 deepAtmosphere = vec3(0.006, 0.016, 0.042);
+vec3 horizonAtmosphere = vec3(0.018, 0.052, 0.075);
+
+float horizonBlend = smoothstep(
+    -3.0,
+    12.0,
+    vWorldPosition.y
+);
+
+vec3 fogColor = mix(
+    deepAtmosphere,
+    horizonAtmosphere,
+    horizonBlend * 0.55
+);
+
+// Preserve foreground detail while softening distant geometry.
+color = mix(color, fogColor, atmosphericFog);
 
     fragColor = vec4(max(color, vec3(0.0)), 1.0);
 }

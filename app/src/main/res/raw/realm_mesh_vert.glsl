@@ -22,6 +22,7 @@ out vec3 vWorldPosition;
 out vec3 vColor;
 out float vAudioDetail;
 out float vTouchInfluence;
+out float vDepth;
 
 void main() {
     vec3 localPosition = aPosition;
@@ -98,5 +99,9 @@ void main() {
 
     vTouchInfluence = touchInfluence;
 
-    gl_Position = uMvp * worldPosition;
+    vec4 finalClipPosition = uMvp * worldPosition;
+
+    vDepth = max(abs(finalClipPosition.w), 0.0);
+
+    gl_Position = finalClipPosition;
 }
