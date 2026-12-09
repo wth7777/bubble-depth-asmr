@@ -107,7 +107,7 @@ object RealmJourneyTiming {
 
     internal fun phaseProgress(
         elapsed: Float,
-        phase: LuminousSceneDriverImpl.JourneyPhase
+        phase: LuminousSceneDriverImpl.Phase
     ): Float {
         val duration = profile(phase).duration.coerceAtLeast(0.1f)
         return (elapsed / duration).coerceIn(0f, 1f)
