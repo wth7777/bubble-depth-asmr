@@ -2,6 +2,7 @@ package com.cart3r.bubbleasmr
 
 import android.opengl.GLES30
 import android.opengl.Matrix
+import android.util.Log
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.FloatBuffer
@@ -53,6 +54,7 @@ class LuminousMeshPass(
     private val combinedMatrix = FloatArray(16)
 
     private var surfaceReady = false
+    private var matrixCheckLogged = false
 
     /**
      * Rebuild shader state after EGL context creation or recreation.
@@ -108,22 +110,13 @@ class LuminousMeshPass(
             created
         }
 
-        Matrix.multiplyMM(
-            combinedMatrix,
-            0,
-            viewProjection,
-            0,
-            model,
-            0
-        )
-
         GLES30.glUseProgram(program)
 
         GLES30.glUniformMatrix4fv(
             uViewProjection,
             1,
             false,
-            combinedMatrix,
+            viewProjection,
             0
         )
 

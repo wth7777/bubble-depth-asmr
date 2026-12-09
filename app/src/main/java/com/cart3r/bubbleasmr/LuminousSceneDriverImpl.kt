@@ -1,6 +1,7 @@
 package com.cart3r.bubbleasmr
 
 import android.opengl.Matrix
+import android.util.Log
 import com.cart3r.bubbleasmr.luminous.Vec3
 import kotlin.math.PI
 import kotlin.math.cos
@@ -71,6 +72,7 @@ class LuminousSceneDriverImpl(
     private var cameraX = 0f
     private var cameraY = 4f
     private var cameraZ = 14f
+    private var matrixCheckLogged = false
 
     private var targetX = 0f
     private var targetY = 2f
@@ -339,6 +341,14 @@ class LuminousSceneDriverImpl(
         for (packet in outgoing) {
             Matrix.setIdentityM(model, 0)
             System.arraycopy(packet.modelMatrix, 0, model, 0, 16)
+
+            if (!matrixCheckLogged) {
+                Log.i(
+                    "LuminousRealms",
+                    "MATRIX_CHECK vp=${frame.viewProjection.contentToString()} model=${packet.modelMatrix.contentToString()}"
+                )
+                matrixCheckLogged = true
+            }
 
             meshPass.draw(
                 cacheKey = "${frame.destinationId}:${packet.key}",
