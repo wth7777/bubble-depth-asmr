@@ -27,7 +27,7 @@ class LuminousWorldPacketBuilderImpl : LuminousWorldPacketBuilder {
         val seed = RealmSeedSequence.seedFor(
             destinationId = destinationId,
             realm = realm
-        )
+        ).toLong()
         val world = RealmWorldGenerator.generate(structure, seed)
 
         val model = FloatArray(16)
