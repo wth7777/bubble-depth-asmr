@@ -69,6 +69,8 @@ class LuminousSceneDriverImpl(
         0f, 0f, 0f, 0f, 0f, 0f, 0f, 10f, 0f, 0f, 0f, false
     )
 
+    private val journeyTiming = RealmJourneyTiming()
+
     private val touchData = FloatArray(32)
     private val touchLife = FloatArray(8)
 
@@ -435,14 +437,8 @@ class LuminousSceneDriverImpl(
     }
 
     private fun updateJourney(dt: Float) {
-        val duration = when (phase) {
-            Phase.DISCOVERY -> 2.8f
-            Phase.APPROACH -> 10f
-            Phase.ARRIVAL -> 2.5f
-            Phase.ORBIT -> 9f
-            Phase.REVEAL -> 4f
-            Phase.DEPARTURE -> 5f
-        }
+        val profile = journeyTiming.profile(phase)
+        val duration = profile.duration
 
         if (phase == Phase.ORBIT && phaseTime >= 1f) {
             val nextId = destinationId + 1
@@ -491,6 +487,7 @@ class LuminousSceneDriverImpl(
     }
 
     private fun updateCamera(dt: Float) {
+        val profile = journeyTiming.profile(phase)
         val centerZ = -30f - destinationId * 44f
         val startZ = if (destinationId == 0) 14f else centerZ + 44f + 12f
         val viewingDistance = 11f
@@ -500,16 +497,17 @@ class LuminousSceneDriverImpl(
 
         when (phase) {
             Phase.DISCOVERY -> {
+                val t = journeyTiming.smoothStep(journeyTiming.phaseProgress(phaseTime, phase))
                 cameraX = steerX
                 cameraY = 4f + steerY
-                cameraZ = startZ
-                targetX = 0f
+                cameraZ = lerp(startZ, centerZ, t)
+                targetX = steerX * 0.25f
                 targetY = 2.4f
                 targetZ = centerZ
             }
 
             Phase.APPROACH -> {
-                val t = smooth(phaseTime / 10f)
+                val t = journeyTiming.smoothStep(journeyTiming.phaseProgress(phaseTime, phase))
                 val approachZ = centerZ + viewingDistance
                 cameraX = lerp(0f, steerX, 0.6f)
                 cameraY = 4f + steerY
@@ -521,10 +519,10 @@ class LuminousSceneDriverImpl(
             }
 
             Phase.ARRIVAL -> {
-                val t = smooth(phaseTime / 2.5f)
+                val t = journeyTiming.smootherStep(journeyTiming.phaseProgress(phaseTime, phase))
                 cameraX = steerX * 0.7f
                 cameraY = 4f + steerY * 0.6f
-                cameraZ = centerZ + viewingDistance + sin(t * PI.toFloat()) * 0.35f
+                cameraZ = centerZ + viewingDistance + journeyTiming.cosineEase(t) * 0.35f
 
                 targetX = 0f
                 targetY = 2f
@@ -532,7 +530,7 @@ class LuminousSceneDriverImpl(
             }
 
             Phase.ORBIT -> {
-                val angle = phaseTime / 9f * PI.toFloat() * 0.8f
+                val angle = phaseTime / profile.duration * PI.toFloat() * 0.8f
                 val radius = 11f + sin(angle) * 1.1f
 
                 cameraX = cos(angle) * radius + steerX
@@ -545,7 +543,7 @@ class LuminousSceneDriverImpl(
             }
 
             Phase.REVEAL -> {
-                val t = smooth(phaseTime / 4f)
+                val t = journeyTiming.smoothStep(journeyTiming.phaseProgress(phaseTime, phase))
                 cameraX = lerp(0f, 2f + steerX, t)
                 cameraY = 4.5f + steerY
                 cameraZ = centerZ + viewingDistance + 1.5f
@@ -556,11 +554,11 @@ class LuminousSceneDriverImpl(
             }
 
             Phase.DEPARTURE -> {
-                val t = smooth(phaseTime / 7f)
+                val t = journeyTiming.cosineEase(journeyTiming.phaseProgress(phaseTime, phase))
                 val centerZ = -30f - destinationId * 44f
 
                 // Arc around the formation instead of flying through it.
-                val lateralArc = sin(t * PI.toFloat()) * 20f
+                val lateralArc = journeyTiming.cosineEase(t) * 20f
 
                 cameraX = lateralArc + steeringX * 1.5f
                 cameraY = lerp(4.5f, 4f, t) + steerY
