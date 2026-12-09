@@ -56,6 +56,9 @@ class LuminousSceneDriverImpl(
     private var mids = 0f
     private var highs = 0f
 
+    private var previousBassForBeat = 0f
+    private var audioBeat = 0f
+
     private var steeringX = 0f
     private var steeringY = 0f
     private var steeringTargetX = 0f
@@ -362,6 +365,10 @@ class LuminousSceneDriverImpl(
                 opacity = outgoingAlpha,
                 elapsedSeconds = elapsedSeconds,
                 realmId = realm,
+                audioBass = bass,
+                audioMids = mids,
+                audioHighs = highs,
+                audioBeat = audioBeat,
                 packedEffects = packedEffects,
                 effectCount = effectCount
             )
@@ -383,6 +390,10 @@ class LuminousSceneDriverImpl(
                 opacity = incomingAlpha,
                 elapsedSeconds = elapsedSeconds,
                 realmId = realm,
+                audioBass = bass,
+                audioMids = mids,
+                audioHighs = highs,
+                audioBeat = audioBeat,
                 packedEffects = packedEffects,
                 effectCount = effectCount
             )
@@ -403,6 +414,16 @@ class LuminousSceneDriverImpl(
         glow = (0.68f + bass * 0.22f + highs * 0.12f).coerceIn(0.55f, 1.1f)
 
         colorShift += (mids * 0.12f + highs * 0.08f - colorShift) * smoothing * 0.35f
+
+        val bassRise = (bass - previousBassForBeat).coerceAtLeast(0f)
+        val beatTarget = ((bassRise - 0.035f) * 8f).coerceIn(0f, 1f)
+
+        audioBeat = maxOf(
+            beatTarget,
+            audioBeat * kotlin.math.exp(-dt * 3.8f)
+        )
+
+        previousBassForBeat = bass
     }
 
     private fun updateSteering(dt: Float) {

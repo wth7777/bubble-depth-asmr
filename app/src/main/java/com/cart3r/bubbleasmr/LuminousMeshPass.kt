@@ -167,25 +167,33 @@ class LuminousMeshPass(
             realmId.toFloat()
         )
 
-        GLES30.glUniform1f(
-            audioBassLocation,
-            audioBass.coerceIn(0f, 1f)
-        )
+        if (audioBassLocation >= 0) {
+            GLES30.glUniform1f(
+                audioBassLocation,
+                audioBass.coerceIn(0f, 1f)
+            )
+        }
 
-        GLES30.glUniform1f(
-            audioMidsLocation,
-            audioMids.coerceIn(0f, 1f)
-        )
+        if (audioMidsLocation >= 0) {
+            GLES30.glUniform1f(
+                audioMidsLocation,
+                audioMids.coerceIn(0f, 1f)
+            )
+        }
 
-        GLES30.glUniform1f(
-            audioHighsLocation,
-            audioHighs.coerceIn(0f, 1f)
-        )
+        if (audioHighsLocation >= 0) {
+            GLES30.glUniform1f(
+                audioHighsLocation,
+                audioHighs.coerceIn(0f, 1f)
+            )
+        }
 
-        GLES30.glUniform1f(
-            audioBeatLocation,
-            audioBeat.coerceIn(0f, 1f)
-        )
+        if (audioBeatLocation >= 0) {
+            GLES30.glUniform1f(
+                audioBeatLocation,
+                audioBeat.coerceIn(0f, 1f)
+            )
+        }
 
         touchUniforms.upload(packedEffects, effectCount)
 
