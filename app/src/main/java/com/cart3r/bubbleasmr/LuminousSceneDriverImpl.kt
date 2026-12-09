@@ -70,6 +70,8 @@ class LuminousSceneDriverImpl(
 
     private val livingDetail = RealmLivingDetail()
 
+    private val compositionDirector = RealmCompositionDirector()
+
     private val touchData = FloatArray(32)
     private val touchLife = FloatArray(8)
 
@@ -302,6 +304,8 @@ class LuminousSceneDriverImpl(
         livingDetail.setRealm(realm)
         livingDetail.setAudioLevels(bass, mids, highs)
         val livingDetailFrame = livingDetail.update(dt)
+        val audioEnergy = (bass * 0.4f + mids * 0.4f + highs * 0.2f).coerceIn(0f, 1f)
+        val compositionFrame = compositionDirector.update(dt, transitionEnvelope.smoothProgress, audioEnergy)
         updateJourney(dt)
         updateCamera(dt)
         updateWorldTransition(dt)
@@ -544,6 +548,8 @@ class LuminousSceneDriverImpl(
 
                     nextWorldRequestedFor = -1
                     realm = realmFor(destinationId)
+
+                    compositionDirector.selectDestination(destinationId, realm)
 
                     JourneyPhase.DISCOVERY
                 }
