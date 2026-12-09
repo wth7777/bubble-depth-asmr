@@ -1,38 +1,53 @@
 #version 300 es
 precision highp float;
-in vec3 vWorldPosition;
-in vec3 vColor;
+
 uniform vec3 uLightDirection;
 uniform float uGlow;
 uniform float uColorShift;
-uniform float uOpacity;
+
+uniform float uAudioBass;
+uniform float uAudioMids;
+uniform float uAudioHighs;
+uniform float uAudioBeat;
+
+in vec3 vWorldPosition;
+in vec3 vColor;
+in float vAudioDetail;
+
 out vec4 fragColor;
-vec3 tintShift(vec3 color, float shift) {
-    vec3 warm = vec3(0.12, 0.055, 0.015);
-    vec3 cool = vec3(0.015, 0.07, 0.13);
-    return color + mix(cool, warm, 0.5 + 0.5 * sin(shift));
-}
+
 void main() {
-    vec3 normal = normalize(cross(dFdx(vWorldPosition), dFdy(vWorldPosition)));
-    float diffuse = abs(dot(normal, normalize(uLightDirection)));
+    vec3 baseColor = vColor;
 
-    float lighting = 0.62 + diffuse * 0.38;
-    vec3 base = max(vColor, vec3(0.0));
+    float heightFactor = clamp(
+        0.5 + vWorldPosition.y * 0.012,
+        0.25,
+        1.0
+    );
 
-    float maxChannel = max(max(base.r, base.g), base.b);
-    float minChannel = min(min(base.r, base.g), base.b);
-    float saturation = maxChannel - minChannel;
+    float lighting = 0.68 + 0.32 * heightFactor;
 
-    // Restore visible chromatic separation without clipping the palette.
-    vec3 luminous = base * lighting;
-    vec3 coolLift = vec3(0.025, 0.055, 0.12) * (1.0 - saturation);
-    vec3 color = luminous + coolLift;
+    vec3 color = baseColor * lighting;
 
-    // Retain the existing audio-driven color shift.
-    color *= 1.0 + clamp(uColorShift, -0.35, 0.65) * 0.35;
+    vec3 coolTint = vec3(0.025, 0.075, 0.12);
+    vec3 violetTint = vec3(0.09, 0.035, 0.13);
 
-    // Subtle emissive contribution; avoid a white washed-out result.
-    color += base * (0.12 + max(uGlow - 1.0, 0.0) * 0.18);
+    color += coolTint * uAudioBass * 0.16;
+    color += violetTint * uAudioMids * 0.13;
 
-    fragColor = vec4(clamp(color, 0.0, 1.0), 1.0);
+    float fineHighlight = vAudioDetail * uAudioHighs * 0.30;
+    float beatHighlight = uAudioBeat * 0.16;
+
+    vec3 highlightColor = vec3(0.30, 0.72, 0.78);
+    vec3 warmAccent = vec3(0.85, 0.56, 0.30);
+
+    color += highlightColor * fineHighlight;
+    color += warmAccent * beatHighlight;
+
+    color += color * clamp(uGlow, 0.0, 1.4) * 0.28;
+
+    color.r += uColorShift * 0.035;
+    color.b += uColorShift * 0.055;
+
+    fragColor = vec4(max(color, vec3(0.0)), 1.0);
 }

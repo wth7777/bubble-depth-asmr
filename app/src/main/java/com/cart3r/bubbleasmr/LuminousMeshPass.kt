@@ -47,6 +47,10 @@ class LuminousMeshPass(
     private var uOpacity = -1
     private var uTime = -1
     private var uRealm = -1
+    private var audioBassLocation = -1
+    private var audioMidsLocation = -1
+    private var audioHighsLocation = -1
+    private var audioBeatLocation = -1
 
     private lateinit var touchUniforms: RealmTouchUniforms
 
@@ -91,6 +95,10 @@ class LuminousMeshPass(
         opacity: Float = 1f,
         elapsedSeconds: Float = 0f,
         realmId: Int = 0,
+        audioBass: Float = 0f,
+        audioMids: Float = 0f,
+        audioHighs: Float = 0f,
+        audioBeat: Float = 0f,
         packedEffects: FloatArray = floatArrayOf(),
         effectCount: Int = 0
     ) {
@@ -157,6 +165,26 @@ class LuminousMeshPass(
         GLES30.glUniform1f(
             uRealm,
             realmId.toFloat()
+        )
+
+        GLES30.glUniform1f(
+            audioBassLocation,
+            audioBass.coerceIn(0f, 1f)
+        )
+
+        GLES30.glUniform1f(
+            audioMidsLocation,
+            audioMids.coerceIn(0f, 1f)
+        )
+
+        GLES30.glUniform1f(
+            audioHighsLocation,
+            audioHighs.coerceIn(0f, 1f)
+        )
+
+        GLES30.glUniform1f(
+            audioBeatLocation,
+            audioBeat.coerceIn(0f, 1f)
         )
 
         touchUniforms.upload(packedEffects, effectCount)
@@ -470,6 +498,10 @@ class LuminousMeshPass(
         uOpacity = GLES30.glGetUniformLocation(program, "uOpacity")
         uTime = GLES30.glGetUniformLocation(program, "uTime")
         uRealm = GLES30.glGetUniformLocation(program, "uRealm")
+        audioBassLocation = GLES30.glGetUniformLocation(program, "uAudioBass")
+        audioMidsLocation = GLES30.glGetUniformLocation(program, "uAudioMids")
+        audioHighsLocation = GLES30.glGetUniformLocation(program, "uAudioHighs")
+        audioBeatLocation = GLES30.glGetUniformLocation(program, "uAudioBeat")
         touchUniforms = RealmTouchUniforms(program)
     }
 
