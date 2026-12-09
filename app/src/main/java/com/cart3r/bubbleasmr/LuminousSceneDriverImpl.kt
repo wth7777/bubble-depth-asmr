@@ -60,6 +60,8 @@ class LuminousSceneDriverImpl(
         0f, 0f, 0f, 0f, 0f, 0f, 0f, 10f, 0f, 0f, 0f, false
     )
 
+    private val worldResponse = RealmWorldResponse()
+
     private val touchData = FloatArray(32)
     private val touchLife = FloatArray(8)
 
@@ -259,6 +261,14 @@ class LuminousSceneDriverImpl(
 
         updateAudio(dt)
         touchResponseFrame = touchResponse.update(dt, realm)
+        worldResponse.setRealm(realm)
+        worldResponse.setAudio(bass, mids, highs)
+        worldResponse.setTouch(
+            touchResponseFrame.touchX,
+            touchResponseFrame.touchY,
+            touchResponseFrame.touchStrength
+        )
+        worldResponse.update(dt)
         updateJourney(dt)
         updateCamera(dt)
         updateWorldTransition(dt)
@@ -363,6 +373,12 @@ class LuminousSceneDriverImpl(
                 touchStrength = touchResponseFrame.touchStrength,
                 touchAge = touchResponseFrame.touchAge,
                 touchMode = touchResponseFrame.steeringX.coerceIn(0f, 2f),
+                worldMotion = worldResponse.worldMotion,
+                worldPulse = worldResponse.worldPulse,
+                ambientGlow = worldResponse.ambientGlow,
+                touchAfterglow = worldResponse.touchAfterglow,
+                worldTouchPositionX = worldResponse.touchPositionX,
+                worldTouchPositionY = worldResponse.touchPositionY,
                 packedEffects = packedEffects,
                 effectCount = effectCount
             )
@@ -393,6 +409,12 @@ class LuminousSceneDriverImpl(
                 touchStrength = touchResponseFrame.touchStrength,
                 touchAge = touchResponseFrame.touchAge,
                 touchMode = touchResponseFrame.steeringX.coerceIn(0f, 2f),
+                worldMotion = worldResponse.worldMotion,
+                worldPulse = worldResponse.worldPulse,
+                ambientGlow = worldResponse.ambientGlow,
+                touchAfterglow = worldResponse.touchAfterglow,
+                worldTouchPositionX = worldResponse.touchPositionX,
+                worldTouchPositionY = worldResponse.touchPositionY,
                 packedEffects = packedEffects,
                 effectCount = effectCount
             )

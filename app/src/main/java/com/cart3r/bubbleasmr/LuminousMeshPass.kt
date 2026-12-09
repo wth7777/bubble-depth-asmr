@@ -56,6 +56,12 @@ class LuminousMeshPass(
     private var touchAgeLocation = -1
     private var touchModeLocation = -1
 
+    private var worldMotionLocation = -1
+    private var worldPulseLocation = -1
+    private var ambientGlowLocation = -1
+    private var touchAfterglowLocation = -1
+    private var worldTouchPositionLocation = -1
+
     private lateinit var touchUniforms: RealmTouchUniforms
 
     private val combinedMatrix = FloatArray(16)
@@ -108,6 +114,12 @@ class LuminousMeshPass(
         touchStrength: Float = 0f,
         touchAge: Float = 0f,
         touchMode: Float = 0f,
+        worldMotion: Float = 0f,
+        worldPulse: Float = 0f,
+        ambientGlow: Float = 0f,
+        touchAfterglow: Float = 0f,
+        worldTouchPositionX: Float = 0f,
+        worldTouchPositionY: Float = 0f,
         packedEffects: FloatArray = floatArrayOf(),
         effectCount: Int = 0
     ) {
@@ -230,6 +242,42 @@ class LuminousMeshPass(
             GLES30.glUniform1f(
                 touchModeLocation,
                 touchMode.coerceIn(0f, 2f)
+            )
+        }
+
+        if (worldMotionLocation >= 0) {
+            GLES30.glUniform1f(
+                worldMotionLocation,
+                worldMotion.coerceIn(0f, 1f)
+            )
+        }
+
+        if (worldPulseLocation >= 0) {
+            GLES30.glUniform1f(
+                worldPulseLocation,
+                worldPulse.coerceIn(0f, 1f)
+            )
+        }
+
+        if (ambientGlowLocation >= 0) {
+            GLES30.glUniform1f(
+                ambientGlowLocation,
+                ambientGlow.coerceIn(0f, 1f)
+            )
+        }
+
+        if (touchAfterglowLocation >= 0) {
+            GLES30.glUniform1f(
+                touchAfterglowLocation,
+                touchAfterglow.coerceIn(0f, 1f)
+            )
+        }
+
+        if (worldTouchPositionLocation >= 0) {
+            GLES30.glUniform2f(
+                worldTouchPositionLocation,
+                worldTouchPositionX.coerceIn(-1f, 1f),
+                worldTouchPositionY.coerceIn(-1f, 1f)
             )
         }
 
@@ -552,6 +600,12 @@ class LuminousMeshPass(
         touchStrengthLocation = GLES30.glGetUniformLocation(program, "uTouchStrength")
         touchAgeLocation = GLES30.glGetUniformLocation(program, "uTouchAge")
         touchModeLocation = GLES30.glGetUniformLocation(program, "uTouchMode")
+
+        worldMotionLocation = GLES30.glGetUniformLocation(program, "uWorldMotion")
+        worldPulseLocation = GLES30.glGetUniformLocation(program, "uWorldPulse")
+        ambientGlowLocation = GLES30.glGetUniformLocation(program, "uAmbientGlow")
+        touchAfterglowLocation = GLES30.glGetUniformLocation(program, "uTouchAfterglow")
+        worldTouchPositionLocation = GLES30.glGetUniformLocation(program, "uWorldTouchPosition")
         touchUniforms = RealmTouchUniforms(program)
     }
 

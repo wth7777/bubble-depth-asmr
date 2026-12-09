@@ -15,6 +15,12 @@ uniform float uTouchStrength;
 uniform float uTouchAge;
 uniform float uTouchMode;
 
+uniform float uWorldMotion;
+uniform float uWorldPulse;
+uniform float uAmbientGlow;
+uniform float uTouchAfterglow;
+uniform vec2 uWorldTouchPosition;
+
 in vec3 aPosition;
 in vec3 aColor;
 
@@ -23,6 +29,10 @@ out vec3 vColor;
 out float vAudioDetail;
 out float vTouchInfluence;
 out float vDepth;
+out float vWorldMotion;
+out float vWorldPulse;
+out float vAmbientGlow;
+out float vTouchAfterglow;
 
 void main() {
     vec3 localPosition = aPosition;
@@ -98,6 +108,11 @@ void main() {
     );
 
     vTouchInfluence = touchInfluence;
+
+    vWorldMotion = uWorldMotion;
+    vWorldPulse = uWorldPulse;
+    vAmbientGlow = uAmbientGlow;
+    vTouchAfterglow = uTouchAfterglow;
 
     vec4 finalClipPosition = uMvp * worldPosition;
 

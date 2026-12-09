@@ -10,11 +10,21 @@ uniform float uAudioMids;
 uniform float uAudioHighs;
 uniform float uAudioBeat;
 
+uniform float uWorldMotion;
+uniform float uWorldPulse;
+uniform float uAmbientGlow;
+uniform float uTouchAfterglow;
+uniform vec2 uWorldTouchPosition;
+
 in vec3 vWorldPosition;
 in vec3 vColor;
 in float vAudioDetail;
 in float vTouchInfluence;
 in float vDepth;
+in float vWorldMotion;
+in float vWorldPulse;
+in float vAmbientGlow;
+in float vTouchAfterglow;
 
 out vec4 fragColor;
 
@@ -51,6 +61,11 @@ void main() {
     color += touchColor * vTouchInfluence * 0.42;
 
     color += color * clamp(uGlow, 0.0, 1.4) * 0.28;
+
+    // Subtle world-response color modulation.
+    color += vec3(0.05, 0.08, 0.10) * vWorldMotion * 0.15;
+    color += vec3(0.08, 0.06, 0.12) * vWorldPulse * 0.12;
+    color += vec3(0.06, 0.04, 0.08) * vTouchAfterglow * 0.10;
 
     color.r += uColorShift * 0.035;
     color.b += uColorShift * 0.055;
