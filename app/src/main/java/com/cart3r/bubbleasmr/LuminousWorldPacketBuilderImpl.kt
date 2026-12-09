@@ -16,6 +16,11 @@ class LuminousWorldPacketBuilderImpl : LuminousWorldPacketBuilder {
         destinationId: Int,
         realm: Int
     ): List<LuminousSceneDriverImpl.MeshPacket> {
+        RealmCompositionPacketAdapter.buildOrNull(
+            destinationId,
+            realm
+        )?.let { return it }
+
         val structure = when (realm) {
             0 -> WorldStructure.LANDSCAPE
             1 -> WorldStructure.FOREST
