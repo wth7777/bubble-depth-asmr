@@ -29,7 +29,7 @@ class LuminousSceneDriverImpl(
         val colorShift: Float = 0f
     )
 
-    private enum class Phase {
+    internal enum class Phase {
         DISCOVERY,
         APPROACH,
         ARRIVAL,
