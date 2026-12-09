@@ -122,8 +122,8 @@ class LuminousSurfaceRenderer(
         val deltaSeconds = if (previousFrameNanos == 0L) {
             1f / 60f
         } else {
-            ((now - previousFrameNanos) / 1_000_000_000f)
-                .coerceIn(0f, 0.05f)
+            ((now - previousFrameNanos).coerceAtLeast(0L) / 1_000_000_000f)
+                .coerceIn(0.001f, 0.05f)
         }
 
         previousFrameNanos = now

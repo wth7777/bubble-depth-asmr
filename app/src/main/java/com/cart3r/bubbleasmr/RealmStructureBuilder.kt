@@ -415,9 +415,9 @@ object RealmStructureBuilder {
         val d = (depth / 5f).coerceIn(0f, 1f)
         val glow = (sourceGlow * 0.55f + light * 0.45f).coerceIn(0f, 1f)
         return floatArrayOf(
-            0.025f + glow * 0.055f,
-            0.12f + glow * 0.34f + d * 0.035f,
-            0.11f + glow * 0.25f
+            0.08f + glow * 0.04f,
+            0.32f + glow * 0.10f + d * 0.035f,
+            0.38f + glow * 0.10f
         )
     }
 

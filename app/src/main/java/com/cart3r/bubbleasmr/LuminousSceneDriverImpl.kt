@@ -293,7 +293,7 @@ class LuminousSceneDriverImpl(
             atmosphere = atmosphere,
             viewProjection = viewProjection.copyOf(),
             cameraPosition = cameraPosition.copyOf(),
-            transitionMix = 0f,
+            transitionMix = transitionProgress.coerceIn(0f, 1f),
             destinationId = destinationId
         )
     }

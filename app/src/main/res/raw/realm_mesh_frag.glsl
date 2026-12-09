@@ -13,18 +13,26 @@ vec3 tintShift(vec3 color, float shift) {
     return color + mix(cool, warm, 0.5 + 0.5 * sin(shift));
 }
 void main() {
-    vec3 dx = dFdx(vWorldPosition);
-    vec3 dy = dFdy(vWorldPosition);
-    vec3 normal = normalize(cross(dx, dy));
-    normal = gl_FrontFacing ? normal : -normal;
-    vec3 lightDir = normalize(uLightDirection);
-    float diffuse = max(dot(normal, lightDir), 0.0);
-    float heightLight = smoothstep(-1.0, 5.0, vWorldPosition.y);
-    float illumination = 0.24 + diffuse * 0.55 + heightLight * 0.12;
-    vec3 base = tintShift(vColor, uColorShift);
-    vec3 lit = base * illumination;
-    float heightGlow = smoothstep(0.5, 4.0, vWorldPosition.y);
-    lit += base * heightGlow * clamp(uGlow, 0.0, 1.0) * 0.18;
-    lit = lit / (1.0 + lit * 0.35);
-    fragColor = vec4(lit, 1.0);
+    vec3 normal = normalize(cross(dFdx(vWorldPosition), dFdy(vWorldPosition)));
+    float diffuse = abs(dot(normal, normalize(uLightDirection)));
+
+    float lighting = 0.62 + diffuse * 0.38;
+    vec3 base = max(vColor, vec3(0.0));
+
+    float maxChannel = max(max(base.r, base.g), base.b);
+    float minChannel = min(min(base.r, base.g), base.b);
+    float saturation = maxChannel - minChannel;
+
+    // Restore visible chromatic separation without clipping the palette.
+    vec3 luminous = base * lighting;
+    vec3 coolLift = vec3(0.025, 0.055, 0.12) * (1.0 - saturation);
+    vec3 color = luminous + coolLift;
+
+    // Retain the existing audio-driven color shift.
+    color *= 1.0 + clamp(uColorShift, -0.35, 0.65) * 0.35;
+
+    // Subtle emissive contribution; avoid a white washed-out result.
+    color += base * (0.12 + max(uGlow - 1.0, 0.0) * 0.18);
+
+    fragColor = vec4(clamp(color, 0.0, 1.0), 1.0);
 }
