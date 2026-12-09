@@ -66,6 +66,8 @@ class LuminousSceneDriverImpl(
 
     private val transitionEnvelope = RealmTransitionEnvelope()
 
+    private val touchInteraction = RealmTouchInteraction()
+
     private val touchData = FloatArray(32)
     private val touchLife = FloatArray(8)
 
@@ -158,6 +160,21 @@ class LuminousSceneDriverImpl(
             steeringTargetX = 0f
             steeringTargetY = 0f
         }
+    }
+
+    /** Forward normalized touch down from the host view to the interaction controller. */
+    fun setTouchInteractionPointerDown(x: Float, y: Float) {
+        touchInteraction.pointerDown(x.coerceIn(-1f, 1f), y.coerceIn(-1f, 1f))
+    }
+
+    /** Forward normalized touch move from the host view to the interaction controller. */
+    fun setTouchInteractionPointerMove(x: Float, y: Float) {
+        touchInteraction.pointerMove(x.coerceIn(-1f, 1f), y.coerceIn(-1f, 1f))
+    }
+
+    /** Forward touch release from the host view to the interaction controller. */
+    fun setTouchInteractionPointerUp() {
+        touchInteraction.pointerUp()
     }
 
     /** Touch coordinates are normalized to 0..1. A released touch remains visible and fades naturally. */
@@ -278,6 +295,8 @@ class LuminousSceneDriverImpl(
         realmAtmosphereProfile.setRealm(realm)
         realmAtmosphereProfile.setAudio(bass, mids, highs)
         realmAtmosphereProfile.update(dt)
+        touchInteraction.setRealm(realm)
+        touchInteraction.update(dt)
         updateJourney(dt)
         updateCamera(dt)
         updateWorldTransition(dt)
@@ -358,6 +377,13 @@ class LuminousSceneDriverImpl(
             effectCount = 1
         }
 
+        // Consolidate touch values: prefer interaction controller when active,
+        // otherwise fall back to the existing touch response frame.
+        val consolidatedTouchX = if (touchInteraction.isActive) touchInteraction.positionX else touchResponseFrame.touchX
+        val consolidatedTouchY = if (touchInteraction.isActive) touchInteraction.positionY else touchResponseFrame.touchY
+        val consolidatedTouchStrength = if (touchInteraction.isActive) touchInteraction.effectStrength else touchResponseFrame.touchStrength
+        val consolidatedTouchAge = if (touchInteraction.isActive) touchInteraction.holdInfluence * 10f else touchResponseFrame.touchAge
+
         val outgoingAlpha = transitionEnvelope.outgoingWeight
         val incomingAlpha = transitionEnvelope.incomingWeight
 
@@ -389,10 +415,10 @@ class LuminousSceneDriverImpl(
                 audioMids = mids,
                 audioHighs = highs,
                 audioBeat = audioBeat,
-                touchX = touchResponseFrame.touchX,
-                touchY = touchResponseFrame.touchY,
-                touchStrength = touchResponseFrame.touchStrength,
-                touchAge = touchResponseFrame.touchAge,
+                touchX = consolidatedTouchX,
+                touchY = consolidatedTouchY,
+                touchStrength = consolidatedTouchStrength,
+                touchAge = consolidatedTouchAge,
                 touchMode = touchResponseFrame.steeringX.coerceIn(0f, 2f),
                 worldMotion = worldResponse.worldMotion,
                 worldPulse = worldResponse.worldPulse,
@@ -427,10 +453,10 @@ class LuminousSceneDriverImpl(
                 audioMids = mids,
                 audioHighs = highs,
                 audioBeat = audioBeat,
-                touchX = touchResponseFrame.touchX,
-                touchY = touchResponseFrame.touchY,
-                touchStrength = touchResponseFrame.touchStrength,
-                touchAge = touchResponseFrame.touchAge,
+                touchX = consolidatedTouchX,
+                touchY = consolidatedTouchY,
+                touchStrength = consolidatedTouchStrength,
+                touchAge = consolidatedTouchAge,
                 touchMode = touchResponseFrame.steeringX.coerceIn(0f, 2f),
                 worldMotion = worldResponse.worldMotion,
                 worldPulse = worldResponse.worldPulse,
@@ -528,8 +554,8 @@ class LuminousSceneDriverImpl(
         val startZ = if (destinationId == 0) 14f else centerZ + 44f + 12f
         val viewingDistance = 11f
 
-        val steerX = touchResponseFrame.steeringX * 2.2f
-        val steerY = touchResponseFrame.steeringY * 1.3f
+        val steerX = touchResponseFrame.steeringX * 2.2f + touchInteraction.steeringX * 1.5f
+        val steerY = touchResponseFrame.steeringY * 1.3f + touchInteraction.steeringY * 1.0f
 
         when (phase) {
             JourneyPhase.DISCOVERY -> {
