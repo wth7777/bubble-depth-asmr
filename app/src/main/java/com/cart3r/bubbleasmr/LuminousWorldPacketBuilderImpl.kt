@@ -131,13 +131,13 @@ class LuminousWorldPacketBuilderImpl : LuminousWorldPacketBuilder {
             return emptyList()
         }
 
-        if (meshData.positions.any { !it.isFinite() } ||
-            meshData.colors.any { !it.isFinite() }) {
+        if (meshData.positions.any { pos -> !pos.isFinite() } ||
+            meshData.colors.any { col -> !col.isFinite() }) {
             return emptyList()
         }
 
         val vertexCount = meshData.positions.size / 3
-        if (meshData.indices.any { it < 0 || it >= vertexCount }) return emptyList()
+        if (meshData.indices.any { idx -> idx < 0 || idx >= vertexCount }) return emptyList()
 
         val model = FloatArray(16)
         Matrix.setIdentityM(model, 0)
@@ -188,13 +188,13 @@ class LuminousWorldPacketBuilderImpl : LuminousWorldPacketBuilder {
             return emptyList()
         }
 
-        if (meshData.positions.any { !it.isFinite() } ||
-            meshData.colors.any { !it.isFinite() }) {
+        if (meshData.positions.any { pos -> !pos.isFinite() } ||
+            meshData.colors.any { col -> !col.isFinite() }) {
             return emptyList()
         }
 
         val vertexCount = meshData.positions.size / 3
-        if (meshData.indices.any { it < 0 || it >= vertexCount }) return emptyList()
+        if (meshData.indices.any { idx -> idx < 0 || idx >= vertexCount }) return emptyList()
 
         val model = FloatArray(16)
         Matrix.setIdentityM(model, 0)
