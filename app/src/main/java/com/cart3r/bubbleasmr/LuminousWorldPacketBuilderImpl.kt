@@ -17,7 +17,7 @@ class LuminousWorldPacketBuilderImpl : LuminousWorldPacketBuilder {
     override fun build(
         destinationId: Int,
         realm: Int,
-        composition: RealmCompositionDirector.Composition? = null
+        composition: RealmCompositionDirector.Composition?
     ): List<LuminousSceneDriverImpl.MeshPacket> {
 
         // Mandelbulb realm (3) keeps its existing separate path.
@@ -90,7 +90,7 @@ class LuminousWorldPacketBuilderImpl : LuminousWorldPacketBuilder {
         )
         Matrix.rotateM(
             model, 0,
-            comp.compositionRotation * 57.29578f,
+            comp.asymmetry * 360f,
             0f, 1f, 0f
         )
 
@@ -131,15 +131,13 @@ class LuminousWorldPacketBuilderImpl : LuminousWorldPacketBuilder {
             return emptyList()
         }
 
-        if (!meshData.positions.all { it.isFinite() } ||
-            !meshData.colors.all { it.isFinite() }) {
+        if (meshData.positions.any { !it.isFinite() } ||
+            meshData.colors.any { !it.isFinite() }) {
             return emptyList()
         }
 
         val vertexCount = meshData.positions.size / 3
-        for (index in meshData.indices) {
-            if (index < 0 || index >= vertexCount) return emptyList()
-        }
+        if (meshData.indices.any { it < 0 || it >= vertexCount }) return emptyList()
 
         val model = FloatArray(16)
         Matrix.setIdentityM(model, 0)
@@ -150,7 +148,7 @@ class LuminousWorldPacketBuilderImpl : LuminousWorldPacketBuilder {
         )
         Matrix.rotateM(
             model, 0,
-            comp.compositionRotation * 57.29578f,
+            comp.asymmetry * 360f,
             0f, 1f, 0f
         )
 
@@ -190,15 +188,13 @@ class LuminousWorldPacketBuilderImpl : LuminousWorldPacketBuilder {
             return emptyList()
         }
 
-        if (!meshData.positions.all { it.isFinite() } ||
-            !meshData.colors.all { it.isFinite() }) {
+        if (meshData.positions.any { !it.isFinite() } ||
+            meshData.colors.any { !it.isFinite() }) {
             return emptyList()
         }
 
         val vertexCount = meshData.positions.size / 3
-        for (index in meshData.indices) {
-            if (index < 0 || index >= vertexCount) return emptyList()
-        }
+        if (meshData.indices.any { it < 0 || it >= vertexCount }) return emptyList()
 
         val model = FloatArray(16)
         Matrix.setIdentityM(model, 0)
@@ -209,7 +205,7 @@ class LuminousWorldPacketBuilderImpl : LuminousWorldPacketBuilder {
         )
         Matrix.rotateM(
             model, 0,
-            comp.compositionRotation * 57.29578f,
+            comp.asymmetry * 360f,
             0f, 1f, 0f
         )
 

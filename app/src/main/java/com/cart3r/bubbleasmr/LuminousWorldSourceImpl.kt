@@ -72,6 +72,6 @@ fun interface LuminousWorldPacketBuilder {
     fun build(
         destinationId: Int,
         realm: Int,
-        composition: RealmCompositionDirector.Composition? = null
+        composition: RealmCompositionDirector.Composition?
     ): List<LuminousSceneDriverImpl.MeshPacket>
 }
