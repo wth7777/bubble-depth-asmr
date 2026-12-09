@@ -424,11 +424,12 @@ object RealmWorldGenerator {
                     ),
                     glow = 0.35f + random.nextFloat() * 0.6f
                 )
-            }
+            )
         }
 
         return result
     }
+
     // ---------------------------------------------------------
     // RARE MANDELBULB SCULPTURE
     // A bounded polygon mesh, not a screen-filling raymarch.
