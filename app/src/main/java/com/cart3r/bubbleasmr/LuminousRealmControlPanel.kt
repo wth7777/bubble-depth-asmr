@@ -48,6 +48,7 @@ private fun Modifier.luminousTopCenterIllumination(tint: Color, enabled: Boolean
             val radius = size.width * 0.34f
             val centerX = size.width * 0.5f
             val centerY = 0f
+            val diameter = (radius * 2).roundToInt()
             // Draw a radial gradient circle using drawRect with a circle clip
             drawRect(
                 brush = Brush.radialGradient(
@@ -60,7 +61,7 @@ private fun Modifier.luminousTopCenterIllumination(tint: Color, enabled: Boolean
                     radius = radius
                 ),
                 topLeft = Offset(centerX - radius, centerY - radius),
-                size = Size(radius * 2, radius * 2)
+                size = IntSize(diameter, diameter)
             )
         }
     }
