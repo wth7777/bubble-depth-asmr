@@ -28,10 +28,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.drawscope.drawCircle
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.drawscope.drawCircle
-import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.text.font.FontWeight
@@ -49,18 +46,21 @@ private fun Modifier.luminousTopCenterIllumination(tint: Color, enabled: Boolean
     drawBehind {
         if (enabled) {
             val radius = size.width * 0.34f
-            drawCircle(
+            val centerX = size.width * 0.5f
+            val centerY = 0f
+            // Draw a radial gradient circle using drawRect with a circle clip
+            drawRect(
                 brush = Brush.radialGradient(
                     colors = listOf(
                         tint.copy(alpha = 0.27f),
                         tint.copy(alpha = 0.10f),
                         Color.Transparent
                     ),
-                    center = Offset(size.width * 0.5f, 0f),
+                    center = Offset(centerX, centerY),
                     radius = radius
                 ),
-                radius = radius,
-                center = Offset(size.width * 0.5f, 0f)
+                topLeft = Offset(centerX - radius, centerY - radius),
+                size = Size(radius * 2, radius * 2)
             )
         }
     }
