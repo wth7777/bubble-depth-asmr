@@ -21,6 +21,9 @@ import android.app.Activity
 import android.content.ContextWrapper
 import android.content.pm.PackageManager
 import android.os.Build
+import android.os.VibrationEffect
+import android.os.Vibrator
+import android.os.VibratorManager
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sin
@@ -266,6 +269,40 @@ private class TouchGLSurfaceView(
 
     private var lastX = 0f
     private var lastY = 0f
+    private val vibrator: Vibrator? = if (Build.VERSION.SDK_INT >= 31) {
+        context.getSystemService(VibratorManager::class.java)?.defaultVibrator
+    } else {
+        @Suppress("DEPRECATION")
+        context.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
+    }
+
+    private fun startTouchHaptic() {
+        val deviceVibrator = vibrator ?: return
+        if (!deviceVibrator.hasVibrator()) return
+        if (Build.VERSION.SDK_INT >= 26) {
+            // Low-amplitude sustained feedback while the finger remains down.
+            // ACTION_UP / ACTION_CANCEL cancels this repeating waveform immediately.
+            deviceVibrator.vibrate(
+                VibrationEffect.createWaveform(
+                    longArrayOf(0L, 1000L),
+                    intArrayOf(24, 24),
+                    0
+                )
+            )
+        } else {
+            @Suppress("DEPRECATION")
+            deviceVibrator.vibrate(1000L)
+        }
+    }
+
+    private fun stopTouchHaptic() {
+        runCatching { vibrator?.cancel() }
+    }
+
+    override fun onDetachedFromWindow() {
+        stopTouchHaptic()
+        super.onDetachedFromWindow()
+    }
 
     init {
         isClickable = true
@@ -282,6 +319,8 @@ private class TouchGLSurfaceView(
             MotionEvent.ACTION_DOWN -> {
                 lastX = event.x
                 lastY = event.y
+                // Sustain a gentle haptic only while the finger is physically down.
+                startTouchHaptic()
 
                 onGesture(
                     (event.x / w).coerceIn(0f, 1f),
@@ -321,11 +360,20 @@ private class TouchGLSurfaceView(
                     0f,
                     2
                 )
+                stopTouchHaptic()
                 performClick()
                 return true
             }
 
             MotionEvent.ACTION_CANCEL -> {
+                onGesture(
+                    (event.x / w).coerceIn(0f, 1f),
+                    (event.y / h).coerceIn(0f, 1f),
+                    0f,
+                    0f,
+                    2
+                )
+                stopTouchHaptic()
                 return true
             }
         }
@@ -440,22 +488,22 @@ private class FractalRenderer(
             else ((nowNs - lastAudioSampleNs) / 1_000_000_000f).coerceIn(0.001f, 0.05f)
         lastAudioSampleNs = nowNs
         // Smooth attack/release envelopes: musical changes reshape the world
-               // gradually instead of producing beat-synchronous bouncing.
-               smoothBass = smoothAudioBand(smoothBass, audio.bass, audioDt)
-               smoothMids = smoothAudioBand(smoothMids, audio.mids, audioDt)
-               smoothHighs = smoothAudioBand(smoothHighs, audio.highs, audioDt)
-               // Detect a rising bass transient separately from the slow musical envelope.
-               // The short decay makes kick/snare-driven bass changes visible without strobing.
-               val rawBass = audio.bass.coerceIn(0f, 1f)
-               val bassRise = (rawBass - previousRawBass).coerceAtLeast(0f)
-               previousRawBass = rawBass
-               val beatAttack = (bassRise * 7.5f).coerceIn(0f, 1f)
-               beatEnvelope = maxOf(beatAttack, beatEnvelope * kotlin.math.exp(-audioDt * 3.8f))
-               if (nowNs - lastAudioLogNs >= 5_000_000_000L) {
+        // gradually instead of producing beat-synchronous bouncing.
+        smoothBass = smoothAudioBand(smoothBass, audio.lrBass, audioDt)
+        smoothMids = smoothAudioBand(smoothMids, audio.mids, audioDt)
+        smoothHighs = smoothAudioBand(smoothHighs, audio.highs, audioDt)
+        // Detect a rising bass transient separately from the slow musical envelope.
+        // The short decay makes kick/snare-driven bass changes visible without strobing.
+        val rawBass = audio.lrBass.coerceIn(0f, 1f)
+        val bassRise = (rawBass - previousRawBass).coerceAtLeast(0f)
+        previousRawBass = rawBass
+        val beatAttack = (bassRise * 7.5f).coerceIn(0f, 1f)
+        beatEnvelope = maxOf(beatAttack, beatEnvelope * kotlin.math.exp(-audioDt * 3.8f))
+        if (nowNs - lastAudioLogNs >= 5_000_000_000L) {
             lastAudioLogNs = nowNs
             Log.i(
                 "FractalDrift",
-                "AUDIO_BANDS enabled=$audioReactive raw=${audio.bass},${audio.mids},${audio.highs} " +
+                "AUDIO_BANDS enabled=$audioReactive raw=${audio.lrBass},${audio.mids},${audio.highs} " +
                     "smoothed=$smoothBass,$smoothMids,$smoothHighs beat=$beatEnvelope"
             )
         }
@@ -497,11 +545,11 @@ private class FractalRenderer(
         GLES30.glVertexAttribPointer(pos,2,GLES30.GL_FLOAT,false,0,quad)
         uniform1f("uTime",t); uniform2f("uResolution",width.toFloat(),height.toFloat())
         uniform3f("uAudio", smoothBass, smoothMids, smoothHighs)
+        uniform1f("uBeat", beatEnvelope)
         uniform1f("uWorldSeed", worldSeed)
         uniform1f("uOpeningSpecies", sessionSeed.openingSpecies.toFloat())
         uniform1f("uOpeningFamily", sessionSeed.openingFamily.toFloat())
         uniform1f("uMood",mood.toFloat())
-        uniform1f("uBeat", beatEnvelope)
         uniform4f(
             "uCamera",
             cameraYaw,
@@ -543,7 +591,7 @@ private class FractalRenderer(
             )
         }
 
-        GLES30.glUniform4fv(GLES30.glGetUniformLocation(program,"uSeeds[0]"),8,packed,0)
+        GLES30.glUniform4fv(GLES30.glGetUniformLocation(program,"uSeeds[0]"),10,packed,0)
         GLES30.glDrawArrays(GLES30.GL_TRIANGLE_STRIP,0,4)
             GLES30.glDisableVertexAttribArray(pos)
         } catch (t: Throwable) {
@@ -757,6 +805,7 @@ private class FractalRenderer(
             uniform float uTime;
             uniform vec2 uResolution;
             uniform vec3 uAudio;
+            uniform float uBeat;
             uniform float uWorldSeed;
             uniform float uOpeningSpecies;
             uniform float uOpeningFamily;
@@ -764,7 +813,6 @@ private class FractalRenderer(
             uniform vec4 uSeeds[10];
             uniform vec4 uCamera;
             uniform vec4 uCreation;
-            uniform float uBeat;
             uniform vec4 uTouch; // normalized center + accumulated drag vector
             uniform float uTouchStrength;
             const float PI=3.14159265359;
@@ -861,13 +909,6 @@ private class FractalRenderer(
                 return mix(a,b,0.38);
             }
 
-            float starField(vec2 p,float scale){
-                vec2 g=floor(p*scale),f=fract(p*scale)-0.5;
-                float h=hash21(g);
-                float d=length(f-(vec2(hash21(g+3.1),hash21(g+7.7))-0.5)*0.72);
-                return step(0.996,h)*exp(-d*d*900.0);
-            }
-
             void main(){
                 float t=uTime;
                 float leg=43.0;
@@ -922,18 +963,21 @@ private class FractalRenderer(
                 plane.y+=uCamera.y*0.13;
 
                 // Realm-specific framing and organic camera drift; no unbounded zoom.
+                plane=rot2(plane,(realmVariant-0.5)*0.24);
                 plane += vec2((realmSeed-0.5)*0.21, (worldHash(float(cycle)+8.2)-0.5)*0.17);
                 // Stable seeded coordinate warp changes the actual iteration paths
                 // from realm to realm without adding random shimmer between frames.
                 plane += vec2(sin(plane.y*(2.1+realmVariant*1.7)+phase),
                               cos(plane.x*(1.8+realmSeed*1.9)-phase))*((realmVariant-0.5)*0.055);
+                // Beat response is deliberately unmistakable: low-end transients
+                // create a brief traveling expansion and a stronger broad-field bend.
                 float broadBend=0.12+lrBass*0.42+beat*0.78;
                 float beatWave=sin(length(plane)*7.0-phase*1.4-uTime*2.2);
                 plane.x += sin(plane.y*2.2+phase)*broadBend*0.17;
                 plane.y += cos(plane.x*2.0-phase*0.8)*broadBend*0.14;
                 plane += normalize(plane+vec2(0.0001))*beat*beatWave*0.12;
-                plane=rot2(plane,mids*0.12*sin(phase+length(plane)*2.0));
-                plane += vec2(sin(plane.y*18.0+phase),cos(plane.x*17.0-phase))*highs*0.0035;
+                plane=rot2(plane,(mids*0.22+beat*0.10)*sin(phase+length(plane)*2.0));
+                plane += vec2(sin(plane.y*18.0+phase),cos(plane.x*17.0-phase))*highs*0.010;
 
                 // Layered 2.5D depth: offset copies form a parallax halo behind the main surface.
                 vec2 backPoint=plane*0.83+vec2(0.075,-0.045);
@@ -958,6 +1002,8 @@ private class FractalRenderer(
                 vec3 sky=vec3(0.003,0.006,0.018);
                 float nebula=exp(-dot(lrScreenUv+vec2(0.13*sin(t*0.018),0.1*cos(t*0.014)),lrScreenUv+vec2(0.13*sin(t*0.018),0.1*cos(t*0.014)))*2.1);
                 sky+=palette(phase*0.12,float(species),float(family))*nebula*0.10;
+                // No continuously animated white star-speckle overlay: keep the realm clean
+                // so touch-created mini-fractals are the only secondary fractal blooms.
 
                 vec3 baseColor=palette(fractalSample.x*3.2+fractalSample.y*0.34+phase*0.08,float(species),float(family));
                 vec3 deepColor=palette(fractalSample.y*0.7+phase+0.3,float(species)+1.0,float(family)+1.0);
@@ -1025,6 +1071,14 @@ private class FractalRenderer(
                 col=mix(sky,col,lrDistanceFade);
                 float lrVignette=1.0-smoothstep(0.52,1.28,length(lrScreenUv));
                 col*=0.76+0.24*lrVignette;
+
+                // Suppress the persistent pale orb visible at the fixed upper-left
+                // screen position in the supplied device screenshot. This is a small,
+                // feathered local mask; it does not affect touch-created fractals.
+                vec2 cornerOrbDelta=(vUv-vec2(0.305,0.912))*vec2(uResolution.x/uResolution.y,1.0);
+                float cornerOrbMask=1.0-smoothstep(0.012,0.030,length(cornerOrbDelta));
+                col=mix(col,sky,cornerOrbMask*0.98);
+
                 col=max(col,vec3(0.0));
                 col=col/(vec3(1.0)+col);
                 col=pow(col,vec3(0.94));
