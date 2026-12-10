@@ -282,7 +282,7 @@ private fun StillwaterApp(audio: AsmrAudioEngine, prefs: android.content.SharedP
     // Sensitivity and palette selections for Luminous Realms fractal drift.
     // Continuous gain: 0.25x..2.50x; 1.0f preserves the original response.
     var audioSensitivity by remember { mutableStateOf(prefs.getFloat("luminous_audio_sensitivity", 1.0f)) }
-    var colorScheme by remember { mutableStateOf(prefs.getInt("luminous_color_scheme", 0)) }
+    var mood by remember { mutableStateOf(prefs.getInt("luminous_mood", 0)) }
     var reactToOtherApps by remember { mutableStateOf(false) }
     val healingFreqs = listOf(174, 285, 396, 417, 528, 639, 741, 852, 963, 1074, 1152, 1174, 2172)
     val healingVolumes = remember { mutableStateListOf(*(0..12).map { i -> prefs.getFloat("healing_frequency_volume_${healingFreqs[i]}", 0.72f) }.toTypedArray()) }
@@ -311,7 +311,7 @@ private fun StillwaterApp(audio: AsmrAudioEngine, prefs: android.content.SharedP
         oggEnabled.forEachIndexed { index, enabled -> audio.setOggEnabled(index, enabled) }
         // Persist Luminous Realms sensitivity and palette across sessions.
         audioSensitivity = prefs.getFloat("luminous_audio_sensitivity", 1.0f)
-        colorScheme = prefs.getInt("luminous_color_scheme", 0)
+        mood = prefs.getInt("luminous_mood", 0)
     }
     BackHandler(enabled = playing || showSettings || expandedDrift != null) {
         if (playing) playing = false
@@ -721,8 +721,8 @@ private fun StillwaterApp(audio: AsmrAudioEngine, prefs: android.content.SharedP
                         LuminousRealmControlPanel(
                             audioSensitivity = audioSensitivity,
                             onAudioSensitivityChange = { audioSensitivity = it; fractalDriftView?.setAudioSensitivity(it) },
-                            colorScheme = colorScheme,
-                            onColorSchemeChange = { colorScheme = it; fractalDriftView?.setColorScheme(it) },
+                            colorScheme = mood,
+                            onColorSchemeChange = { mood = it; fractalDriftView?.setMood(it) },
                             reactToOtherApps = reactToOtherApps,
                             onReactToOtherAppsChange = { newValue ->
                                 reactToOtherApps = newValue
