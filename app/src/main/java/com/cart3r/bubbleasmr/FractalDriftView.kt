@@ -6,6 +6,7 @@ import android.graphics.Color
 import android.opengl.GLSurfaceView
 import android.util.Log
 import android.view.Gravity
+import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.widget.FrameLayout
 import android.widget.TextView
