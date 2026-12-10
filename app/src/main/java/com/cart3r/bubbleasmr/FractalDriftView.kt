@@ -110,6 +110,10 @@ class FractalDriftView(
     }
 
     fun setAudioReactive(value: Boolean) { renderer?.audioReactive = value }
+    /** 0=Low (default), 1=Balanced, 2=High. */
+    fun setAudioSensitivity(value: Int) { renderer?.audioSensitivity = value.coerceIn(0, 2) }
+    /** 0=Cosmic Blue, 1=Aurora Teal, 2=Solar Ember, 3=Emerald Gold. */
+    fun setColorScheme(value: Int) { renderer?.colorScheme = value.coerceIn(0, 3) }
     fun setMood(value: Int) { renderer?.mood = value.coerceIn(0, 3) }
 
     /** Call from the host Activity/Compose lifecycle when the lrScreenUv becomes visible. */
@@ -392,6 +396,8 @@ private class FractalRenderer(
     private val onFailure: (String, Throwable?) -> Unit
 ) : GLSurfaceView.Renderer {
     @Volatile var audioReactive = true
+    @Volatile var audioSensitivity = 0 // Low is intentionally the default
+    @Volatile var colorScheme = 0
     @Volatile var mood = 0
     private var program = 0
     private var startNs = 0L
@@ -487,23 +493,24 @@ private class FractalRenderer(
         val audioDt = if (lastAudioSampleNs == 0L) 0.016f
             else ((nowNs - lastAudioSampleNs) / 1_000_000_000f).coerceIn(0.001f, 0.05f)
         lastAudioSampleNs = nowNs
-        // Smooth attack/release envelopes: musical changes reshape the world
-        // gradually instead of producing beat-synchronous bouncing.
-        smoothBass = smoothAudioBand(smoothBass, audio.lrBass * 0.42f, audioDt)
-        smoothMids = smoothAudioBand(smoothMids, audio.mids, audioDt)
-        smoothHighs = smoothAudioBand(smoothHighs, audio.highs, audioDt)
-        // Detect a rising bass transient separately from the slow musical envelope.
-        // The short decay makes kick/snare-driven bass changes visible without strobing.
-        val rawBass = (audio.lrBass * 0.42f).coerceIn(0f, 1f)
+        // One global sensitivity control scales every band. Low is deliberately
+        // restrained so music colors and gently shapes the world without bouncing it.
+        val sensitivity = when (audioSensitivity) { 1 -> 0.34f; 2 -> 0.62f; else -> 0.16f }
+        smoothBass = smoothAudioBand(smoothBass, audio.bass * sensitivity, audioDt)
+        smoothMids = smoothAudioBand(smoothMids, audio.mids * sensitivity, audioDt)
+        smoothHighs = smoothAudioBand(smoothHighs, audio.highs * sensitivity, audioDt)
+        // Beat transients are heavily damped at every setting; they should never
+        // cause a visible jump or pulse that overwhelms the fractal.
+        val rawBass = (audio.bass * sensitivity).coerceIn(0f, 1f)
         val bassRise = (rawBass - previousRawBass).coerceAtLeast(0f)
         previousRawBass = rawBass
-        val beatAttack = (bassRise * 7.5f).coerceIn(0f, 1f)
-        beatEnvelope = maxOf(beatAttack, beatEnvelope * kotlin.math.exp(-audioDt * 3.8f))
+        val beatAttack = (bassRise * 1.35f).coerceIn(0f, 0.22f)
+        beatEnvelope = maxOf(beatAttack, beatEnvelope * kotlin.math.exp(-audioDt * 5.2f))
         if (nowNs - lastAudioLogNs >= 5_000_000_000L) {
             lastAudioLogNs = nowNs
             Log.i(
                 "FractalDrift",
-                "AUDIO_BANDS enabled=$audioReactive raw=${audio.lrBass},${audio.mids},${audio.highs} " +
+                "AUDIO_BANDS enabled=$audioReactive raw=${audio.bass},${audio.mids},${audio.highs} " +
                     "smoothed=$smoothBass,$smoothMids,$smoothHighs beat=$beatEnvelope"
             )
         }
@@ -536,7 +543,7 @@ private class FractalRenderer(
 
             drainedThisFrame++
         }
-        synchronized(seeds) { seeds.removeAll { t - it.born > 12.5f } }
+        synchronized(seeds) { seeds.removeAll { t - it.born > 15.5f } }
         GLES30.glUseProgram(program)
         quad.position(0)
         val pos=GLES30.glGetAttribLocation(program,"aPosition")
@@ -546,6 +553,7 @@ private class FractalRenderer(
         uniform1f("uTime",t); uniform2f("uResolution",width.toFloat(),height.toFloat())
         uniform3f("uAudio", smoothBass, smoothMids, smoothHighs)
         uniform1f("uBeat", beatEnvelope)
+        uniform1f("uPalette", colorScheme.toFloat())
         uniform1f("uWorldSeed", worldSeed)
         uniform1f("uOpeningSpecies", sessionSeed.openingSpecies.toFloat())
         uniform1f("uOpeningFamily", sessionSeed.openingFamily.toFloat())
@@ -662,10 +670,10 @@ private class FractalRenderer(
                 val choice = Random.nextFloat()
 
                 val eventKind = when {
-                    choice < 0.48f -> 2f  // Miniature fractal: remains the signature response
-                    choice < 0.66f -> 4f  // Short Tesla-coil electric arc
-                    choice < 0.84f -> 5f  // Drifting cosmic dust cloud
-                    choice < 0.92f -> 1f  // Particle bloom
+                    choice < 0.42f -> 2f  // Miniature fractal: signature response
+                    choice < 0.68f -> 4f  // More frequent, unmistakable Tesla discharge
+                    choice < 0.91f -> 5f  // Richer drifting cosmic dust cloud
+                    choice < 0.96f -> 1f  // Particle bloom
                     else -> 0f            // Gentle portal disturbance
                 }
 
@@ -811,6 +819,7 @@ private class FractalRenderer(
             uniform float uOpeningSpecies;
             uniform float uOpeningFamily;
             uniform float uMood;
+            uniform float uPalette;
             uniform vec4 uSeeds[10];
             uniform vec4 uCamera;
             uniform vec4 uCreation;
@@ -910,6 +919,11 @@ private class FractalRenderer(
 
             vec3 palette(float x,float species,float family){
                 float h=fract(x*0.13+species*0.173+family*0.097+uMood*0.06);
+                // Four coordinated schemes; changing the selector remaps the whole
+                // realm while retaining its mathematical structure and shading.
+                if(uPalette>0.5 && uPalette<1.5) h=fract(h+0.205);       // Aurora teal
+                else if(uPalette>1.5 && uPalette<2.5) h=fract(h-0.155);  // Solar ember
+                else if(uPalette>2.5) h=fract(h+0.365);                  // Emerald gold
                 vec3 a=0.5+0.5*cos(6.28318*(h+vec3(0.00,0.33,0.67)));
                 vec3 b=0.5+0.5*cos(6.28318*(h*0.73+vec3(0.17,0.51,0.83)));
                 return mix(a,b,0.38);
@@ -977,7 +991,7 @@ private class FractalRenderer(
                               cos(plane.x*(1.8+realmSeed*1.9)-phase))*((realmVariant-0.5)*0.055);
                 // Bass remains connected to the music, but its physical push is restrained.
                 // The calmer envelope avoids the pronounced kick-drum bumping sensation.
-                float broadBend=0.075+lrBass*0.14+beat*0.22;
+                float broadBend=0.075+lrBass*0.045+beat*0.018;
                 float beatWave=sin(length(plane)*7.0-phase*1.4-uTime*2.2);
                 plane.x += sin(plane.y*2.2+phase)*broadBend*0.10;
                 plane.y += cos(plane.x*2.0-phase*0.8)*broadBend*0.085;
@@ -1031,9 +1045,9 @@ private class FractalRenderer(
                 // in the primary plane. They do not steer or reset the camera.
                 for(int i=0;i<10;i++){
                     vec4 s=uSeeds[i];
-                    if(s.z<0.0||s.z>12.0)continue;
+                    if(s.z<0.0||s.z>15.0)continue;
                     float age=s.z;
-                    float fade=1.0-smoothstep(7.8,12.0,age);
+                    float fade=1.0-smoothstep(10.0,15.0,age);
                     vec2 center=(vec2(s.x,1.0-s.y)-0.5)*aspect;
                     vec2 delta=lrScreenUv-center;
                     float radius=length(delta);
@@ -1063,7 +1077,7 @@ private class FractalRenderer(
 
                     // Tesla-coil touch: a fast branching bolt shoots away from the finger.
                     // Five short segments keep the effect vivid without a costly raymarch.
-                    if(eventKind>3.5 && eventKind<4.5 && age<1.65 && radius<1.18){
+                    if(eventKind>3.5 && eventKind<4.5 && age<1.9 && radius<1.30){
                         float travel=smoothstep(0.015,0.48,age);
                         float boltAngle=touchVariant*6.28318+touchPhase*0.23;
                         vec2 boltDir=vec2(cos(boltAngle),sin(boltAngle));
@@ -1071,46 +1085,50 @@ private class FractalRenderer(
                         vec2 boltEnd=boltDir*(0.10+0.78*travel);
                         float boltDist=2.0;
                         vec2 previous=vec2(0.0);
-                        for(int k=1;k<=5;k++){
-                            float q=float(k)/5.0;
-                            float jitter=(worldHash(touchVariant*91.7+float(k)*13.1)-0.5)*0.18;
+                        for(int k=1;k<=6;k++){
+                            float q=float(k)/6.0;
+                            float jitter=(worldHash(touchVariant*91.7+float(k)*13.1)-0.5)*0.25;
                             vec2 nextPoint=boltDir*(q*length(boltEnd))+boltSide*jitter*sin(3.14159*q);
                             boltDist=min(boltDist,segmentDistance(delta,previous,nextPoint));
                             previous=nextPoint;
                         }
-                        float bolt=exp(-boltDist*105.0)*travel*(1.0-smoothstep(0.72,1.65,age));
+                        float bolt=exp(-boltDist*175.0)*travel*(1.0-smoothstep(0.92,1.90,age));
                         vec2 branchStart=boltDir*length(boltEnd)*0.48+boltSide*0.025;
                         vec2 branchEnd=branchStart+rot2(boltDir,0.92)*length(boltEnd)*0.31;
-                        float branch=exp(-segmentDistance(delta,branchStart,branchEnd)*82.0)*travel*(1.0-smoothstep(0.48,1.25,age));
+                        float branch=exp(-segmentDistance(delta,branchStart,branchEnd)*125.0)*travel*(1.0-smoothstep(0.70,1.55,age));
+                        vec2 branch2Start=boltDir*length(boltEnd)*0.70-boltSide*0.018;
+                        vec2 branch2End=branch2Start+rot2(boltDir,-0.78)*length(boltEnd)*0.24;
+                        float branch2=exp(-segmentDistance(delta,branch2Start,branch2End)*118.0)*travel*(1.0-smoothstep(0.62,1.48,age));
                         vec3 electricColor=mix(vec3(0.24,0.72,1.0),vec3(0.82,0.94,1.0),touchVariant);
-                        col+=electricColor*(bolt*1.15+branch*0.48);
-                        col+=electricColor*exp(-boltDist*13.0)*bolt*0.12;
+                        col+=electricColor*(bolt*2.10+branch*0.95+branch2*0.72);
+                        col+=vec3(0.82,0.94,1.0)*(bolt*0.90+branch*0.25+branch2*0.20);
+                        col+=electricColor*exp(-boltDist*16.0)*bolt*0.20;
                     }
 
                     // Cosmic dust: a soft spiral cloud of individually twinkling grains.
                     // The hash is stable for each touch, so particles drift rather than flicker.
-                    if(eventKind>4.5 && radius<1.35 && age<12.0){
-                        float dustLife=(1.0-smoothstep(8.0,12.0,age));
+                    if(eventKind>4.5 && radius<1.45 && age<15.0){
+                        float dustLife=(1.0-smoothstep(10.0,15.0,age));
                         float dustAngle=atan(delta.y,delta.x)-age*0.22+touchPhase;
                         float spiralRadius=0.16+age*0.035+0.11*sin(dustAngle*2.0+touchVariant*6.28318);
                         vec2 dustUv=delta*vec2(74.0,92.0)+vec2(touchVariant*37.0,touchPhase*11.0);
                         vec2 dustCell=floor(dustUv);
                         float grainHash=hash21(dustCell+vec2(touchVariant*17.0,touchPhase));
                         vec2 grain=fract(dustUv)-0.5;
-                        float grainShape=1.0-smoothstep(0.08,0.23,length(grain));
+                        float grainShape=1.0-smoothstep(0.07,0.27,length(grain));
                         float cloud=exp(-abs(radius-spiralRadius)*5.5)*exp(-radius*0.48);
-                        float grains=step(0.78,grainHash)*grainShape*cloud*dustLife;
+                        float grains=step(0.68,grainHash)*grainShape*cloud*dustLife;
                         vec3 dustColor=mix(vec3(0.42,0.30,0.92),vec3(0.28,0.82,1.0),grainHash);
-                        col+=dustColor*(grains*0.72+cloud*dustLife*0.018);
+                        col+=dustColor*(grains*0.92+cloud*dustLife*0.028);
                     }
                 }
 
                 // Smooth musical structure response: lrBass bends broad forms, mids twist,
                 // highs illuminate fine orbit filaments. No strobing or beat bounce.
-                col*=1.0+lrBass*0.045+beat*0.07;
+                col*=1.0+lrBass*0.018+beat*0.012;
                 col+=palette(phase+fractalSample.y,float(species)+1.0,float(family))*mids*0.10;
                 col+=lrEdgeColor*highs*(0.035+filaments*0.085);
-                col+=lrEdgeColor*beat*(0.035+orbitRidge*0.075);
+                col+=lrEdgeColor*beat*(0.008+orbitRidge*0.018);
 
                 // Distance/turn atmosphere: soften the realm during departure, then
                 // let the next randomized realm reveal at a comfortable wide scale.
