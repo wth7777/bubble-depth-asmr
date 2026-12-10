@@ -61,7 +61,7 @@ private fun Modifier.luminousTopCenterIllumination(tint: Color, enabled: Boolean
                     radius = radius
                 ),
                 topLeft = Offset(centerX - radius, centerY - radius),
-                size = androidx.compose.ui.unit.IntSize(diameter, diameter)
+                size = androidx.compose.ui.geometry.Size(diameter.toFloat(), diameter.toFloat())
             )
         }
     }
