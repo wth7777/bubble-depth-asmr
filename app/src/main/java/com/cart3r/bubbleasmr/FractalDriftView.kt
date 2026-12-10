@@ -489,12 +489,12 @@ private class FractalRenderer(
         lastAudioSampleNs = nowNs
         // Smooth attack/release envelopes: musical changes reshape the world
         // gradually instead of producing beat-synchronous bouncing.
-        smoothBass = smoothAudioBand(smoothBass, audio.lrBass, audioDt)
+        smoothBass = smoothAudioBand(smoothBass, audio.bass, audioDt)
         smoothMids = smoothAudioBand(smoothMids, audio.mids, audioDt)
         smoothHighs = smoothAudioBand(smoothHighs, audio.highs, audioDt)
         // Detect a rising bass transient separately from the slow musical envelope.
         // The short decay makes kick/snare-driven bass changes visible without strobing.
-        val rawBass = audio.lrBass.coerceIn(0f, 1f)
+        val rawBass = audio.bass.coerceIn(0f, 1f)
         val bassRise = (rawBass - previousRawBass).coerceAtLeast(0f)
         previousRawBass = rawBass
         val beatAttack = (bassRise * 7.5f).coerceIn(0f, 1f)
@@ -503,7 +503,7 @@ private class FractalRenderer(
             lastAudioLogNs = nowNs
             Log.i(
                 "FractalDrift",
-                "AUDIO_BANDS enabled=$audioReactive raw=${audio.lrBass},${audio.mids},${audio.highs} " +
+                "AUDIO_BANDS enabled=$audioReactive raw=${audio.bass},${audio.mids},${audio.highs} " +
                     "smoothed=$smoothBass,$smoothMids,$smoothHighs beat=$beatEnvelope"
             )
         }
