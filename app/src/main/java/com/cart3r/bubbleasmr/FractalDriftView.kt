@@ -1119,7 +1119,8 @@ private class FractalRenderer(
                         float cloud=exp(-abs(radius-spiralRadius)*5.5)*exp(-radius*0.48);
                         float grains=step(0.68,grainHash)*grainShape*cloud*dustLife;
                         vec3 dustColor=mix(vec3(0.42,0.30,0.92),vec3(0.28,0.82,1.0),grainHash);
-                        col+=dustColor*(grains*0.92+cloud*dustLife*0.028);
+                        // 12% reduced dust prominence: quieter cosmic depth, preserved atmosphere
+                        col+=dustColor*(grains*0.85+cloud*dustLife*0.024);
                     }
                 }
 
@@ -1139,12 +1140,20 @@ private class FractalRenderer(
                 float lrVignette=1.0-smoothstep(0.52,1.28,length(lrScreenUv));
                 col*=0.76+0.24*lrVignette;
 
-                // Suppress the persistent pale orb visible at the fixed upper-left
-                // screen position in the supplied device screenshot. This is a small,
-                // feathered local mask; it does not affect touch-created fractals.
+                // Local white-orb correction: preserve the rendered fractal underneath.
+                // The former mix(col, sky, ...) replaced this whole region with near-black.
+                // Here we compress only the neutral highlight excess, retaining hue,
+                // chromatic detail, relief and the underlying animated fractal field.
                 vec2 cornerOrbDelta=(vUv-vec2(0.305,0.912))*vec2(uResolution.x/uResolution.y,1.0);
                 float cornerOrbMask=1.0-smoothstep(0.012,0.030,length(cornerOrbDelta));
-                col=mix(col,sky,cornerOrbMask*0.98);
+                float cornerMin=min(col.r,min(col.g,col.b));
+                float cornerMax=max(col.r,max(col.g,col.b));
+                float cornerChroma=cornerMax-cornerMin;
+                float cornerWhiteGate=smoothstep(0.20,0.58,cornerMin)*
+                    (1.0-smoothstep(0.035,0.18,cornerChroma));
+                float cornerWhiteExcess=max(cornerMin-0.10,0.0);
+                float cornerNeutralCut=cornerOrbMask*cornerWhiteGate*0.52;
+                col=max(col-vec3(cornerWhiteExcess*cornerNeutralCut),vec3(0.0));
 
                 col=max(col,vec3(0.0));
                 col=col/(vec3(1.0)+col);

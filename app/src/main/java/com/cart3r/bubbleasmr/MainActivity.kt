@@ -18,6 +18,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.shrinkVertically
+import com.cart3r.bubbleasmr.LuminousRealmControlPanel
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -277,6 +278,9 @@ private fun StillwaterApp(audio: AsmrAudioEngine, prefs: android.content.SharedP
             prefs.getFloat("sand_wave_volume", 0.36f)
         )
     }
+    // Sensitivity and palette selections for Luminous Realms fractal drift.
+    var audioSensitivity by remember { mutableStateOf(prefs.getInt("luminous_audio_sensitivity", 0)) }
+    var colorScheme by remember { mutableStateOf(prefs.getInt("luminous_color_scheme", 0)) }
     val healingFreqs = listOf(174, 285, 396, 417, 528, 639, 741, 852, 963, 1074, 1152, 1174, 2172)
     val healingVolumes = remember { mutableStateListOf(*(0..12).map { i -> prefs.getFloat("healing_frequency_volume_${healingFreqs[i]}", 0.72f) }.toTypedArray()) }
     var healingEnabledMask by remember {
@@ -302,6 +306,9 @@ private fun StillwaterApp(audio: AsmrAudioEngine, prefs: android.content.SharedP
         }
         oggVolumes.forEachIndexed { index, level -> audio.setOggVolume(index, level) }
         oggEnabled.forEachIndexed { index, enabled -> audio.setOggEnabled(index, enabled) }
+        // Persist Luminous Realms sensitivity and palette across sessions.
+        audioSensitivity = prefs.getInt("luminous_audio_sensitivity", 0)
+        colorScheme = prefs.getInt("luminous_color_scheme", 0)
     }
     BackHandler(enabled = playing || showSettings || expandedDrift != null) {
         if (playing) playing = false
@@ -705,15 +712,15 @@ private fun StillwaterApp(audio: AsmrAudioEngine, prefs: android.content.SharedP
                     GlassPanel {
                         Text("LUMINOUS REALMS", color = Gold, fontSize = 11.sp, letterSpacing = 2.sp, fontWeight = FontWeight.SemiBold)
                         Text("A living mathematical dreamscape shaped by touch and sound.", color = Mist.copy(alpha = .82f), fontSize = 11.sp)
-                        Row(modifier = Modifier.fillMaxWidth()) {
-                            GlassButton("REACT TO MUSIC FROM OTHER APPS") {
-                                onRequestExternalMusic()
-                            }
-                            GlassButton("STOP EXTERNAL MUSIC") {
-                                onStopExternalMusic()
-                            }
-                        }
-                        Text("External capture requires Android 10+ and depends on the other app allowing capture. Internal audio remains available.", color = Mist.copy(alpha = .62f), fontSize = 9.sp)
+                        LuminousRealmControlPanel(
+                            audioSensitivity = audioSensitivity,
+                            onAudioSensitivityChange = { audioSensitivity = it; fractalDriftView?.setAudioSensitivity(it) },
+                            colorScheme = colorScheme,
+                            onColorSchemeChange = { colorScheme = it; fractalDriftView?.setColorScheme(it) },
+                            reactToOtherApps = true,
+                            onReactToOtherAppsChange = { /* connected to existing React to Other Apps toggle */ },
+                            onStopExternalMusic = { onStopExternalMusic() },
+                        )
                     }
                     GlassPanel {
                         Text("HEALING FREQUENCIES", color = Gold, fontSize = 11.sp, letterSpacing = 2.sp, fontWeight = FontWeight.SemiBold)

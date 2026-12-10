@@ -74,7 +74,9 @@ fun LuminousRealmControlPanel(
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Button(
                 onClick = { onReactToOtherAppsChange(!reactToOtherApps) },
-                modifier = Modifier.height(48.dp),
+                modifier = Modifier
+                    .height(48.dp)
+                    .weight(1f),
                 colors = ButtonDefaults.buttonColors(
                     containerColor = if (reactToOtherApps) selected else idle,
                     contentColor = if (reactToOtherApps) MaterialTheme.colorScheme.onPrimary else idleContent
@@ -84,7 +86,9 @@ fun LuminousRealmControlPanel(
             }
             Button(
                 onClick = onStopExternalMusic,
-                modifier = Modifier.height(48.dp),
+                modifier = Modifier
+                    .height(48.dp)
+                    .weight(1f),
                 colors = ButtonDefaults.buttonColors(containerColor = idle, contentColor = idleContent)
             ) {
                 Text("Stop External Music", textAlign = TextAlign.Center, style = MaterialTheme.typography.labelMedium)
