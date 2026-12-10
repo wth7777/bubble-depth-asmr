@@ -624,7 +624,7 @@ private class FractalRenderer(
                 enqueueSeed(x, y, eventKind)
 
                 // Gentle CLOCK_TICK haptic on touch-down; respects system settings.
-                performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                this.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
 
                 // Directional surprises remain, but happen less often
                 // and use smaller, gentler camera adjustments.
