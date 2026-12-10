@@ -446,19 +446,19 @@ private class FractalRenderer(
                smoothHighs = smoothAudioBand(smoothHighs, audio.highs, audioDt)
                // Detect a rising bass transient separately from the slow musical envelope.
                // The short decay makes kick/snare-driven bass changes visible without strobing.
-               val rawBass = audio.lrBass.coerceIn(0f, 1f)
+               val rawBass = audio.bass.coerceIn(0f, 1f)
                val bassRise = (rawBass - previousRawBass).coerceAtLeast(0f)
                previousRawBass = rawBass
                val beatAttack = (bassRise * 7.5f).coerceIn(0f, 1f)
                beatEnvelope = maxOf(beatAttack, beatEnvelope * kotlin.math.exp(-audioDt * 3.8f))
                if (nowNs - lastAudioLogNs >= 5_000_000_000L) {
-                   lastAudioLogNs = nowNs
-                   Log.i(
-                       "FractalDrift",
-                       "AUDIO_BANDS enabled=$audioReactive raw=${audio.lrBass},${audio.mids},${audio.highs} " +
-                           "smoothed=$smoothBass,$smoothMids,$smoothHighs beat=$beatEnvelope"
-                   )
-               }
+            lastAudioLogNs = nowNs
+            Log.i(
+                "FractalDrift",
+                "AUDIO_BANDS enabled=$audioReactive raw=${audio.bass},${audio.mids},${audio.highs} " +
+                    "smoothed=$smoothBass,$smoothMids,$smoothHighs beat=$beatEnvelope"
+            )
+        }
 
         cameraYaw += (targetYaw - cameraYaw) * 0.035f
         cameraPitch += (targetPitch - cameraPitch) * 0.035f
