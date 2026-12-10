@@ -726,7 +726,7 @@ private fun StillwaterApp(audio: AsmrAudioEngine, prefs: android.content.SharedP
                             reactToOtherApps = reactToOtherApps,
                             onReactToOtherAppsChange = { newValue ->
                                 reactToOtherApps = newValue
-                                if (newValue) requestExternalMusicCapture() else stopExternalMusicCapture()
+                                if (newValue) onRequestExternalMusic() else onStopExternalMusic()
                             },
                             onStopExternalMusic = { onStopExternalMusic() },
                         )
