@@ -7,6 +7,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -16,11 +17,14 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.weight
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -29,6 +33,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.drawCircle
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.text.font.FontWeight
@@ -46,22 +51,18 @@ private fun Modifier.luminousTopCenterIllumination(tint: Color, enabled: Boolean
     drawBehind {
         if (enabled) {
             val radius = size.width * 0.34f
-            val centerX = size.width * 0.5f
-            val centerY = 0f
-            val diameter = (radius * 2).roundToInt()
-            // Draw a radial gradient circle using drawRect with a circle clip
-            drawRect(
+            drawCircle(
                 brush = Brush.radialGradient(
                     colors = listOf(
                         tint.copy(alpha = 0.27f),
                         tint.copy(alpha = 0.10f),
                         Color.Transparent
                     ),
-                    center = Offset(centerX, centerY),
+                    center = Offset(size.width * 0.5f, 0f),
                     radius = radius
                 ),
-                topLeft = Offset(centerX - radius, centerY - radius),
-                size = androidx.compose.ui.geometry.Size(diameter.toFloat(), diameter.toFloat())
+                radius = radius,
+                center = Offset(size.width * 0.5f, 0f)
             )
         }
     }
@@ -80,9 +81,20 @@ fun LuminousRealmControlPanel(
     onReactToOtherAppsChange: (Boolean) -> Unit,
     onStopExternalMusic: () -> Unit,
     modifier: Modifier = Modifier,
-    onUiClick: () -> Unit = {}
+    onUiClick: () -> Unit = {},
+    onSensitivityPreview: (Float, Boolean) -> Unit = { _, _ -> }
 ) {
     val gain = audioSensitivity.coerceIn(0.25f, 2.50f)
+    // Match Bubble Drift: preview only during an actual drag, never on a track tap.
+    val sensitivityInteraction = remember { MutableInteractionSource() }
+    val sensitivityDragging by sensitivityInteraction.collectIsDraggedAsState()
+    LaunchedEffect(sensitivityDragging, gain) {
+        val previewLevel = ((gain - 0.25f) / (2.50f - 0.25f)).coerceIn(0f, 1f)
+        onSensitivityPreview(if (sensitivityDragging) previewLevel else 0f, sensitivityDragging)
+    }
+    DisposableEffect(Unit) {
+        onDispose { onSensitivityPreview(0f, false) }
+    }
     val palettes = listOf(
         Triple("Cosmic Blue", Color(0xFF79A9F5), 0),
         Triple("Aurora Teal", Color(0xFF78D3C6), 1),
@@ -125,6 +137,7 @@ fun LuminousRealmControlPanel(
                 value = gain,
                 onValueChange = { onAudioSensitivityChange(it.coerceIn(0.25f, 2.50f)) },
                 valueRange = 0.25f..2.50f,
+                interactionSource = sensitivityInteraction,
                 colors = SliderDefaults.colors(
                     thumbColor = LrPearl,
                     activeTrackColor = LrTeal,
@@ -189,7 +202,13 @@ fun LuminousRealmControlPanel(
                 modifier = Modifier.weight(1.25f)
             ) {
                 onUiClick()
-                onReactToOtherAppsChange(!reactToOtherApps)
+                if (reactToOtherApps) {
+                    // Explicitly stop capture; changing the label/state alone is not enough.
+                    onStopExternalMusic()
+                    onReactToOtherAppsChange(false)
+                } else {
+                    onReactToOtherAppsChange(true)
+                }
             }
             LuminousActionButton(
                 label = "STOP AUDIO",
@@ -199,6 +218,7 @@ fun LuminousRealmControlPanel(
             ) {
                 onUiClick()
                 onStopExternalMusic()
+                onReactToOtherAppsChange(false)
             }
         }
     }
