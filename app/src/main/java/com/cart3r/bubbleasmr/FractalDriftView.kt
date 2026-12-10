@@ -430,14 +430,14 @@ private class FractalRenderer(
         lastAudioSampleNs = nowNs
         // Smooth attack/release envelopes: musical changes reshape the world
         // gradually instead of producing beat-synchronous bouncing.
-        smoothBass = smoothAudioBand(smoothBass, audio.lrBass, audioDt)
+        smoothBass = smoothAudioBand(smoothBass, audio.bass, audioDt)
         smoothMids = smoothAudioBand(smoothMids, audio.mids, audioDt)
         smoothHighs = smoothAudioBand(smoothHighs, audio.highs, audioDt)
         if (nowNs - lastAudioLogNs >= 5_000_000_000L) {
             lastAudioLogNs = nowNs
             Log.i(
                 "FractalDrift",
-                "AUDIO_BANDS enabled=$audioReactive raw=${audio.lrBass},${audio.mids},${audio.highs} " +
+                "AUDIO_BANDs enabled=$audioReactive raw=${audio.bass},${audio.mids},${audio.highs} " +
                     "smoothed=$smoothBass,$smoothMids,$smoothHighs"
             )
         }
