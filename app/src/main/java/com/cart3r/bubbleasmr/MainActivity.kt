@@ -266,6 +266,7 @@ private fun StillwaterApp(audio: AsmrAudioEngine, prefs: android.content.SharedP
     // whether its settings accordion is currently expanded beneath the selectors.
     var expandedDrift by remember { mutableStateOf<String?>(null) }
     var sandView by remember { mutableStateOf<SandDriftView?>(null) }
+    var fractalDriftView by remember { mutableStateOf<FractalDriftView?>(null) }
     var sandSiftVolume by remember { mutableStateOf(prefs.getFloat("sand_sift_volume", 0.72f)) }
     var shorelineEnabled by remember { mutableStateOf(prefs.getBoolean("sand_shoreline_enabled", false)) }
     var bioluminescentNightEnabled by remember {
@@ -329,6 +330,7 @@ private fun StillwaterApp(audio: AsmrAudioEngine, prefs: android.content.SharedP
                             activity?.unregisterFractalDriftView(disposedView)
                         }.also { view ->
                             activity?.registerFractalDriftView(view)
+                            fractalDriftView = view
                         }
                     },
                     update = { view ->
@@ -336,6 +338,7 @@ private fun StillwaterApp(audio: AsmrAudioEngine, prefs: android.content.SharedP
                     },
                     onRelease = { view ->
                         view.dispose()
+                        fractalDriftView = null
                         onStopExternalMusic()
                     }
                 )
