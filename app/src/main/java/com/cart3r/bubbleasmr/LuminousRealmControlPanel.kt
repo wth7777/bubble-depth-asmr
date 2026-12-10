@@ -1,27 +1,72 @@
 package com.cart3r.bubbleasmr
 
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.weight
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.drawCircle
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import kotlin.math.roundToInt
 
+private val LrDeep = Color(0xFF102638)
+private val LrPearl = Color(0xFFF4E8D2)
+private val LrMist = Color(0xFFB9D0D4)
+private val LrTeal = Color(0xFF78B9B7)
+
+private fun Modifier.luminousTopCenterIllumination(tint: Color, enabled: Boolean = true): Modifier =
+    drawBehind {
+        if (enabled) {
+            val radius = size.width * 0.34f
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(
+                        tint.copy(alpha = 0.27f),
+                        tint.copy(alpha = 0.10f),
+                        Color.Transparent
+                    ),
+                    center = Offset(size.width * 0.5f, 0f),
+                    radius = radius
+                ),
+                radius = radius,
+                center = Offset(size.width * 0.5f, 0f)
+            )
+        }
+    }
+
 /**
- * Luminous Realms controls. The host owns persistence and connects the external
- * audio callback to the app's existing MediaProjection lifecycle.
- * Sensitivity range: 0.25x..2.50x; 1.00x preserves the original response.
- * Palette indices: 0 Cosmic Blue, 1 Aurora Teal, 2 Solar Ember, 3 Emerald Gold.
+ * Luminous Realms controls styled to match the established Bubble Drift controls.
+ * The host owns persistence, audio click playback, and MediaProjection permission flow.
  */
 @Composable
 fun LuminousRealmControlPanel(
@@ -32,77 +77,244 @@ fun LuminousRealmControlPanel(
     reactToOtherApps: Boolean,
     onReactToOtherAppsChange: (Boolean) -> Unit,
     onStopExternalMusic: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onUiClick: () -> Unit = {}
 ) {
-    val selected = MaterialTheme.colorScheme.primary
-    val idle = MaterialTheme.colorScheme.surfaceVariant
-    val idleContent = MaterialTheme.colorScheme.onSurfaceVariant
     val gain = audioSensitivity.coerceIn(0.25f, 2.50f)
+    val palettes = listOf(
+        Triple("Cosmic Blue", Color(0xFF79A9F5), 0),
+        Triple("Aurora Teal", Color(0xFF78D3C6), 1),
+        Triple("Solar Ember", Color(0xFFE89B70), 2),
+        Triple("Emerald Gold", Color(0xFFC8C77A), 3)
+    )
 
     Column(
-        modifier = modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(9.dp)
-    ) {
-        Text("AUDIO / FRACTAL SENSITIVITY", style = MaterialTheme.typography.labelLarge)
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            Text("Response strength", style = MaterialTheme.typography.bodyMedium)
-            Text("${((gain * 100f).roundToInt())}%", style = MaterialTheme.typography.labelLarge, color = selected)
-        }
-        Slider(
-            value = gain,
-            onValueChange = { onAudioSensitivityChange(it.coerceIn(0.25f, 2.50f)) },
-            valueRange = 0.25f..2.50f,
-            onValueChangeFinished = { /* Host may persist the final value here. */ }
-        )
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            Text("Subtle", style = MaterialTheme.typography.labelSmall, color = idleContent)
-            Text("Original", style = MaterialTheme.typography.labelSmall, color = idleContent)
-            Text("Strong", style = MaterialTheme.typography.labelSmall, color = idleContent)
-        }
-
-        Text("COLOR PALETTE", style = MaterialTheme.typography.labelLarge)
-        val palettes = listOf("Cosmic Blue", "Aurora Teal", "Solar Ember", "Emerald Gold")
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            (0..1).forEach { index ->
-                OutlinedButton(
-                    onClick = { onColorSchemeChange(index) },
-                    modifier = Modifier.weight(1f).height(44.dp),
-                    colors = ButtonDefaults.outlinedButtonColors(
-                        containerColor = if (colorScheme == index) selected.copy(alpha = 0.22f) else idle.copy(alpha = 0.35f),
-                        contentColor = if (colorScheme == index) selected else idleContent
-                    )
-                ) { Text(palettes[index], maxLines = 1, textAlign = TextAlign.Center, style = MaterialTheme.typography.labelMedium) }
-            }
-        }
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            (2..3).forEach { index ->
-                OutlinedButton(
-                    onClick = { onColorSchemeChange(index) },
-                    modifier = Modifier.weight(1f).height(44.dp),
-                    colors = ButtonDefaults.outlinedButtonColors(
-                        containerColor = if (colorScheme == index) selected.copy(alpha = 0.22f) else idle.copy(alpha = 0.35f),
-                        contentColor = if (colorScheme == index) selected else idleContent
-                    )
-                ) { Text(palettes[index], maxLines = 1, textAlign = TextAlign.Center, style = MaterialTheme.typography.labelMedium) }
-            }
-        }
-
-        Text("EXTERNAL APP AUDIO", style = MaterialTheme.typography.labelLarge)
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button(
-                onClick = { onReactToOtherAppsChange(!reactToOtherApps) },
-                modifier = Modifier.weight(1f).height(48.dp),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = if (reactToOtherApps) selected else idle,
-                    contentColor = if (reactToOtherApps) MaterialTheme.colorScheme.onPrimary else idleContent
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(24.dp))
+            .background(
+                Brush.linearGradient(
+                    listOf(Color(0x553A6273), Color(0x33283F56), Color(0x222D405B))
                 )
-            ) {
-                Text(if (reactToOtherApps) "React to Other Apps: ON" else "React to Other Apps: OFF", textAlign = TextAlign.Center, style = MaterialTheme.typography.labelMedium)
+            )
+            .border(1.dp, Color(0x447FC4C2), RoundedCornerShape(24.dp))
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Text(
+                "AUDIO / FRACTAL SENSITIVITY",
+                color = LrPearl,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.SemiBold,
+                letterSpacing = 1.sp
+            )
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text("Response strength", color = LrMist, fontSize = 12.sp)
+                Spacer(Modifier.weight(1f))
+                Text(
+                    "${(gain * 100f).roundToInt()}%  ·  ${"%.2f".format(gain)}×",
+                    color = LrTeal,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
             }
-            OutlinedButton(
-                onClick = onStopExternalMusic,
-                modifier = Modifier.weight(1f).height(48.dp)
-            ) { Text("Stop External Audio", textAlign = TextAlign.Center, style = MaterialTheme.typography.labelMedium) }
+            Slider(
+                value = gain,
+                onValueChange = { onAudioSensitivityChange(it.coerceIn(0.25f, 2.50f)) },
+                valueRange = 0.25f..2.50f,
+                colors = SliderDefaults.colors(
+                    thumbColor = LrPearl,
+                    activeTrackColor = LrTeal,
+                    inactiveTrackColor = Color(0x557C9BA7),
+                    activeTickColor = Color.Transparent,
+                    inactiveTickColor = Color.Transparent
+                )
+            )
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Text("SUBTLE", color = LrMist.copy(alpha = 0.62f), fontSize = 8.sp, letterSpacing = 0.8.sp)
+                Text("ORIGINAL", color = LrMist.copy(alpha = 0.62f), fontSize = 8.sp, letterSpacing = 0.8.sp)
+                Text("STRONG", color = LrMist.copy(alpha = 0.62f), fontSize = 8.sp, letterSpacing = 0.8.sp)
+            }
         }
+
+        Text(
+            "COLOR PALETTE",
+            color = LrPearl,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.SemiBold,
+            letterSpacing = 1.sp
+        )
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            palettes.take(2).forEach { (name, tint, index) ->
+                LuminousPaletteButton(
+                    label = name,
+                    tint = tint,
+                    selected = colorScheme == index,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    onUiClick()
+                    onColorSchemeChange(index)
+                }
+            }
+        }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            palettes.drop(2).forEach { (name, tint, index) ->
+                LuminousPaletteButton(
+                    label = name,
+                    tint = tint,
+                    selected = colorScheme == index,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    onUiClick()
+                    onColorSchemeChange(index)
+                }
+            }
+        }
+
+        Text(
+            "EXTERNAL APP AUDIO",
+            color = LrPearl,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.SemiBold,
+            letterSpacing = 1.sp
+        )
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            LuminousActionButton(
+                label = if (reactToOtherApps) "EXTERNAL AUDIO  ·  ON" else "EXTERNAL AUDIO  ·  OFF",
+                tint = LrTeal,
+                selected = reactToOtherApps,
+                modifier = Modifier.weight(1.25f)
+            ) {
+                onUiClick()
+                onReactToOtherAppsChange(!reactToOtherApps)
+            }
+            LuminousActionButton(
+                label = "STOP AUDIO",
+                tint = Color(0xFF91A8B5),
+                selected = false,
+                modifier = Modifier.weight(0.75f)
+            ) {
+                onUiClick()
+                onStopExternalMusic()
+            }
+        }
+    }
+}
+
+@Composable
+private fun LuminousPaletteButton(
+    label: String,
+    tint: Color,
+    selected: Boolean,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    LuminousButtonSurface(
+        modifier = modifier.height(48.dp),
+        tint = tint,
+        selected = selected,
+        radius = 14.dp,
+        onClick = onClick
+    ) {
+        Text(
+            label,
+            color = if (selected) LrPearl else LrMist,
+            fontSize = 9.sp,
+            fontWeight = FontWeight.SemiBold,
+            letterSpacing = 0.15.sp,
+            textAlign = TextAlign.Center,
+            maxLines = 1
+        )
+        Text(
+            if (selected) "● SELECTED" else "TAP TO SELECT",
+            color = if (selected) tint else LrMist.copy(alpha = 0.48f),
+            fontSize = 7.sp,
+            letterSpacing = 0.55.sp
+        )
+    }
+}
+
+@Composable
+private fun LuminousActionButton(
+    label: String,
+    tint: Color,
+    selected: Boolean,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    LuminousButtonSurface(
+        modifier = modifier.height(48.dp),
+        tint = tint,
+        selected = selected,
+        radius = 15.dp,
+        onClick = onClick
+    ) {
+        Text(
+            label,
+            color = if (selected) LrPearl else LrMist,
+            fontSize = 8.sp,
+            fontWeight = FontWeight.SemiBold,
+            letterSpacing = 0.35.sp,
+            textAlign = TextAlign.Center,
+            maxLines = 1
+        )
+        Text(
+            if (selected) "ACTIVE" else "",
+            color = tint,
+            fontSize = 7.sp,
+            letterSpacing = 0.7.sp
+        )
+    }
+}
+
+@Composable
+private fun LuminousButtonSurface(
+    modifier: Modifier,
+    tint: Color,
+    selected: Boolean,
+    radius: androidx.compose.ui.unit.Dp,
+    onClick: () -> Unit,
+    content: @Composable () -> Unit
+) {
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (pressed) 0.965f else 1f,
+        label = "luminousButtonPress"
+    )
+    Column(
+        modifier = modifier
+            .graphicsLayer { scaleX = scale; scaleY = scale }
+            .clip(RoundedCornerShape(radius))
+            .background(
+                if (selected) {
+                    Brush.radialGradient(
+                        colors = listOf(
+                            tint.copy(alpha = 0.34f),
+                            tint.copy(alpha = 0.16f),
+                            Color(0x1B02070D)
+                        ),
+                        center = Offset.Zero,
+                        radius = 260f
+                    )
+                } else {
+                    Brush.radialGradient(listOf(Color(0x220E1B28), Color(0x1B02070D)))
+                }
+            )
+            .border(
+                BorderStroke(
+                    1.dp,
+                    if (selected) tint.copy(alpha = 0.82f) else Color(0x447FC4C2)
+                ),
+                RoundedCornerShape(radius)
+            )
+            .luminousTopCenterIllumination(tint, enabled = selected)
+            .clickable(interactionSource = interaction, indication = null, onClick = onClick)
+            .padding(horizontal = 5.dp, vertical = 6.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center
+    ) {
+        content()
     }
 }

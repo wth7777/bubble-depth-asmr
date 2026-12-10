@@ -729,6 +729,7 @@ private fun StillwaterApp(audio: AsmrAudioEngine, prefs: android.content.SharedP
                                 if (newValue) onRequestExternalMusic() else onStopExternalMusic()
                             },
                             onStopExternalMusic = { onStopExternalMusic() },
+                            onUiClick = { audio.playUiClick() },
                         )
                     }
                     GlassPanel {

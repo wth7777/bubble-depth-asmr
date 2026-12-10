@@ -69,7 +69,7 @@ class FractalDriftView(
 ) : FrameLayout(context) {
     private val mainHandler = Handler(Looper.getMainLooper())
     private val fallback = TextView(context).apply {
-        text = "LUMINOUS REALMS\n\nThis device could not start the 3D fractal renderer.\nYour other Drift modes are unaffected."
+        text = "LUMINOUS REALMS\n\nThis device could not start the Luminous Realms renderer.\nYour other Drift modes are unaffected."
         setTextColor(Color.rgb(218, 224, 245))
         textSize = 15f
         gravity = Gravity.CENTER
@@ -520,7 +520,7 @@ private class FractalRenderer(
             Log.i(
                 "FractalDrift",
                 "AUDIO_BANDS enabled=$audioReactive raw=${audio.bass},${audio.mids},${audio.highs} " +
-                    "smoothed=$smoothBass,$smoothMids,$smoothHighs beat=$beatEnvelope"
+                    "smoothed=$smoothBass,$smoothMids,$smoothHighs sensitivity=$sensitivity beat=$beatEnvelope"
             )
         }
 
@@ -1000,19 +1000,19 @@ private class FractalRenderer(
                               cos(plane.x*(1.8+realmSeed*1.9)-phase))*((realmVariant-0.5)*0.055);
                 // Bass remains connected to the music, but its physical push is restrained.
                 // The calmer envelope avoids the pronounced kick-drum bumping sensation.
-                float broadBend=0.075+lrBass*0.045+beat*0.018;
+                float broadBend=0.075+lrBass*0.105+beat*0.030;
                 float beatWave=sin(length(plane)*7.0-phase*1.4-uTime*2.2);
-                plane.x += sin(plane.y*2.2+phase)*broadBend*0.10;
-                plane.y += cos(plane.x*2.0-phase*0.8)*broadBend*0.085;
-                plane += normalize(plane+vec2(0.0001))*beat*beatWave*0.035;
-                plane=rot2(plane,(mids*0.22+beat*0.035)*sin(phase+length(plane)*2.0));
-                plane += vec2(sin(plane.y*18.0+phase),cos(plane.x*17.0-phase))*highs*0.010;
+                plane.x += sin(plane.y*2.2+phase)*broadBend*0.19;
+                plane.y += cos(plane.x*2.0-phase*0.8)*broadBend*0.16;
+                plane += normalize(plane+vec2(0.0001))*beat*beatWave*0.055;
+                plane=rot2(plane,(mids*0.30+beat*0.045)*sin(phase+length(plane)*2.0));
+                plane += vec2(sin(plane.y*18.0+phase),cos(plane.x*17.0-phase))*highs*0.022;
 
                 // Layered 2.5D depth: offset copies form a parallax halo behind the main surface.
                 vec2 backPoint=plane*0.83+vec2(0.075,-0.045);
                 vec3 backSample=fractalField(backPoint*(1.0+realmSeed*0.18),family,phase+0.7);
                 vec3 fractalSample=fractalField(plane,family,phase);
-                float orbitRidge=exp(-fractalSample.y*(8.0+highs*4.0));
+                float orbitRidge=exp(-fractalSample.y*(8.0+highs*5.5));
                 float escapeEdge=1.0-smoothstep(0.04,0.19,fractalSample.x);
                 float interior=fractalSample.z;
                 float filaments=exp(-abs(sin(atan(plane.y,plane.x)*7.0+fractalSample.x*44.0+phase))*18.0);
@@ -1135,10 +1135,10 @@ private class FractalRenderer(
 
                 // Smooth musical structure response: lrBass bends broad forms, mids twist,
                 // highs illuminate fine orbit filaments. No strobing or beat bounce.
-                col*=1.0+lrBass*0.018+beat*0.012;
-                col+=palette(phase+fractalSample.y,float(species)+1.0,float(family))*mids*0.10;
-                col+=lrEdgeColor*highs*(0.035+filaments*0.085);
-                col+=lrEdgeColor*beat*(0.008+orbitRidge*0.018);
+                col*=1.0+lrBass*0.055+beat*0.020;
+                col+=palette(phase+fractalSample.y,float(species)+1.0,float(family))*mids*0.17;
+                col+=lrEdgeColor*highs*(0.055+filaments*0.13);
+                col+=lrEdgeColor*beat*(0.012+orbitRidge*0.026);
 
                 // Distance/turn atmosphere: soften the realm during departure, then
                 // let the next randomized realm reveal at a comfortable wide scale.
