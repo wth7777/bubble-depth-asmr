@@ -926,16 +926,89 @@ private class FractalRenderer(
                 return vec2(iteration/18.0,trap);
             }
 
+            vec3 hsv2rgb(vec3 c){
+                vec3 p=abs(fract(c.xxx+vec3(0.0,0.6666667,0.3333333))*6.0-3.0);
+                return c.z*mix(vec3(1.0),clamp(p-1.0,0.0,1.0),c.y);
+            }
+
+            vec3 moodPrimary(float x){
+                float v=0.48+0.34*(0.5+0.5*sin(x*6.28318));
+                if(uPalette<0.5) return hsv2rgb(vec3(0.605+0.018*sin(x*4.0),0.88,v)); // Cosmic Blue
+                if(uPalette<1.5) return hsv2rgb(vec3(0.485+0.018*sin(x*4.0),0.82,v)); // Aurora Teal
+                if(uPalette<2.5) return hsv2rgb(vec3(0.085+0.018*sin(x*4.0),0.90,v)); // Solar Ember
+                return hsv2rgb(vec3(0.335+0.016*sin(x*4.0),0.84,v));                  // Emerald Gold
+            }
+
+            vec3 moodAccent(float x){
+                if(uPalette<0.5) return hsv2rgb(vec3(0.515+0.025*sin(x*3.0),0.70,0.92));
+                if(uPalette<1.5) return hsv2rgb(vec3(0.405+0.025*sin(x*3.0),0.58,0.92));
+                if(uPalette<2.5) return hsv2rgb(vec3(0.125+0.025*sin(x*3.0),0.72,0.98));
+                return hsv2rgb(vec3(0.135+0.018*sin(x*3.0),0.76,0.98));
+            }
+
             vec3 palette(float x,float species,float family){
-                float h=fract(x*0.13+species*0.173+family*0.097+uMood*0.06);
-                // Four coordinated schemes; changing the selector remaps the whole
-                // realm while retaining its mathematical structure and shading.
-                if(uPalette>0.5 && uPalette<1.5) h=fract(h+0.205);       // Aurora teal
-                else if(uPalette>1.5 && uPalette<2.5) h=fract(h-0.155);  // Solar ember
-                else if(uPalette>2.5) h=fract(h+0.365);                  // Emerald gold
-                vec3 a=0.5+0.5*cos(6.28318*(h+vec3(0.00,0.33,0.67)));
-                vec3 b=0.5+0.5*cos(6.28318*(h*0.73+vec3(0.17,0.51,0.83)));
-                return mix(a,b,0.38);
+                // The selected mood is the visual identity, not a hue rotation.
+                // Keep roughly four-fifths of the energy in its named color family;
+                // complementary accents are reserved for occasional highlights.
+                float detail=0.5+0.5*sin(x*6.28318+species*1.7+family*0.9+uMood*0.4);
+                vec3 mainColor=moodPrimary(x+species*0.07+family*0.03);
+                vec3 accentColor=moodAccent(x+family*0.11);
+                float accentMask=smoothstep(0.82,0.985,detail)*0.24;
+                return mix(mainColor,accentColor,accentMask);
+            }
+
+            // Four lightweight 2D signatures per mood. These are analytic line
+            // fields over the existing plane: no geometry, depth buffer or raymarch.
+            float moodPattern(vec2 p,float time,int mood,int variant){
+                float r=max(length(p),0.0001);
+                float a=atan(p.y,p.x);
+                float q=0.0;
+                if(mood==0){ // Cosmic Blue: stellar / orbital / branching / wave structures
+                    if(variant==0) q=exp(-abs(sin(a*7.0+r*3.8-time*0.12))*22.0)*exp(-r*0.30);
+                    else if(variant==1) q=exp(-abs(sin(a*11.0+sin(r*5.0-time*0.10)*1.8))*25.0)*exp(-r*0.22);
+                    else if(variant==2) q=exp(-abs(sin(log(r+0.18)*8.0-a*2.0+time*0.08))*24.0)*exp(-r*0.18);
+                    else q=exp(-abs(sin(p.x*5.5+sin(p.y*3.0+time*0.08))*sin(p.y*5.0-p.x*1.8))*30.0)*exp(-r*0.12);
+                } else if(mood==1){ // Aurora Teal: flowing tides / mirrored mandalas / coral
+                    if(variant==0) q=exp(-abs(sin(r*8.0+sin(a*3.0+time*0.10)*0.9))*24.0)*exp(-r*0.12);
+                    else if(variant==1) q=exp(-abs(sin(a*8.0+sin(a*4.0+time*0.08)*2.0+r*2.0))*24.0)*exp(-r*0.20);
+                    else if(variant==2) q=exp(-abs(sin(p.x*4.0+sin(p.y*3.0+time*0.07))*18.0))*exp(-abs(sin(p.y*5.0+time*0.06))*8.0);
+                    else q=exp(-abs(sin(a*5.0+sin(r*4.0-time*0.09)*3.0))*23.0)*exp(-r*0.16);
+                } else if(mood==2){ // Solar Ember: flame curls / crystalline rays / circles
+                    if(variant==0) q=exp(-abs(sin(a*4.0-r*4.2+sin(r*2.0-time*0.1)))*22.0)*exp(-r*0.18);
+                    else if(variant==1) q=exp(-abs(sin(a*6.0+sin(a*3.0)*0.7+r*3.0))*25.0)*exp(-r*0.22);
+                    else if(variant==2) q=exp(-abs(sin(r*10.0+sin(a*5.0)*0.6))*25.0)*exp(-r*0.14);
+                    else q=exp(-abs(sin(a*3.0+log(r+0.2)*5.0-time*0.08))*24.0)*exp(-r*0.15);
+                } else { // Emerald Gold: fern veins / branching lattice / crystal cells
+                    if(variant==0) q=exp(-abs(sin(a*5.0+sin(a*2.0)*1.5+r*2.5))*24.0)*exp(-r*0.18);
+                    else if(variant==1) q=exp(-abs(sin(p.x*4.5+sin(p.y*2.2+time*0.06))*20.0))*exp(-abs(sin(p.y*4.5)*14.0));
+                    else if(variant==2) q=exp(-abs(sin(a*6.0+r*3.5))*25.0)*exp(-abs(sin(r*5.0))*0.15);
+                    else q=exp(-abs(sin(a*9.0+sin(r*3.0)*2.0))*24.0)*exp(-r*0.20);
+                }
+                return clamp(q,0.0,1.0);
+            }
+
+            // Signature touch blooms are independent of the background fractal.
+            // Each palette receives a different 2D motif, with a short soft fade.
+            float moodTouchPattern(vec2 delta,float age,int mood,float phase){
+                float r=max(length(delta),0.0001);
+                float a=atan(delta.y,delta.x);
+                float growth=smoothstep(0.02,0.22,age);
+                float fade=1.0-smoothstep(2.8,5.2,age);
+                float motif=0.0;
+                if(mood==0){
+                    float spokes=abs(sin(a*9.0+phase+age*0.55));
+                    motif=exp(-abs(spokes-r*2.6)*15.0)*exp(-abs(r-(0.10+age*0.11))*5.0);
+                } else if(mood==1){
+                    float petals=abs(sin(a*6.0+sin(r*7.0-age)*1.4+phase));
+                    motif=exp(-abs(petals-r*1.7)*17.0)*exp(-abs(r-(0.08+age*0.085))*4.0);
+                } else if(mood==2){
+                    float curl=abs(sin(a*3.0-r*5.0+age*1.5+phase));
+                    motif=exp(-abs(curl-r*1.6)*17.0)*exp(-r*0.55);
+                } else {
+                    float branch=abs(sin(a*5.0+sin(a*2.0)*1.2+phase));
+                    motif=exp(-abs(branch-r*2.1)*18.0)*exp(-abs(r-(0.09+age*0.075))*3.5);
+                }
+                return motif*growth*fade;
             }
 
             void main(){
@@ -1050,6 +1123,15 @@ private class FractalRenderer(
                 float shadow=exp(-abs(fractalSample.y-0.11)*22.0)*surfaceMask;
                 col*=1.0-shadow*0.16;
 
+                // Distinct mood signature: four 2D pattern variations per palette.
+                // The variation advances with the realm cycle while the selected
+                // mood's dominant color remains stable across all four variations.
+                int moodId=int(clamp(floor(uPalette+0.5),0.0,3.0));
+                int moodVariant=cycle%4;
+                float signature=moodPattern(plane*0.72,t,moodId,moodVariant);
+                vec3 signatureColor=mix(moodPrimary(phase),moodAccent(phase+1.7),0.16);
+                col+=signatureColor*signature*(0.075+highs*0.035);
+
                 // Touch events: independent miniature fractal blooms plus localInfluence folds
                 // in the primary plane. They do not steer or reset the camera.
                 for(int i=0;i<10;i++){
@@ -1068,6 +1150,9 @@ private class FractalRenderer(
                     float ring=exp(-abs(radius-ringRadius)*42.0)*fade;
                     float localInfluence=exp(-dot(delta,delta)*17.0)*fade;
                     vec3 eventColor=palette(age*0.09+s.w*0.17+touchPhase,float(species)+eventKind+touchVariant*2.0+1.0,float(touchFamily)+2.0);
+                    float dedicatedTouch=moodTouchPattern(delta,age,moodId,touchPhase);
+                    vec3 dedicatedTouchColor=mix(moodPrimary(touchPhase+age*0.12),moodAccent(touchPhase),0.12);
+                    col+=dedicatedTouchColor*dedicatedTouch*(0.62+0.10*lrBass);
                     float petal=abs(sin(atan(delta.y,delta.x)*(4.0+eventKind*2.0)+age*1.4+touchPhase));
                     float miniFractal=exp(-abs(petal-radius*5.0)*13.0)*localInfluence;
                     float trueMini=0.0;
