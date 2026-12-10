@@ -338,6 +338,9 @@ private fun StillwaterApp(audio: AsmrAudioEngine, prefs: android.content.SharedP
                     update = { view ->
                         view.setAudioReactive(true)
                         view.setAudioSensitivity(audioSensitivity)
+                        // The view is created after the palette is selected on the menu.
+                        // Always synchronize the current selection when AndroidView updates.
+                        view.setMood(mood)
                     },
                     onRelease = { view ->
                         view.dispose()
@@ -722,7 +725,11 @@ private fun StillwaterApp(audio: AsmrAudioEngine, prefs: android.content.SharedP
                             audioSensitivity = audioSensitivity,
                             onAudioSensitivityChange = { audioSensitivity = it; fractalDriftView?.setAudioSensitivity(it) },
                             colorScheme = mood,
-                            onColorSchemeChange = { mood = it; fractalDriftView?.setMood(it) },
+                            onColorSchemeChange = {
+                                mood = it
+                                prefs.edit().putInt("luminous_mood", it).apply()
+                                fractalDriftView?.setMood(it)
+                            },
                             reactToOtherApps = reactToOtherApps,
                             onReactToOtherAppsChange = { newValue ->
                                 reactToOtherApps = newValue
