@@ -373,6 +373,8 @@ private class FractalRenderer(
     private var smoothBass = 0f
     private var smoothMids = 0f
     private var smoothHighs = 0f
+    private var previousRawBass = 0f
+    private var beatEnvelope = 0f
     private var lastAudioLogNs = 0L
         private data class SeedRequest(
         val x: Float,
@@ -438,18 +440,25 @@ private class FractalRenderer(
             else ((nowNs - lastAudioSampleNs) / 1_000_000_000f).coerceIn(0.001f, 0.05f)
         lastAudioSampleNs = nowNs
         // Smooth attack/release envelopes: musical changes reshape the world
-        // gradually instead of producing beat-synchronous bouncing.
-        smoothBass = smoothAudioBand(smoothBass, audio.bass, audioDt)
-        smoothMids = smoothAudioBand(smoothMids, audio.mids, audioDt)
-        smoothHighs = smoothAudioBand(smoothHighs, audio.highs, audioDt)
-        if (nowNs - lastAudioLogNs >= 5_000_000_000L) {
-            lastAudioLogNs = nowNs
-            Log.i(
-                "FractalDrift",
-                "AUDIO_BANDs enabled=$audioReactive raw=${audio.bass},${audio.mids},${audio.highs} " +
-                    "smoothed=$smoothBass,$smoothMids,$smoothHighs"
-            )
-        }
+               // gradually instead of producing beat-synchronous bouncing.
+               smoothBass = smoothAudioBand(smoothBass, audio.bass, audioDt)
+               smoothMids = smoothAudioBand(smoothMids, audio.mids, audioDt)
+               smoothHighs = smoothAudioBand(smoothHighs, audio.highs, audioDt)
+               // Detect a rising bass transient separately from the slow musical envelope.
+               // The short decay makes kick/snare-driven bass changes visible without strobing.
+               val rawBass = audio.lrBass.coerceIn(0f, 1f)
+               val bassRise = (rawBass - previousRawBass).coerceAtLeast(0f)
+               previousRawBass = rawBass
+               val beatAttack = (bassRise * 7.5f).coerceIn(0f, 1f)
+               beatEnvelope = maxOf(beatAttack, beatEnvelope * kotlin.math.exp(-audioDt * 3.8f))
+               if (nowNs - lastAudioLogNs >= 5_000_000_000L) {
+                   lastAudioLogNs = nowNs
+                   Log.i(
+                       "FractalDrift",
+                       "AUDIO_BANDS enabled=$audioReactive raw=${audio.lrBass},${audio.mids},${audio.highs} " +
+                           "smoothed=$smoothBass,$smoothMids,$smoothHighs beat=$beatEnvelope"
+                   )
+               }
 
         cameraYaw += (targetYaw - cameraYaw) * 0.035f
         cameraPitch += (targetPitch - cameraPitch) * 0.035f
@@ -463,7 +472,7 @@ private class FractalRenderer(
             pendingSeedCount.decrementAndGet()
 
             synchronized(seeds) {
-                if (seeds.size >= 6) {
+                if (seeds.size >= 10) {
                     seeds.removeAt(0)
                 }
 
@@ -479,7 +488,7 @@ private class FractalRenderer(
 
             drainedThisFrame++
         }
-        synchronized(seeds) { seeds.removeAll { t - it.born > 30f } }
+        synchronized(seeds) { seeds.removeAll { t - it.born > 12.5f } }
         GLES30.glUseProgram(program)
         quad.position(0)
         val pos=GLES30.glGetAttribLocation(program,"aPosition")
@@ -492,6 +501,7 @@ private class FractalRenderer(
         uniform1f("uOpeningSpecies", sessionSeed.openingSpecies.toFloat())
         uniform1f("uOpeningFamily", sessionSeed.openingFamily.toFloat())
         uniform1f("uMood",mood.toFloat())
+        uniform1f("uBeat", beatEnvelope)
         uniform4f(
             "uCamera",
             cameraYaw,
@@ -506,10 +516,10 @@ private class FractalRenderer(
             (1f - kotlin.math.exp(-audioDt * if (sculptTarget > smoothSculptStrength) 15f else 3.2f))
         uniform4f("uTouch", sculptX, sculptY, sculptDragX, sculptDragY)
         uniform1f("uTouchStrength", smoothSculptStrength)
-        val packed=FloatArray(32)
-        for (i in 0 until 8) packed[i*4+2] = -1f
+        val packed=FloatArray(40)
+        for (i in 0 until 10) packed[i*4+2] = -1f
         synchronized(seeds) {
-            seeds.take(8).forEachIndexed { i,s -> packed[i*4]=s.x; packed[i*4+1]=s.y; packed[i*4+2]=t-s.born; packed[i*4+3]=s.kind }
+            seeds.take(10).forEachIndexed { i,s -> packed[i*4]=s.x; packed[i*4+1]=s.y; packed[i*4+2]=t-s.born; packed[i*4+3]=s.kind }
         }
         val creation = synchronized(seeds) {
             seeds.lastOrNull { it.kind == 2f }
@@ -604,9 +614,9 @@ private class FractalRenderer(
                 val choice = Random.nextFloat()
 
                 val eventKind = when {
-                    choice < 0.32f -> 2f  // Create a new 3D fractal
-                    choice < 0.60f -> 1f  // Release a particle bloom
-                    choice < 0.82f -> 0f  // Gentle portal disturbance
+                    choice < 0.62f -> 2f  // Create a miniature fractal (more frequent)
+                    choice < 0.78f -> 1f  // Release a particle bloom
+                    choice < 0.90f -> 0f  // Gentle portal disturbance
                     else -> 3f            // Soft atmospheric bloom
                 }
 
@@ -751,9 +761,10 @@ private class FractalRenderer(
             uniform float uOpeningSpecies;
             uniform float uOpeningFamily;
             uniform float uMood;
-            uniform vec4 uSeeds[8];
+            uniform vec4 uSeeds[10];
             uniform vec4 uCamera;
             uniform vec4 uCreation;
+            uniform float uBeat;
             uniform vec4 uTouch; // normalized center + accumulated drag vector
             uniform float uTouchStrength;
             const float PI=3.14159265359;
@@ -866,10 +877,12 @@ private class FractalRenderer(
                 int family=familyForCycle(cycle);
                 int species=speciesForCycle(cycle);
                 float realmSeed=worldHash(float(cycle)*7.13+3.7);
-                float phase=realmSeed*6.2831853+sin(t*0.021)*0.11;
+                float realmVariant=worldHash(float(cycle)*19.73+realmSeed*41.17+2.9);
+                float phase=realmSeed*6.2831853+realmVariant*1.35+sin(t*0.021)*0.11;
                 float lrBass=clamp(uAudio.x,0.0,1.0);
                 float mids=clamp(uAudio.y,0.0,1.0);
                 float highs=clamp(uAudio.z,0.0,1.0);
+                float beat=clamp(uBeat,0.0,1.0);
 
                 vec2 aspect=vec2(uResolution.x/uResolution.y,1.0);
                 vec2 lrScreenUv=(vUv-0.5)*aspect;
@@ -895,8 +908,9 @@ private class FractalRenderer(
                 float retreat=smoothstep(0.72,1.00,lrPhaseLeg);
                 // zoom is magnification: lower values show more of the realm.
                 // The launch is deliberately wide; the approach has a hard upper limit.
-                float zoom=mix(0.36,0.66,approach);
-                zoom=mix(zoom,0.39,retreat);
+                float variantScale=mix(0.91,1.10,realmVariant);
+                float zoom=mix(0.36,0.66,approach)*variantScale;
+                zoom=mix(zoom,0.39*variantScale,retreat);
                 zoom=clamp(zoom,0.34,0.68);
                 float turn=smoothstep(0.57,0.83,lrPhaseLeg);
                 float cameraYaw=mix(0.0,1.05,turn)+uCamera.x*0.16;
@@ -909,9 +923,15 @@ private class FractalRenderer(
 
                 // Realm-specific framing and organic camera drift; no unbounded zoom.
                 plane += vec2((realmSeed-0.5)*0.21, (worldHash(float(cycle)+8.2)-0.5)*0.17);
-                float broadBend=0.12+lrBass*0.25;
-                plane.x += sin(plane.y*2.2+phase)*broadBend*0.10;
-                plane.y += cos(plane.x*2.0-phase*0.8)*broadBend*0.08;
+                // Stable seeded coordinate warp changes the actual iteration paths
+                // from realm to realm without adding random shimmer between frames.
+                plane += vec2(sin(plane.y*(2.1+realmVariant*1.7)+phase),
+                              cos(plane.x*(1.8+realmSeed*1.9)-phase))*((realmVariant-0.5)*0.055);
+                float broadBend=0.12+lrBass*0.42+beat*0.78;
+                float beatWave=sin(length(plane)*7.0-phase*1.4-uTime*2.2);
+                plane.x += sin(plane.y*2.2+phase)*broadBend*0.17;
+                plane.y += cos(plane.x*2.0-phase*0.8)*broadBend*0.14;
+                plane += normalize(plane+vec2(0.0001))*beat*beatWave*0.12;
                 plane=rot2(plane,mids*0.12*sin(phase+length(plane)*2.0));
                 plane += vec2(sin(plane.y*18.0+phase),cos(plane.x*17.0-phase))*highs*0.0035;
 
@@ -958,28 +978,33 @@ private class FractalRenderer(
 
                 // Touch events: independent miniature fractal blooms plus localInfluence folds
                 // in the primary plane. They do not steer or reset the camera.
-                for(int i=0;i<8;i++){
+                for(int i=0;i<10;i++){
                     vec4 s=uSeeds[i];
-                    if(s.z<0.0||s.z>8.5)continue;
+                    if(s.z<0.0||s.z>12.0)continue;
                     float age=s.z;
-                    float fade=1.0-smoothstep(5.3,8.5,age);
+                    float fade=1.0-smoothstep(7.8,12.0,age);
                     vec2 center=(vec2(s.x,1.0-s.y)-0.5)*aspect;
                     vec2 delta=lrScreenUv-center;
                     float radius=length(delta);
                     float eventKind=floor(s.w+0.5);
+                    float touchVariant=worldHash(s.x*173.1+s.y*91.7+(uTime-age)*13.37+float(i)*7.91);
+                    int touchFamily=(family+int(floor(touchVariant*7.0)))%7;
+                    float touchPhase=phase+touchVariant*6.28318;
                     float ringRadius=0.10+age*0.075;
                     float ring=exp(-abs(radius-ringRadius)*42.0)*fade;
                     float localInfluence=exp(-dot(delta,delta)*17.0)*fade;
-                    vec3 eventColor=palette(age*0.09+s.w*0.17+phase,float(species)+eventKind+1.0,float(family)+2.0);
-                    float petal=abs(sin(atan(delta.y,delta.x)*(4.0+eventKind*2.0)+age*1.4+phase));
+                    vec3 eventColor=palette(age*0.09+s.w*0.17+touchPhase,float(species)+eventKind+touchVariant*2.0+1.0,float(touchFamily)+2.0);
+                    float petal=abs(sin(atan(delta.y,delta.x)*(4.0+eventKind*2.0)+age*1.4+touchPhase));
                     float miniFractal=exp(-abs(petal-radius*5.0)*13.0)*localInfluence;
                     float trueMini=0.0;
                     if(localInfluence>0.012){
-                        vec2 miniCoord=delta*3.8+vec2(0.12*sin(age+phase),0.10*cos(age*0.7-phase));
-                        vec2 mini=miniFractalField(miniCoord,family,phase+age*0.22);
+                        float touchScale=mix(2.7,5.4,worldHash(touchVariant*31.7+float(i)*0.17));
+                        vec2 miniCoord=rot2(delta*touchScale, (touchVariant-0.5)*2.4)+
+                            vec2(0.12*sin(age+touchPhase),0.10*cos(age*0.7-touchPhase));
+                        vec2 mini=miniFractalField(miniCoord,touchFamily,touchPhase+age*0.22);
                         trueMini=(1.0-smoothstep(0.16,0.82,mini.x))*exp(-mini.y*13.0)*localInfluence;
                     }
-                    col+=eventColor*(ring*0.28+miniFractal*0.16+trueMini*0.38+localInfluence*0.045);
+                    col+=eventColor*(ring*0.34+miniFractal*0.22+trueMini*0.52+localInfluence*0.06);
                     if(eventKind<1.0) col+=eventColor*localInfluence*0.13;
                     else if(eventKind<2.0) col+=eventColor*ring*0.20;
                     else if(eventKind<3.0) col+=eventColor*(miniFractal*0.20+trueMini*0.52);
@@ -988,9 +1013,10 @@ private class FractalRenderer(
 
                 // Smooth musical structure response: lrBass bends broad forms, mids twist,
                 // highs illuminate fine orbit filaments. No strobing or beat bounce.
-                col*=1.0+lrBass*0.045;
-                col+=palette(phase+fractalSample.y,float(species)+1.0,float(family))*mids*0.055;
-                col+=lrEdgeColor*highs*(0.018+filaments*0.045);
+                col*=1.0+lrBass*0.10+beat*0.24;
+                col+=palette(phase+fractalSample.y,float(species)+1.0,float(family))*mids*0.10;
+                col+=lrEdgeColor*highs*(0.035+filaments*0.085);
+                col+=lrEdgeColor*beat*(0.10+orbitRidge*0.22);
 
                 // Distance/turn atmosphere: soften the realm during departure, then
                 // let the next randomized realm reveal at a comfortable wide scale.
