@@ -8,6 +8,7 @@ import android.util.Log
 import android.view.Gravity
 import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
+import androidx.core.view.ViewCompat
 import android.widget.FrameLayout
 import android.widget.TextView
 import android.opengl.GLES30
@@ -624,7 +625,7 @@ private class FractalRenderer(
                 enqueueSeed(x, y, eventKind)
 
                 // Gentle CLOCK_TICK haptic on touch-down; respects system settings.
-                this.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                android.view.ViewCompat.performHapticFeedback(this, android.view.HapticFeedbackConstants.CLOCK_TICK)
 
                 // Directional surprises remain, but happen less often
                 // and use smaller, gentler camera adjustments.
