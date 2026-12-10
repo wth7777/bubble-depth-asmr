@@ -280,8 +280,10 @@ private fun StillwaterApp(audio: AsmrAudioEngine, prefs: android.content.SharedP
         )
     }
     // Sensitivity and palette selections for Luminous Realms fractal drift.
-    var audioSensitivity by remember { mutableStateOf(prefs.getInt("luminous_audio_sensitivity", 0)) }
+    // Continuous gain: 0.25x..2.50x; 1.0f preserves the original response.
+    var audioSensitivity by remember { mutableStateOf(prefs.getFloat("luminous_audio_sensitivity", 1.0f)) }
     var colorScheme by remember { mutableStateOf(prefs.getInt("luminous_color_scheme", 0)) }
+    var reactToOtherApps by remember { mutableStateOf(false) }
     val healingFreqs = listOf(174, 285, 396, 417, 528, 639, 741, 852, 963, 1074, 1152, 1174, 2172)
     val healingVolumes = remember { mutableStateListOf(*(0..12).map { i -> prefs.getFloat("healing_frequency_volume_${healingFreqs[i]}", 0.72f) }.toTypedArray()) }
     var healingEnabledMask by remember {
@@ -308,7 +310,7 @@ private fun StillwaterApp(audio: AsmrAudioEngine, prefs: android.content.SharedP
         oggVolumes.forEachIndexed { index, level -> audio.setOggVolume(index, level) }
         oggEnabled.forEachIndexed { index, enabled -> audio.setOggEnabled(index, enabled) }
         // Persist Luminous Realms sensitivity and palette across sessions.
-        audioSensitivity = prefs.getInt("luminous_audio_sensitivity", 0)
+        audioSensitivity = prefs.getFloat("luminous_audio_sensitivity", 1.0f)
         colorScheme = prefs.getInt("luminous_color_scheme", 0)
     }
     BackHandler(enabled = playing || showSettings || expandedDrift != null) {
@@ -335,6 +337,7 @@ private fun StillwaterApp(audio: AsmrAudioEngine, prefs: android.content.SharedP
                     },
                     update = { view ->
                         view.setAudioReactive(true)
+                        view.setAudioSensitivity(audioSensitivity)
                     },
                     onRelease = { view ->
                         view.dispose()
@@ -720,8 +723,11 @@ private fun StillwaterApp(audio: AsmrAudioEngine, prefs: android.content.SharedP
                             onAudioSensitivityChange = { audioSensitivity = it; fractalDriftView?.setAudioSensitivity(it) },
                             colorScheme = colorScheme,
                             onColorSchemeChange = { colorScheme = it; fractalDriftView?.setColorScheme(it) },
-                            reactToOtherApps = true,
-                            onReactToOtherAppsChange = { /* connected to existing React to Other Apps toggle */ },
+                            reactToOtherApps = reactToOtherApps,
+                            onReactToOtherAppsChange = { newValue ->
+                                reactToOtherApps = newValue
+                                if (newValue) requestExternalMusicCapture() else stopExternalMusicCapture()
+                            },
                             onStopExternalMusic = { onStopExternalMusic() },
                         )
                     }
