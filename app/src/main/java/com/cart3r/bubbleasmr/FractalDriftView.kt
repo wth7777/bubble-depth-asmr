@@ -505,12 +505,12 @@ private class FractalRenderer(
         // One global sensitivity control scales every band. Low is deliberately
         // restrained so music colors and gently shapes the world without bouncing it.
         val sensitivity = audioSensitivity.coerceIn(0.25f, 2.50f)
-        smoothBass = smoothAudioBand(smoothBass, audio.lrBass * sensitivity, audioDt)
+        smoothBass = smoothAudioBand(smoothBass, audio.bass * sensitivity, audioDt)
         smoothMids = smoothAudioBand(smoothMids, audio.mids * sensitivity, audioDt)
         smoothHighs = smoothAudioBand(smoothHighs, audio.highs * sensitivity, audioDt)
         // Beat transients are heavily damped at every setting; they should never
         // cause a visible jump or pulse that overwhelms the fractal.
-        val rawBass = (audio.lrBass * sensitivity).coerceIn(0f, 1f)
+        val rawBass = (audio.bass * sensitivity).coerceIn(0f, 1f)
         val bassRise = (rawBass - previousRawBass).coerceAtLeast(0f)
         previousRawBass = rawBass
         val beatAttack = (bassRise * 1.35f).coerceIn(0f, 0.22f)
@@ -519,7 +519,7 @@ private class FractalRenderer(
             lastAudioLogNs = nowNs
             Log.i(
                 "FractalDrift",
-                "AUDIO_BANDS enabled=$audioReactive raw=${audio.lrBass},${audio.mids},${audio.highs} " +
+                "AUDIO_BANDS enabled=$audioReactive raw=${audio.bass},${audio.mids},${audio.highs} " +
                     "smoothed=$smoothBass,$smoothMids,$smoothHighs beat=$beatEnvelope"
             )
         }
