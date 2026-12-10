@@ -355,6 +355,15 @@ private class FractalRenderer(
     @Volatile private var targetYaw = 0f
     @Volatile private var targetPitch = 0f
 
+    // Live sculpting state is written by the UI thread and sampled by the GL thread.
+    @Volatile private var sculptX = 0.5f
+    @Volatile private var sculptY = 0.5f
+    @Volatile private var sculptDragX = 0f
+    @Volatile private var sculptDragY = 0f
+    @Volatile private var sculptHeld = false
+    @Volatile private var sculptReleaseNs = 0L
+    private var smoothSculptStrength = 0f
+
     private var cameraYaw = 0f
     private var cameraPitch = 0f
     // A new seed is generated for each renderer/session so the opening 2D fractal
@@ -490,6 +499,13 @@ private class FractalRenderer(
             0f,
             0f
         )
+        val releaseAge = if (sculptHeld || sculptReleaseNs == 0L) 0f
+            else ((nowNs - sculptReleaseNs) / 1_000_000_000f).coerceAtLeast(0f)
+        val sculptTarget = if (sculptHeld) 1f else (1f - releaseAge / 1.65f).coerceIn(0f, 1f)
+        smoothSculptStrength += (sculptTarget - smoothSculptStrength) *
+            (1f - kotlin.math.exp(-audioDt * if (sculptTarget > smoothSculptStrength) 15f else 3.2f))
+        uniform4f("uTouch", sculptX, sculptY, sculptDragX, sculptDragY)
+        uniform1f("uTouchStrength", smoothSculptStrength)
         val packed=FloatArray(32)
         for (i in 0 until 8) packed[i*4+2] = -1f
         synchronized(seeds) {
@@ -577,6 +593,12 @@ private class FractalRenderer(
     ) {
         when (phase) {
             0 -> {
+                sculptX = x
+                sculptY = y
+                sculptDragX = 0f
+                sculptDragY = 0f
+                sculptHeld = true
+                sculptReleaseNs = 0L
                 // Controlled randomness: every touch has a chance to
                 // introduce a different kind of world event.
                 val choice = Random.nextFloat()
@@ -608,6 +630,13 @@ private class FractalRenderer(
             }
 
             1 -> {
+                // Dragging now sculpts the actual fractal coordinates as well as
+                // retaining the existing gentle camera steering behavior.
+                sculptX = x
+                sculptY = y
+                sculptDragX = (sculptDragX + dx * 2.8f).coerceIn(-0.9f, 0.9f)
+                sculptDragY = (sculptDragY - dy * 2.8f).coerceIn(-0.9f, 0.9f)
+                sculptHeld = true
                 // Smooth accumulated directional steering.
                 targetYaw = (targetYaw + dx * 1.45f)
                     .coerceIn(-0.85f, 0.85f)
@@ -617,6 +646,12 @@ private class FractalRenderer(
             }
 
             2 -> {
+                // Keep the final sculpt in place briefly, then let the surface
+                // ease back rather than snapping when the finger lifts.
+                sculptX = x
+                sculptY = y
+                sculptHeld = false
+                sculptReleaseNs = System.nanoTime()
                 // Preserve the current heading after release.
             }
         }
@@ -719,6 +754,8 @@ private class FractalRenderer(
             uniform vec4 uSeeds[8];
             uniform vec4 uCamera;
             uniform vec4 uCreation;
+            uniform vec4 uTouch; // normalized center + accumulated drag vector
+            uniform float uTouchStrength;
             const float PI=3.14159265359;
 
             float hash21(vec2 p){
@@ -836,6 +873,20 @@ private class FractalRenderer(
 
                 vec2 aspect=vec2(uResolution.x/uResolution.y,1.0);
                 vec2 lrScreenUv=(vUv-0.5)*aspect;
+
+                // Finger sculpting warps the primary fractal coordinate field itself.
+                // A soft radial/tangential deformation follows the finger, accumulates
+                // with the drag direction, and relaxes smoothly after release.
+                vec2 sculptCenter=vec2((uTouch.x-0.5)*aspect.x,0.5-uTouch.y);
+                vec2 sculptDelta=lrScreenUv-sculptCenter;
+                float sculptRadius=length(sculptDelta);
+                float sculptFalloff=exp(-sculptRadius*sculptRadius*7.0);
+                vec2 sculptTangent=vec2(-sculptDelta.y,sculptDelta.x);
+                vec2 sculptRadial=normalize(sculptDelta+vec2(0.00001));
+                float sculptWave=sin(sculptRadius*24.0-uTime*2.1)*exp(-sculptRadius*3.2);
+                vec2 sculptOffset=uTouch.zw*0.24 + sculptTangent*0.58 +
+                    sculptRadial*sculptWave*0.045;
+                lrScreenUv += sculptOffset*sculptFalloff*clamp(uTouchStrength,0.0,1.0);
 
                 // A deliberately bounded camera itinerary. It never intersects a 3D
                 // distance fractalSample: the composition is a 2D world plane with 2.5D relief.
