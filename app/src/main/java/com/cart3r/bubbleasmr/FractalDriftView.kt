@@ -622,6 +622,9 @@ private class FractalRenderer(
 
                 enqueueSeed(x, y, eventKind)
 
+                // Gentle CLOCK_TICK haptic on touch-down; respects system settings.
+                performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+
                 // Directional surprises remain, but happen less often
                 // and use smaller, gentler camera adjustments.
                 val steeringChoice = Random.nextFloat()
@@ -958,7 +961,6 @@ private class FractalRenderer(
                 vec3 sky=vec3(0.003,0.006,0.018);
                 float nebula=exp(-dot(lrScreenUv+vec2(0.13*sin(t*0.018),0.1*cos(t*0.014)),lrScreenUv+vec2(0.13*sin(t*0.018),0.1*cos(t*0.014)))*2.1);
                 sky+=palette(phase*0.12,float(species),float(family))*nebula*0.10;
-                sky+=vec3(0.42,0.56,0.9)*(starField(lrScreenUv+vec2(t*0.002,-t*0.001),52.0)*0.18+starField(lrScreenUv,103.0)*0.10);
 
                 vec3 baseColor=palette(fractalSample.x*3.2+fractalSample.y*0.34+phase*0.08,float(species),float(family));
                 vec3 deepColor=palette(fractalSample.y*0.7+phase+0.3,float(species)+1.0,float(family)+1.0);

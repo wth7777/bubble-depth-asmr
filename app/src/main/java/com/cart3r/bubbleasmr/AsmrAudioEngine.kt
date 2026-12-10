@@ -241,7 +241,7 @@ class AsmrAudioEngine(context: Context) {
 
     private fun applyAmbientVolumeLocked(index: Int) {
         val loop = ambientLoops[index]
-        val gain = (ambientVolumes[index] * ambientVolume.coerceIn(0f, 1f)).coerceIn(0f, 1f)
+        val gain = ((ambientVolumes[index] * ambientVolume.coerceIn(0f, 1f)) * 0.80f).coerceIn(0f, 1f)
         runCatching { loop.current?.setVolume(gain, gain) }
         runCatching { loop.next?.setVolume(gain, gain) }
     }
