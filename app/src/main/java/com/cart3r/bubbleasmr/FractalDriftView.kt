@@ -109,7 +109,7 @@ class FractalDriftView(
     fun setAudioReactive(value: Boolean) { renderer?.audioReactive = value }
     fun setMood(value: Int) { renderer?.mood = value.coerceIn(0, 3) }
 
-    /** Call from the host Activity/Compose lifecycle when the screen becomes visible. */
+    /** Call from the host Activity/Compose lifecycle when the lrScreenUv becomes visible. */
     fun onHostResume() {
         if (disposed || hostResumed) return
         hostResumed = true
@@ -137,7 +137,7 @@ class FractalDriftView(
         else -> null
     }
 
-    /** Call from the host Activity/Compose lifecycle when the screen is no longer visible. */
+    /** Call from the host Activity/Compose lifecycle when the lrScreenUv is no longer visible. */
     fun onHostPause() {
         if (!hostResumed) return
         hostResumed = false
@@ -430,14 +430,14 @@ private class FractalRenderer(
         lastAudioSampleNs = nowNs
         // Smooth attack/release envelopes: musical changes reshape the world
         // gradually instead of producing beat-synchronous bouncing.
-        smoothBass = smoothAudioBand(smoothBass, audio.bass, audioDt)
+        smoothBass = smoothAudioBand(smoothBass, audio.lrBass, audioDt)
         smoothMids = smoothAudioBand(smoothMids, audio.mids, audioDt)
         smoothHighs = smoothAudioBand(smoothHighs, audio.highs, audioDt)
         if (nowNs - lastAudioLogNs >= 5_000_000_000L) {
             lastAudioLogNs = nowNs
             Log.i(
                 "FractalDrift",
-                "AUDIO_BANDs enabled=$audioReactive raw=${audio.bass},${audio.mids},${audio.highs} " +
+                "AUDIO_BANDS enabled=$audioReactive raw=${audio.lrBass},${audio.mids},${audio.highs} " +
                     "smoothed=$smoothBass,$smoothMids,$smoothHighs"
             )
         }
@@ -720,16 +720,106 @@ private class FractalRenderer(
             uniform vec4 uCamera;
             uniform vec4 uCreation;
             const float PI=3.14159265359;
-            vec2 rot2(vec2 p,float a){float c=cos(a),s=sin(a);return mat2(c,-s,s,c)*p;}
-            float hash21(vec2 p){p=fract(p*vec2(123.34,456.21)); p+=dot(p,p+45.32); return fract(p.x*p.y);}
+
+            float hash21(vec2 p){
+                p=fract(p*vec2(123.34,456.21)); p+=dot(p,p+45.32);
+                return fract(p.x*p.y);
+            }
             float worldHash(float x){return fract(sin(x*127.1+uWorldSeed*311.7)*43758.5453);}
             vec2 cmul(vec2 a,vec2 b){return vec2(a.x*b.x-a.y*b.y,a.x*b.y+a.y*b.x);}
-            int familyForCycle(int cycle){int opening=int(uOpeningFamily+0.5);if(cycle==0)return opening;int step=worldHash(71.9)<0.5?1:6;return (opening+cycle*step)%7;}
-            int speciesForCycle(int cycle){int opening=int(uOpeningSpecies+0.5);if(cycle==0)return opening;int step=worldHash(19.7)<0.5?1:3;return (opening+cycle*step)%4;}
-            vec3 fractalField(vec2 c,int family,float phase){vec2 z=(family==5)?vec2(0.0):c;vec2 oldZ=vec2(0.0),olderZ=vec2(0.0);vec2 juliaC=vec2(-0.21+0.13*cos(phase*0.71),0.67+0.12*sin(phase*0.53));float trap=4.0,escaped=0.0,smoothIter=0.0;for(int i=0;i<72;i++){vec2 prev=z;if(family==0){z=abs(z);z=cmul(z,z)+c;} else if(family==1){z=vec2(z.x*z.x-z.y*z.y,-2.0*z.x*z.y)+c;} else if(family==2){vec2 z2=cmul(z,z);z=cmul(z2,z)+c;} else if(family==3){z=cmul(z,z)+c+cmul(vec2(-0.19,0.08),olderZ);} else if(family==4){vec2 z2=cmul(z,z);vec2 numerator=cmul(z2,z)-vec2(1.0,0.0);z-=cdiv(numerator,z2)*0.333333*0.78;z+=c*0.025;} else if(family==5){z=cmul(z,z)+c;} else {z=cmul(z,z)+juliaC;} olderZ=oldZ; oldZ=prev; float r=length(z);trap=min(trap,min(abs(z.x),abs(z.y))); trap=min(trap,abs(r-(0.62+0.08*sin(phase)))); if(r>18.0){escaped=1.0;smoothIter=float(i)+1.0-log2(max(log2(r),0.0001));break;} smoothIter=float(i+1);} float normalized=smoothIter/72.0; return vec3(normalized,trap,1.0-escaped);}
-            vec2 miniFractalField(vec2 c,int family,float phase){vec2 z=(family==5)?vec2(0.0):c;vec2 oldZ=vec2(0.0),olderZ=vec2(0.0);float trap=4.0,escaped=0.0,iteration=0.0;vec2 jc=vec2(-0.21+0.13*cos(phase*0.71),0.67+0.12*sin(phase*0.53));for(int i=0;i<18;i++){vec2 prev=z;if(family==0){z=abs(z);z=cmul(z,z)+c;} else if(family==1){z=vec2(z.x*z.x-z.y*z.y,-2.0*z.x*z.y)+c;} else if(family==2){vec2 z2=cmul(z,z);z=cmul(z2,z)+c;} else if(family==3){z=cmul(z,z)+c+cmul(vec2(-0.19,0.08),olderZ);} else if(family==4){vec2 z2=cmul(z,z);z-=cdiv(cmul(z2,z)-vec2(1.0,0.0),z2)*0.26;z+=c*0.025;} else if(family==5){z=cmul(z,z)+c;} else{z=cmul(z,z)+jc;} olderZ=oldZ;oldZ=prev;float r=length(z);trap=min(trap,min(min(abs(z.x),abs(z.y)),abs(r-0.62))); if(r>12.0){escaped=1.0;iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;} iteration=float(i+1);} return vec2(iteration/18.0,trap);}
-            vec3 palette(float x,float species,float family){float h=fract(x*0.13+species*0.173+family*0.097+uMood*0.06);vec3 a=0.5+0.5*cos(6.28318*(h+vec3(0.00,0.33,0.67)));vec3 b=0.5+0.5*cos(6.28318*(h*0.73+vec3(0.17,0.51,0.83)));return mix(a,b,0.38);}
-            float starField(vec2 p,float scale){vec2 g=floor(p*scale),f=fract(p*scale)-0.5;float h=hash21(g);float d=length(f-(vec2(hash21(g+3.1),hash21(g+7.7))-0.5)*0.72);return step(0.996,h)*exp(-d*d*900.0);}
+            vec2 rot2(vec2 p,float a){float c=cos(a),s=sin(a);return mat2(c,-s,s,c)*p;}
+
+            int familyForCycle(int cycle){
+                int opening=int(uOpeningFamily+0.5);
+                if(cycle==0)return opening;
+                int step=worldHash(71.9)<0.5?1:6;
+                return (opening+cycle*step)%7;
+            }
+            int speciesForCycle(int cycle){
+                int opening=int(uOpeningSpecies+0.5);
+                if(cycle==0)return opening;
+                int step=worldHash(19.7)<0.5?1:3;
+                return (opening+cycle*step)%4;
+            }
+
+            // Returns smooth escape value, nearest orbit-trap distance and interior mask.
+            // Seven genuinely different 2D systems; fixed upper bound keeps mobile cost predictable.
+            vec3 fractalField(vec2 c,int family,float phase){
+                vec2 z=(family==5)?vec2(0.0):c;
+                vec2 oldZ=vec2(0.0), olderZ=vec2(0.0);
+                vec2 juliaC=vec2(-0.21+0.13*cos(phase*0.71),0.67+0.12*sin(phase*0.53));
+                float trap=4.0, escaped=0.0, smoothIter=0.0;
+                for(int i=0;i<72;i++){
+                    vec2 prev=z;
+                    if(family==0){ z=abs(z); z=cmul(z,z)+c; }
+                    else if(family==1){ z=vec2(z.x*z.x-z.y*z.y,-2.0*z.x*z.y)+c; }
+                    else if(family==2){ vec2 z2=cmul(z,z); z=cmul(z2,z)+c; }
+                    else if(family==3){ z=cmul(z,z)+c+cmul(vec2(-0.19,0.08),olderZ); }
+                    else if(family==4){
+                        vec2 z2=cmul(z,z); vec2 numerator=cmul(z2,z)-vec2(1.0,0.0);
+                        float denominatorLengthSquared=max(dot(z2,z2),0.00001);
+                        vec2 quotient=vec2(numerator.x*z2.x+numerator.y*z2.y,numerator.y*z2.x-numerator.x*z2.y)/denominatorLengthSquared;
+                        z-=quotient*0.333333*0.78;
+                        z+=c*0.025;
+                    }
+                    else if(family==5){ z=cmul(z,z)+c; }
+                    else { z=cmul(z,z)+juliaC; }
+                    olderZ=oldZ; oldZ=prev;
+                    float r=length(z);
+                    trap=min(trap,min(abs(z.x),abs(z.y)));
+                    trap=min(trap,abs(r-(0.62+0.08*sin(phase))));
+                    if(r>18.0){
+                        escaped=1.0;
+                        smoothIter=float(i)+1.0-log2(max(log2(r),0.0001));
+                        break;
+                    }
+                    smoothIter=float(i+1);
+                }
+                float normalized=smoothIter/72.0;
+                return vec3(normalized,trap,1.0-escaped);
+            }
+
+            vec2 miniFractalField(vec2 c,int family,float phase){
+                vec2 z=(family==5)?vec2(0.0):c;
+                vec2 oldZ=vec2(0.0),olderZ=vec2(0.0);
+                float trap=4.0,escaped=0.0,iteration=0.0;
+                vec2 jc=vec2(-0.21+0.13*cos(phase*0.71),0.67+0.12*sin(phase*0.53));
+                for(int i=0;i<18;i++){
+                    vec2 prev=z;
+                    if(family==0){z=abs(z);z=cmul(z,z)+c;}
+                    else if(family==1){z=vec2(z.x*z.x-z.y*z.y,-2.0*z.x*z.y)+c;}
+                    else if(family==2){vec2 z2=cmul(z,z);z=cmul(z2,z)+c;}
+                    else if(family==3){z=cmul(z,z)+c+cmul(vec2(-0.19,0.08),olderZ);}
+                    else if(family==4){
+                        vec2 z2=cmul(z,z); vec2 numerator=cmul(z2,z)-vec2(1.0,0.0);
+                        float denominatorLengthSquared=max(dot(z2,z2),0.00001);
+                        vec2 quotient=vec2(numerator.x*z2.x+numerator.y*z2.y,numerator.y*z2.x-numerator.x*z2.y)/denominatorLengthSquared;
+                        z-=quotient*0.26; z+=c*0.025;
+                    }
+                    else if(family==5){z=cmul(z,z)+c;}
+                    else{z=cmul(z,z)+jc;}
+                    olderZ=oldZ;oldZ=prev;
+                    float r=length(z);trap=min(trap,min(min(abs(z.x),abs(z.y)),abs(r-0.62)));
+                    if(r>12.0){escaped=1.0;iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
+                    iteration=float(i+1);
+                }
+                return vec2(iteration/18.0,trap);
+            }
+
+            vec3 palette(float x,float species,float family){
+                float h=fract(x*0.13+species*0.173+family*0.097+uMood*0.06);
+                vec3 a=0.5+0.5*cos(6.28318*(h+vec3(0.00,0.33,0.67)));
+                vec3 b=0.5+0.5*cos(6.28318*(h*0.73+vec3(0.17,0.51,0.83)));
+                return mix(a,b,0.38);
+            }
+
+            float starField(vec2 p,float scale){
+                vec2 g=floor(p*scale),f=fract(p*scale)-0.5;
+                float h=hash21(g);
+                float d=length(f-(vec2(hash21(g+3.1),hash21(g+7.7))-0.5)*0.72);
+                return step(0.996,h)*exp(-d*d*900.0);
+            }
+
             void main(){
                 float t=uTime;
                 float leg=43.0;
@@ -743,10 +833,17 @@ private class FractalRenderer(
                 float lrBass=clamp(uAudio.x,0.0,1.0);
                 float mids=clamp(uAudio.y,0.0,1.0);
                 float highs=clamp(uAudio.z,0.0,1.0);
+
                 vec2 aspect=vec2(uResolution.x/uResolution.y,1.0);
                 vec2 lrScreenUv=(vUv-0.5)*aspect;
+
+                // A deliberately bounded camera itinerary. It never intersects a 3D
+                // distance fractalSample: the composition is a 2D world plane with 2.5D relief.
+                // Distant reveal -> controlled approach -> hold -> turn -> distant departure.
                 float approach=smoothstep(0.00,0.34,lrPhaseLeg);
                 float retreat=smoothstep(0.72,1.00,lrPhaseLeg);
+                // zoom is magnification: lower values show more of the realm.
+                // The launch is deliberately wide; the approach has a hard upper limit.
                 float zoom=mix(0.36,0.66,approach);
                 zoom=mix(zoom,0.39,retreat);
                 zoom=clamp(zoom,0.34,0.68);
@@ -758,12 +855,16 @@ private class FractalRenderer(
                 vec2 plane=rot2(lrScreenUv, cameraYaw);
                 plane=(plane+cameraDrift+turnPan)/zoom;
                 plane.y+=uCamera.y*0.13;
+
+                // Realm-specific framing and organic camera drift; no unbounded zoom.
                 plane += vec2((realmSeed-0.5)*0.21, (worldHash(float(cycle)+8.2)-0.5)*0.17);
                 float broadBend=0.12+lrBass*0.25;
                 plane.x += sin(plane.y*2.2+phase)*broadBend*0.10;
                 plane.y += cos(plane.x*2.0-phase*0.8)*broadBend*0.08;
                 plane=rot2(plane,mids*0.12*sin(phase+length(plane)*2.0));
                 plane += vec2(sin(plane.y*18.0+phase),cos(plane.x*17.0-phase))*highs*0.0035;
+
+                // Layered 2.5D depth: offset copies form a parallax halo behind the main surface.
                 vec2 backPoint=plane*0.83+vec2(0.075,-0.045);
                 vec3 backSample=fractalField(backPoint*(1.0+realmSeed*0.18),family,phase+0.7);
                 vec3 fractalSample=fractalField(plane,family,phase);
@@ -773,16 +874,21 @@ private class FractalRenderer(
                 float filaments=exp(-abs(sin(atan(plane.y,plane.x)*7.0+fractalSample.x*44.0+phase))*18.0);
                 float relief=clamp(orbitRidge*0.68+escapeEdge*0.28+filaments*0.12,0.0,1.0);
                 float backRelief=exp(-backSample.y*9.0)*(1.0-smoothstep(0.03,0.22,backSample.x));
+
+                // Derivative-based fake normals create raised edges and recessed channels
+                // without extra fractal iterations or a 3D raymarch.
                 float dx=dFdx(relief),dy=dFdy(relief);
                 vec3 normal=normalize(vec3(-dx*2.8,-dy*2.8,1.0));
                 vec3 lightDir=normalize(vec3(-0.48,0.62,0.62));
                 float diffuse=0.30+0.70*max(dot(normal,lightDir),0.0);
                 float rim=pow(1.0-max(normal.z,0.0),1.6);
                 float specular=pow(max(dot(reflect(-lightDir,normal),vec3(0.0,0.0,1.0)),0.0),14.0);
+
                 vec3 sky=vec3(0.003,0.006,0.018);
                 float nebula=exp(-dot(lrScreenUv+vec2(0.13*sin(t*0.018),0.1*cos(t*0.014)),lrScreenUv+vec2(0.13*sin(t*0.018),0.1*cos(t*0.014)))*2.1);
                 sky+=palette(phase*0.12,float(species),float(family))*nebula*0.10;
                 sky+=vec3(0.42,0.56,0.9)*(starField(lrScreenUv+vec2(t*0.002,-t*0.001),52.0)*0.18+starField(lrScreenUv,103.0)*0.10);
+
                 vec3 baseColor=palette(fractalSample.x*3.2+fractalSample.y*0.34+phase*0.08,float(species),float(family));
                 vec3 deepColor=palette(fractalSample.y*0.7+phase+0.3,float(species)+1.0,float(family)+1.0);
                 vec3 lrEdgeColor=palette(fractalSample.x*5.0+fractalSample.y*0.8+phase*0.2,float(species)+2.0,float(family)+2.0);
@@ -794,8 +900,13 @@ private class FractalRenderer(
                 col+=lrEdgeColor*orbitRidge*(0.16+diffuse*0.18);
                 col+=lrEdgeColor*rim*0.18+vec3(1.0,0.82,0.65)*specular*0.22;
                 col+=deepColor*filaments*(0.035+highs*0.07);
+
+                // Delicate ambient shadow beneath the raised fractal layers.
                 float shadow=exp(-abs(fractalSample.y-0.11)*22.0)*surfaceMask;
                 col*=1.0-shadow*0.16;
+
+                // Touch events: independent miniature fractal blooms plus localInfluence folds
+                // in the primary plane. They do not steer or reset the camera.
                 for(int i=0;i<8;i++){
                     vec4 s=uSeeds[i];
                     if(s.z<0.0||s.z>8.5)continue;
@@ -823,9 +934,15 @@ private class FractalRenderer(
                     else if(eventKind<3.0) col+=eventColor*(miniFractal*0.20+trueMini*0.52);
                     else col+=eventColor*exp(-abs(radius-(0.08+0.04*sin(age*1.8)))*32.0)*fade*0.24;
                 }
+
+                // Smooth musical structure response: lrBass bends broad forms, mids twist,
+                // highs illuminate fine orbit filaments. No strobing or beat bounce.
                 col*=1.0+lrBass*0.045;
                 col+=palette(phase+fractalSample.y,float(species)+1.0,float(family))*mids*0.055;
                 col+=lrEdgeColor*highs*(0.018+filaments*0.045);
+
+                // Distance/turn atmosphere: soften the realm during departure, then
+                // let the next randomized realm reveal at a comfortable wide scale.
                 float lrRealmReveal=smoothstep(0.0,0.11,lrPhaseLeg);
                 float realmDeparture=1.0-smoothstep(0.86,1.0,lrPhaseLeg);
                 float lrDistanceFade=lrRealmReveal*realmDeparture;
