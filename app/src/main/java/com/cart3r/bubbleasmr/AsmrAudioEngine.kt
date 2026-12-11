@@ -134,9 +134,16 @@ class AsmrAudioEngine(context: Context) {
                 synchronized(ambientLock) {
                     if (!ambientEnabled[index] || ambientLoops[index] !== loop ||
                         (loop.current !== prepared && loop.next !== prepared)) {
+                        FractalMediaPlayerAnalyzer.detach(prepared)
                         runCatching { prepared.release() }
                         return@synchronized
                     }
+                    val playerRole = if (loop.current === prepared) "current" else "next"
+                    FractalMediaPlayerAnalyzer.attach(
+                        appContext,
+                        prepared,
+                        "${ambientResourceNames[index]}:$playerRole"
+                    )
                     if (loop.current === prepared) loop.currentPrepared = true
                     if (loop.next === prepared) loop.nextPrepared = true
                     // Attach to current AND standby successor while both sessions are valid.
@@ -153,6 +160,7 @@ class AsmrAudioEngine(context: Context) {
                             loop.next = null
                             loop.nextPrepared = false
                             if (unusedNext != null && unusedNext !== current) {
+                                FractalMediaPlayerAnalyzer.detach(unusedNext)
                                 runCatching { unusedNext.setOnPreparedListener(null) }
                                 runCatching { unusedNext.setOnCompletionListener(null) }
                                 runCatching { unusedNext.setOnErrorListener(null) }
@@ -183,6 +191,7 @@ class AsmrAudioEngine(context: Context) {
                         loop.current = null
                         loop.currentPrepared = false
                         loop.started = false
+                        if (finished != null) FractalMediaPlayerAnalyzer.detach(finished)
                         runCatching { finished?.release() }
                         startAmbientLocked(index)
                         return@synchronized
@@ -195,6 +204,7 @@ class AsmrAudioEngine(context: Context) {
                     loop.nextPrepared = false
                     loop.started = true
                     if (finished != null) {
+                        FractalMediaPlayerAnalyzer.detach(finished)
                         runCatching { finished.setOnPreparedListener(null) }
                         runCatching { finished.setOnCompletionListener(null) }
                         runCatching { finished.setOnErrorListener(null) }
@@ -221,6 +231,7 @@ class AsmrAudioEngine(context: Context) {
             Log.e("StillwaterAudio", "Unable to prepare ${ambientResourceNames[index]}", error)
             if (loop.current === player) { loop.current = null; loop.currentPrepared = false }
             if (loop.next === player) { loop.next = null; loop.nextPrepared = false }
+            FractalMediaPlayerAnalyzer.detach(player)
             runCatching { player.reset() }
             runCatching { player.release() }
             if (isNext) {
@@ -259,6 +270,7 @@ class AsmrAudioEngine(context: Context) {
         loop.nextPrepared = false
         loop.started = false
         if (current != null) {
+            FractalMediaPlayerAnalyzer.detach(current)
             runCatching { current.setNextMediaPlayer(null) }
             runCatching { current.setOnPreparedListener(null) }
             runCatching { current.setOnCompletionListener(null) }
@@ -268,6 +280,7 @@ class AsmrAudioEngine(context: Context) {
             runCatching { current.release() }
         }
         if (next != null && next !== current) {
+            FractalMediaPlayerAnalyzer.detach(next)
             runCatching { next.setOnPreparedListener(null) }
             runCatching { next.setOnCompletionListener(null) }
             runCatching { next.setOnErrorListener(null) }
