@@ -1191,7 +1191,7 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
                 float retreat=smoothstep(0.72,1.00,lrPhaseLeg);
                 // zoom is magnification: lower values show more of the realm.
                 // The launch is deliberately wide; the approach has a hard upper limit.
-                float variantScale=mix(0.91,1.10,realmVariant);
+                float variantScale=mix(0.88,1.12,realmVariant);
                 float zoom=mix(0.36,0.66,approach)*variantScale;
                 zoom=mix(zoom,0.39*variantScale,retreat);
                 zoom=clamp(zoom,0.34,0.68);
@@ -1205,7 +1205,7 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
                 plane.y+=uCamera.y*0.13;
 
                 // Realm-specific framing and organic camera drift; no unbounded zoom.
-                plane=rot2(plane,(realmVariant-0.5)*0.24);
+                plane=rot2(plane,(realmVariant-0.5)*0.30);
                 plane += vec2((realmSeed-0.5)*0.21, (worldHash(float(cycle)+8.2)-0.5)*0.17);
                 // Stable seeded coordinate warp changes the actual iteration paths
                 // from realm to realm without adding random shimmer between frames.
@@ -1218,16 +1218,26 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
                 plane.x += sin(plane.y*2.2+phase)*broadBend*0.19;
                 plane.y += cos(plane.x*2.0-phase*0.8)*broadBend*0.16;
                 plane += normalize(plane+vec2(0.0001))*beat*beatWave*0.055;
-                plane=rot2(plane,(mids*0.30+beat*0.045)*sin(phase+length(plane)*2.0));
-                plane += vec2(sin(plane.y*18.0+phase),cos(plane.x*17.0-phase))*highs*0.022;
+                // Mids reshape the existing fractal coordinate field; highs animate finer filaments.
+                float midFlow=mids*(0.42+0.08*sin(phase+length(plane)));
+                plane=rot2(plane,(midFlow*0.48+beat*0.045)*sin(phase+length(plane)*2.0));
+                plane += vec2(
+                    sin(plane.y*8.0+phase+uTime*0.16),
+                    cos(plane.x*7.5-phase-uTime*0.14)
+                )*midFlow*0.028;
+                plane += vec2(
+                    sin(plane.y*22.0+phase+uTime*0.55),
+                    cos(plane.x*21.0-phase-uTime*0.48)
+                )*highs*0.038;
 
                 // Pure 2D fractal sampling: one complex-plane iteration field per pixel.
                 // No parallax copy, depth buffer, 3D normal, perspective or raymarch.
-                vec3 fractalSample=fractalField(plane,family,phase);
-                float orbitRidge=exp(-fractalSample.y*(8.0+highs*5.5));
+                vec3 fractalSample=fractalField(plane,family,phase+mids*0.16+highs*0.055);
+                float orbitRidge=exp(-fractalSample.y*(8.0+highs*8.0));
                 float escapeEdge=1.0-smoothstep(0.04,0.19,fractalSample.x);
                 float interior=fractalSample.z;
-                float filaments=exp(-abs(sin(atan(plane.y,plane.x)*7.0+fractalSample.x*44.0+phase))*18.0);
+                float filamentSymmetry=mix(6.0,9.0,realmVariant);
+                float filaments=exp(-abs(sin(atan(plane.y,plane.x)*filamentSymmetry+fractalSample.x*44.0+phase))*18.0);
                 float surfaceMask=max(interior*0.72,escapeEdge*0.88);
                 float contourGradient=clamp((abs(dFdx(orbitRidge))+abs(dFdy(orbitRidge)))*3.0,0.0,1.0);
 
@@ -1243,9 +1253,15 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
                 vec3 lrEdgeColor=palette(fractalSample.x*5.0+fractalSample.y*0.8+phase*0.2,float(species)+2.0,float(family)+2.0);
                 vec3 col=sky;
                 col=mix(col,baseColor*(0.46+surfaceMask*0.34),surfaceMask);
-                col+=deepColor*orbitRidge*(0.10+highs*0.045);
-                col+=lrEdgeColor*contourGradient*(0.13+highs*0.06);
-                col+=lrEdgeColor*filaments*(0.035+highs*0.07);
+                col+=deepColor*orbitRidge*(0.10+highs*0.13);
+                col+=lrEdgeColor*contourGradient*(0.13+highs*0.15+mids*0.05);
+                col+=lrEdgeColor*filaments*(0.035+highs*0.16);
+                float midContour=smoothstep(0.18,0.68,contourGradient)*mids;
+                float highRidge=smoothstep(0.42,0.88,orbitRidge)*highs;
+                vec3 midTint=palette(fractalSample.x*2.4+phase*0.21+0.17,float(species)+0.7,float(family)+1.3);
+                vec3 highTint=moodAccent(fractalSample.y*1.8+phase+0.23);
+                col+=midTint*midContour*0.14;
+                col+=highTint*highRidge*0.22;
                 float innerContour=exp(-abs(fractalSample.y-0.11)*22.0)*surfaceMask;
                 col*=1.0-innerContour*0.12;
 
@@ -1256,7 +1272,7 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
                 int moodVariant=cycle%4;
                 float signature=moodPattern(plane*0.72,t,moodId,moodVariant);
                 vec3 signatureColor=mix(moodPrimary(phase),moodAccent(phase+1.7),0.16);
-                col+=signatureColor*signature*(0.075+highs*0.035);
+                col+=signatureColor*signature*(0.075+highs*0.10+mids*0.025);
 
                 // Touch events: independent miniature fractal blooms plus localInfluence folds
                 // in the primary plane. They do not steer or reset the camera.

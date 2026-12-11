@@ -148,6 +148,8 @@ class AsmrAudioEngine(context: Context) {
                     if (loop.next === prepared) loop.nextPrepared = true
                     // Attach to current AND standby successor while both sessions are valid.
                     // This avoids losing the visualizer when setNextMediaPlayer promotes next.
+                    // Capture in analyzer for visualizer.
+                    // Keep analyzer attached for the full lifecycle.
                     FractalMediaPlayerAnalyzer.attach(appContext, prepared)
                     val current = loop.current
                     val next = loop.next
