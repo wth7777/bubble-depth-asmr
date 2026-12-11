@@ -46,9 +46,9 @@ private fun nextLuminousSessionSeed(context: Context): LuminousSessionSeed {
     val previousSpecies = prefs.getInt("last_opening_species", -1)
     val previousFamily = prefs.getInt("last_opening_family", -1)
     var species = Random.nextInt(0, 4)
-    var family = Random.nextInt(0, 7)
+    var family = Random.nextInt(0, LuminousFractalCatalog.COUNT)
     if (species == previousSpecies) species = (species + Random.nextInt(1, 4)) % 4
-    if (family == previousFamily) family = (family + Random.nextInt(1, 7)) % 7
+    if (family == previousFamily) family = (family + Random.nextInt(1, LuminousFractalCatalog.COUNT)) % LuminousFractalCatalog.COUNT
     // Commit synchronously: this is a tiny preference record and guarantees
     // the next renderer session can reject the previous opening combination.
     val saved = prefs.edit()
@@ -69,7 +69,7 @@ class FractalDriftView(
 ) : FrameLayout(context) {
     private val mainHandler = Handler(Looper.getMainLooper())
     private val fallback = TextView(context).apply {
-        text = "LUMINOUS REALMS\n\nThis device could not start the Luminous Realms renderer.\nYour other Drift modes are unaffected."
+        text = "LUMINOUS REALMS\n\nThis device could not start the 2D Luminous Realms renderer.\nYour other Drift modes are unaffected."
         setTextColor(Color.rgb(218, 224, 245))
         textSize = 15f
         gravity = Gravity.CENTER
@@ -104,7 +104,7 @@ class FractalDriftView(
                 addView(gl, 0, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
             } catch (t: Throwable) {
                 Log.e("FractalDrift", "Unable to create GLES3 view", t)
-                showFallback("The 3D graphics surface could not be created.", t)
+                showFallback("The 2D graphics surface could not be created.", t)
             }
         }
     }
@@ -114,11 +114,11 @@ class FractalDriftView(
     fun setAudioSensitivity(value: Float) {
         renderer?.audioSensitivity = value.coerceIn(0.25f, 2.50f)
     }
-    /** 0=Cosmic Blue, 1=Aurora Teal, 2=Solar Ember, 3=Emerald Gold. */
-    fun setColorScheme(value: Int) { renderer?.colorScheme = value.coerceIn(0, 3) }
+    /** Six persistent palette identities: Blue, Teal, Ember, Emerald Gold, Violet Nebula, Prismatic Infinity. */
+    fun setColorScheme(value: Int) { renderer?.colorScheme = value.coerceIn(0, 5) }
     /** Host palette callback. Keep both legacy palette uniforms in sync. */
     fun setMood(value: Int) {
-        val palette = value.coerceIn(0, 3)
+        val palette = value.coerceIn(0, 5)
         renderer?.let {
             it.colorScheme = palette
             it.mood = palette
@@ -842,6 +842,14 @@ private class FractalRenderer(
             }
             float worldHash(float x){return fract(sin(x*127.1+uWorldSeed*311.7)*43758.5453);}
             vec2 cmul(vec2 a,vec2 b){return vec2(a.x*b.x-a.y*b.y,a.x*b.y+a.y*b.x);}
+            vec2 cdiv(vec2 a,vec2 b){float d=max(dot(b,b),0.000025);return vec2(a.x*b.x+a.y*b.y,a.y*b.x-a.x*b.y)/d;}
+            vec2 cpow3(vec2 z){return cmul(cmul(z,z),z);}
+            vec2 cpow4(vec2 z){vec2 z2=cmul(z,z);return cmul(z2,z2);}
+            vec2 cpow5(vec2 z){return cmul(cpow4(z),z);}
+            vec2 cpow8(vec2 z){vec2 z4=cpow4(z);return cmul(z4,z4);}
+            vec2 csin2(vec2 z){float y=clamp(z.y,-3.5,3.5);float e=exp(y);float invE=1.0/e;return vec2(sin(z.x)*(e+invE)*0.5,cos(z.x)*(e-invE)*0.5);}
+            vec2 ccos2(vec2 z){float y=clamp(z.y,-3.5,3.5);float e=exp(y);float invE=1.0/e;return vec2(cos(z.x)*(e+invE)*0.5,-sin(z.x)*(e-invE)*0.5);}
+            vec2 cexp2(vec2 z){float ex=exp(clamp(z.x,-3.0,3.0));return ex*vec2(cos(z.y),sin(z.y));}
             vec2 rot2(vec2 p,float a){float c=cos(a),s=sin(a);return mat2(c,-s,s,c)*p;}
             float segmentDistance(vec2 p,vec2 a,vec2 b){
                 vec2 ab=b-a;
@@ -849,11 +857,86 @@ private class FractalRenderer(
                 return length(p-(a+ab*h));
             }
 
+            int engineForPreset(int preset){
+                if(preset==0) return 5;
+                if(preset==1) return 0;
+                if(preset==2) return 1;
+                if(preset==3) return 6;
+                if(preset==4) return 3;
+                if(preset==5) return 3;
+                if(preset==6) return 0;
+                if(preset==7) return 0;
+                if(preset==8) return 0;
+                if(preset==9) return 6;
+                if(preset==10) return 6;
+                if(preset==11) return 1;
+                if(preset==12) return 11;
+                if(preset==13) return 12;
+                if(preset==14) return 20;
+                if(preset==15) return 2;
+                if(preset==16) return 7;
+                if(preset==17) return 7;
+                if(preset==18) return 7;
+                if(preset==19) return 16;
+                if(preset==20) return 21;
+                if(preset==21) return 21;
+                if(preset==22) return 10;
+                if(preset==23) return 10;
+                if(preset==24) return 1;
+                if(preset==25) return 22;
+                if(preset==26) return 15;
+                if(preset==27) return 6;
+                if(preset==28) return 6;
+                if(preset==29) return 2;
+                if(preset==30) return 7;
+                if(preset==31) return 8;
+                if(preset==32) return 9;
+                if(preset==33) return 11;
+                if(preset==34) return 12;
+                if(preset==35) return 23;
+                if(preset==36) return 24;
+                if(preset==37) return 23;
+                if(preset==38) return 25;
+                if(preset==39) return 26;
+                if(preset==40) return 20;
+                if(preset==41) return 20;
+                if(preset==42) return 20;
+                if(preset==43) return 27;
+                if(preset==44) return 28;
+                if(preset==45) return 10;
+                if(preset==46) return 17;
+                if(preset==47) return 18;
+                if(preset==48) return 29;
+                if(preset==49) return 30;
+                if(preset==50) return 13;
+                if(preset==51) return 31;
+                if(preset==52) return 32;
+                if(preset==53) return 22;
+                if(preset==54) return 4;
+                if(preset==55) return 15;
+                if(preset==56) return 14;
+                if(preset==57) return 33;
+                if(preset==58) return 33;
+                if(preset==59) return 34;
+                if(preset==60) return 35;
+                if(preset==61) return 5;
+                if(preset==62) return 36;
+                if(preset==63) return 36;
+                if(preset==64) return 36;
+                if(preset==65) return 36;
+                if(preset==66) return 36;
+                return 5;
+            }
+            float variantForPreset(int preset){
+                // Stable, preset-specific parameter variation; never changes per frame.
+                return float(preset);
+            }
+
             int familyForCycle(int cycle){
                 int opening=int(uOpeningFamily+0.5);
                 if(cycle==0)return opening;
-                int step=worldHash(71.9)<0.5?1:6;
-                return (opening+cycle*step)%7;
+                int step=int(floor(worldHash(71.9)*66.0))+1;
+                return (opening+cycle*step)%67;
             }
             int speciesForCycle(int cycle){
                 int opening=int(uOpeningSpecies+0.5);
@@ -862,68 +945,123 @@ private class FractalRenderer(
                 return (opening+cycle*step)%4;
             }
 
-            // Returns smooth escape value, nearest orbit-trap distance and interior mask.
-            // Seven genuinely different 2D systems; fixed upper bound keeps mobile cost predictable.
+            // 36 bounded 2D engine variants dispatched by the complete 67-preset catalog.
+            // Every branch operates on complex coordinates in the plane; there is no
+            // geometry, depth buffer, perspective projection or 3D raymarching.
             vec3 fractalField(vec2 c,int family,float phase){
-                vec2 z=(family==5)?vec2(0.0):c;
+                int engine=engineForPreset(family); float variant=variantForPreset(family);
+                vec2 z=(engine==4||engine==6||engine==14||engine==15||engine==16||engine==20||engine==21||engine==22||engine==27||engine==28||engine==31||engine==32||engine==33||engine==34||engine==35||engine==36)?c:vec2(0.0);
                 vec2 oldZ=vec2(0.0), olderZ=vec2(0.0);
-                vec2 juliaC=vec2(-0.21+0.13*cos(phase*0.71),0.67+0.12*sin(phase*0.53));
+                vec2 juliaC=vec2(-0.21+0.13*cos(phase*0.71+variant*1.731),0.67+0.12*sin(phase*0.53+variant*2.117));
                 float trap=4.0, escaped=0.0, smoothIter=0.0;
+                float presetAngle=mod(variant*0.6180339,6.2831853);
+                c=rot2(c,presetAngle*0.075);
                 for(int i=0;i<72;i++){
                     vec2 prev=z;
-                    if(family==0){ z=abs(z); z=cmul(z,z)+c; }
-                    else if(family==1){ z=vec2(z.x*z.x-z.y*z.y,-2.0*z.x*z.y)+c; }
-                    else if(family==2){ vec2 z2=cmul(z,z); z=cmul(z2,z)+c; }
-                    else if(family==3){ z=cmul(z,z)+c+cmul(vec2(-0.19,0.08),olderZ); }
-                    else if(family==4){
-                        vec2 z2=cmul(z,z); vec2 numerator=cmul(z2,z)-vec2(1.0,0.0);
-                        float denominatorLengthSquared=max(dot(z2,z2),0.00001);
-                        vec2 quotient=vec2(numerator.x*z2.x+numerator.y*z2.y,numerator.y*z2.x-numerator.x*z2.y)/denominatorLengthSquared;
-                        z-=quotient*0.333333*0.78;
-                        z+=c*0.025;
-                    }
-                    else if(family==5){ z=cmul(z,z)+c; }
-                    else { z=cmul(z,z)+juliaC; }
-                    olderZ=oldZ; oldZ=prev;
+                    if(engine==0){z=abs(z);z=cmul(z,z)+c;}                         // Burning Ship
+                    else if(engine==1){z=vec2(z.x*z.x-z.y*z.y,-2.0*z.x*z.y)+c;} // Tricorn / Mandelbar
+                    else if(engine==2){z=cpow3(z)+c;}                             // Cubic Multibrot
+                    else if(engine==3){z=cmul(z,z)+c+cmul(vec2(-0.19,0.08),olderZ);} // Phoenix
+                    else if(engine==4){vec2 z2=cmul(z,z);z-=cdiv(cpow3(z)-vec2(1.0,0.0),3.0*z2)*0.26;z+=c*0.018;} // Newton cubic basin
+                    else if(engine==5){z=cmul(z,z)+c;}                             // Mandelbrot
+                    else if(engine==6){z=cmul(z,z)+juliaC;}                       // Quadratic Julia
+                    else if(engine==7){z=cpow4(z)+c;}                             // Quartic Multibrot
+                    else if(engine==8){z=cpow5(z)+c;}                             // Quintic Multibrot
+                    else if(engine==9){z=cpow8(z)+c;}                             // Octic Multibrot
+                    else if(engine==10){z=csin2(z)*0.72+c;}                       // Sine Julia family
+                    else if(engine==11){z=vec2(abs(z.x),z.y);z=cmul(z,z)+c;}      // Celtic fold
+                    else if(engine==12){z=abs(z);z=vec2(z.x*z.x-z.y*z.y,-2.0*z.x*z.y)+c;} // Buffalo fold
+                    else if(engine==13){vec2 quotient=cdiv(cmul(z,z)+c-vec2(1.0,0.0),2.0*z+c-vec2(2.0,0.0));z=cmul(quotient,quotient);} // Magnet Type I map
+                    else if(engine==14){z-=cdiv(cpow4(z)-vec2(1.0,0.0),4.0*cpow3(z))*0.20;z+=c*0.012;} // Newton quartic
+                    else if(engine==15){z-=cdiv(cpow3(z)-vec2(1.0,0.0),3.0*cmul(z,z))*0.22;z+=c*0.045;} // Nova basin
+                    else if(engine==16){z=cmul(z,z)+vec2(-0.123,0.745);}       // Douady Rabbit Julia
+                    else if(engine==17){z=ccos2(z)*0.70+c;}                    // Cosine transcendental map
+                    else if(engine==18){z=cexp2(z)*0.35+c;}
+                    else if(engine==20){z=vec2(z.x*z.x-z.y*z.y,2.0*abs(z.x*z.y))+c;} // Perpendicular quadratic
+                    else if(engine==21){z=cpow3(z)+juliaC;} // Glynn-style cubic Julia
+                    else if(engine==22){z=cdiv(cpow3(z)+c,cmul(z,z)+vec2(0.18,0.04));} // Rational Julia lace
+                    else if(engine==23){z=vec2(abs(z.x),z.y);z=cpow3(z)+c;} // Cubic Celtic
+                    else if(engine==24){z=abs(z);z=vec2(z.x*z.x-z.y*z.y,-2.0*z.x*z.y);z=cpow3(z)+c;} // Cubic Buffalo
+                    else if(engine==25){z=abs(z);z=cpow3(z)+c;} // Cubic Burning Ship
+                    else if(engine==26){z=abs(z);z=cpow4(z)+c;} // Quartic Burning Ship
+                    else if(engine==27){z=cmul(z,z)+c; c=cmul(c,z)+vec2(-0.12,0.02);} // Lambda map
+                    else if(engine==28){z=cmul(z,z)+c; c=0.82*c+0.18*z;} // Spider map
+                    else if(engine==29){z=2.0*clamp(z,-1.0,1.0)-z;z=cmul(z,z)+c;} // 2D box-fold adaptation
+                    else if(engine==30){z=vec2(z.x*z.x-z.y*z.y,-2.0*z.x*z.y);z=cpow3(z)+c;} // Cubic Mandelbar
+                    else if(engine==31){vec2 q=cdiv(cmul(z,z)+c-vec2(1.0),2.0*z+c-vec2(2.0));z=cmul(q,q)+vec2(0.12,-0.08);} // Magnet II-style rational map
+                    else if(engine==32){z=cdiv(cpow3(z)-vec2(1.0),cmul(z,z)+vec2(0.12,0.02))+c*0.12;} // Feather rational map
+                    else if(engine==33){z-=cdiv(cpow3(z)-vec2(1.0),3.0*cmul(z,z))*0.12;z=rot2(z,0.035+variant*0.002)+c*0.025;} // Relaxed Newton
+                    else if(engine==34){vec2 f=cpow3(z)-vec2(1.0);vec2 fp=3.0*cmul(z,z);vec2 fpp=6.0*z;z-=cdiv(2.0*cmul(f,fp),2.0*cmul(fp,fp)-cmul(f,fpp));z+=c*0.008;} // Halley cubic
+                    else if(engine==35){z-=cdiv(cpow5(z)-vec2(1.0),5.0*cpow4(z))*0.18;z+=c*0.018;} // Newton quintic
+                    else if(engine==36){z=cmul(z,z)+juliaC;float aa=atan(z.y,z.x);float rr=length(z);trap=min(trap,abs(rr-(0.42+0.12*cos(aa*6.0+variant))));} // Orbit-trap shapes
+                    else {z=cmul(z,z)+c;}
+                                  // Exponential Mandelbrot map
+                    olderZ=oldZ;oldZ=prev;
                     float r=length(z);
                     trap=min(trap,min(abs(z.x),abs(z.y)));
                     trap=min(trap,abs(r-(0.62+0.08*sin(phase))));
-                    if(r>18.0){
-                        escaped=1.0;
-                        smoothIter=float(i)+1.0-log2(max(log2(r),0.0001));
-                        break;
-                    }
+if(r>18.0){escaped=1.0;smoothIter=float(i)+1.0-log2(max(log2(r),0.0001));break;}
                     smoothIter=float(i+1);
                 }
-                float normalized=smoothIter/72.0;
-                return vec3(normalized,trap,1.0-escaped);
+                return vec3(smoothIter/72.0,trap,1.0-escaped);
             }
 
+            // Touch blooms use a shorter fixed loop and the same catalog-dispatched 2D engines.
+            // Their seed/phase is independent of the background cycle and camera.
             vec2 miniFractalField(vec2 c,int family,float phase){
-                vec2 z=(family==5)?vec2(0.0):c;
+                int engine=engineForPreset(family); float variant=variantForPreset(family);
+                vec2 z=(engine==4||engine==6||engine==14||engine==15||engine==16||engine==20||engine==21||engine==22||engine==27||engine==28||engine==31||engine==32||engine==33||engine==34||engine==35||engine==36)?c:vec2(0.0);
                 vec2 oldZ=vec2(0.0),olderZ=vec2(0.0);
-                float trap=4.0,escaped=0.0,iteration=0.0;
-                vec2 jc=vec2(-0.21+0.13*cos(phase*0.71),0.67+0.12*sin(phase*0.53));
-                for(int i=0;i<18;i++){
+                float trap=4.0,iteration=0.0;
+                float presetAngle=mod(variant*0.6180339,6.2831853);
+                c=rot2(c,presetAngle*0.075);
+                vec2 jc=vec2(-0.21+0.13*cos(phase*0.71+variant*1.731),0.67+0.12*sin(phase*0.53+variant*2.117));
+                for(int i=0;i<16;i++){
                     vec2 prev=z;
-                    if(family==0){z=abs(z);z=cmul(z,z)+c;}
-                    else if(family==1){z=vec2(z.x*z.x-z.y*z.y,-2.0*z.x*z.y)+c;}
-                    else if(family==2){vec2 z2=cmul(z,z);z=cmul(z2,z)+c;}
-                    else if(family==3){z=cmul(z,z)+c+cmul(vec2(-0.19,0.08),olderZ);}
-                    else if(family==4){
-                        vec2 z2=cmul(z,z); vec2 numerator=cmul(z2,z)-vec2(1.0,0.0);
-                        float denominatorLengthSquared=max(dot(z2,z2),0.00001);
-                        vec2 quotient=vec2(numerator.x*z2.x+numerator.y*z2.y,numerator.y*z2.x-numerator.x*z2.y)/denominatorLengthSquared;
-                        z-=quotient*0.26; z+=c*0.025;
-                    }
-                    else if(family==5){z=cmul(z,z)+c;}
-                    else{z=cmul(z,z)+jc;}
+                    if(engine==0){z=abs(z);z=cmul(z,z)+c;}
+                    else if(engine==1){z=vec2(z.x*z.x-z.y*z.y,-2.0*z.x*z.y)+c;}
+                    else if(engine==2){z=cpow3(z)+c;}
+                    else if(engine==3){z=cmul(z,z)+c+cmul(vec2(-0.19,0.08),olderZ);}
+                    else if(engine==4){z-=cdiv(cpow3(z)-vec2(1.0,0.0),3.0*cmul(z,z))*0.26;z+=c*0.018;}
+                    else if(engine==5){z=cmul(z,z)+c;}
+                    else if(engine==6){z=cmul(z,z)+jc;}
+                    else if(engine==7){z=cpow4(z)+c;}
+                    else if(engine==8){z=cpow5(z)+c;}
+                    else if(engine==9){z=cpow8(z)+c;}
+                    else if(engine==10){z=csin2(z)*0.72+c;}
+                    else if(engine==11){z=vec2(abs(z.x),z.y);z=cmul(z,z)+c;}
+                    else if(engine==12){z=abs(z);z=vec2(z.x*z.x-z.y*z.y,-2.0*z.x*z.y)+c;}
+                    else if(engine==13){vec2 quotient=cdiv(cmul(z,z)+c-vec2(1.0,0.0),2.0*z+c-vec2(2.0,0.0));z=cmul(quotient,quotient);}
+                    else if(engine==14){z-=cdiv(cpow4(z)-vec2(1.0,0.0),4.0*cpow3(z))*0.20;z+=c*0.012;}
+                    else if(engine==15){z-=cdiv(cpow3(z)-vec2(1.0,0.0),3.0*cmul(z,z))*0.22;z+=c*0.045;}
+                    else if(engine==16){z=cmul(z,z)+vec2(-0.123,0.745);}
+                    else if(engine==17){z=ccos2(z)*0.70+c;}
+                    else if(engine==18){z=cexp2(z)*0.35+c;}
+                    else if(engine==20){z=vec2(z.x*z.x-z.y*z.y,2.0*abs(z.x*z.y))+c;} // Perpendicular quadratic
+                    else if(engine==21){z=cpow3(z)+jc;} // Glynn-style cubic Julia
+                    else if(engine==22){z=cdiv(cpow3(z)+c,cmul(z,z)+vec2(0.18,0.04));} // Rational Julia lace
+                    else if(engine==23){z=vec2(abs(z.x),z.y);z=cpow3(z)+c;} // Cubic Celtic
+                    else if(engine==24){z=abs(z);z=vec2(z.x*z.x-z.y*z.y,-2.0*z.x*z.y);z=cpow3(z)+c;} // Cubic Buffalo
+                    else if(engine==25){z=abs(z);z=cpow3(z)+c;} // Cubic Burning Ship
+                    else if(engine==26){z=abs(z);z=cpow4(z)+c;} // Quartic Burning Ship
+                    else if(engine==27){z=cmul(z,z)+c; c=cmul(c,z)+vec2(-0.12,0.02);} // Lambda map
+                    else if(engine==28){z=cmul(z,z)+c; c=0.82*c+0.18*z;} // Spider map
+                    else if(engine==29){z=2.0*clamp(z,-1.0,1.0)-z;z=cmul(z,z)+c;} // 2D box-fold adaptation
+                    else if(engine==30){z=vec2(z.x*z.x-z.y*z.y,-2.0*z.x*z.y);z=cpow3(z)+c;} // Cubic Mandelbar
+                    else if(engine==31){vec2 q=cdiv(cmul(z,z)+c-vec2(1.0),2.0*z+c-vec2(2.0));z=cmul(q,q)+vec2(0.12,-0.08);} // Magnet II-style rational map
+                    else if(engine==32){z=cdiv(cpow3(z)-vec2(1.0),cmul(z,z)+vec2(0.12,0.02))+c*0.12;} // Feather rational map
+                    else if(engine==33){z-=cdiv(cpow3(z)-vec2(1.0),3.0*cmul(z,z))*0.12;z=rot2(z,0.035+variant*0.002)+c*0.025;} // Relaxed Newton
+                    else if(engine==34){vec2 f=cpow3(z)-vec2(1.0);vec2 fp=3.0*cmul(z,z);vec2 fpp=6.0*z;z-=cdiv(2.0*cmul(f,fp),2.0*cmul(fp,fp)-cmul(f,fpp));z+=c*0.008;} // Halley cubic
+                    else if(engine==35){z-=cdiv(cpow5(z)-vec2(1.0),5.0*cpow4(z))*0.18;z+=c*0.018;} // Newton quintic
+                    else if(engine==36){z=cmul(z,z)+jc;float aa=atan(z.y,z.x);float rr=length(z);trap=min(trap,abs(rr-(0.42+0.12*cos(aa*6.0+variant))));} // Orbit-trap shapes
+                    else {z=cmul(z,z)+c;}
+
                     olderZ=oldZ;oldZ=prev;
                     float r=length(z);trap=min(trap,min(min(abs(z.x),abs(z.y)),abs(r-0.62)));
-                    if(r>12.0){escaped=1.0;iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
+if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
                     iteration=float(i+1);
                 }
-                return vec2(iteration/18.0,trap);
+                return vec2(iteration/16.0,trap);
             }
 
             vec3 hsv2rgb(vec3 c){
@@ -932,18 +1070,22 @@ private class FractalRenderer(
             }
 
             vec3 moodPrimary(float x){
-                float v=0.48+0.34*(0.5+0.5*sin(x*6.28318));
+                float v=0.50+0.34*(0.5+0.5*sin(x*6.28318));
                 if(uPalette<0.5) return hsv2rgb(vec3(0.605+0.018*sin(x*4.0),0.88,v)); // Cosmic Blue
-                if(uPalette<1.5) return hsv2rgb(vec3(0.485+0.018*sin(x*4.0),0.82,v)); // Aurora Teal
-                if(uPalette<2.5) return hsv2rgb(vec3(0.085+0.018*sin(x*4.0),0.90,v)); // Solar Ember
-                return hsv2rgb(vec3(0.335+0.016*sin(x*4.0),0.84,v));                  // Emerald Gold
+                if(uPalette<1.5) return hsv2rgb(vec3(0.485+0.018*sin(x*4.0),0.84,v)); // Aurora Teal
+                if(uPalette<2.5) return hsv2rgb(vec3(0.085+0.018*sin(x*4.0),0.92,v)); // Solar Ember
+                if(uPalette<3.5) return hsv2rgb(vec3(0.118+0.012*sin(x*3.0),0.82,v)); // Emerald Gold: gold is dominant
+                if(uPalette<4.5) return hsv2rgb(vec3(0.775+0.025*sin(x*3.2),0.82,v)); // Violet Nebula
+                return hsv2rgb(vec3(fract(x*0.31+0.07),0.86,v));                       // Prismatic Infinity
             }
 
             vec3 moodAccent(float x){
-                if(uPalette<0.5) return hsv2rgb(vec3(0.515+0.025*sin(x*3.0),0.70,0.92));
-                if(uPalette<1.5) return hsv2rgb(vec3(0.405+0.025*sin(x*3.0),0.58,0.92));
+                if(uPalette<0.5) return hsv2rgb(vec3(0.515+0.025*sin(x*3.0),0.70,0.94));
+                if(uPalette<1.5) return hsv2rgb(vec3(0.405+0.025*sin(x*3.0),0.58,0.94));
                 if(uPalette<2.5) return hsv2rgb(vec3(0.125+0.025*sin(x*3.0),0.72,0.98));
-                return hsv2rgb(vec3(0.135+0.018*sin(x*3.0),0.76,0.98));
+                if(uPalette<3.5) return hsv2rgb(vec3(0.345+0.014*sin(x*3.0),0.76,0.92)); // emerald secondary to gold
+                if(uPalette<4.5) return hsv2rgb(vec3(0.625+0.025*sin(x*3.0),0.72,0.98)); // electric blue/lavender
+                return hsv2rgb(vec3(fract(x*0.31+0.40),0.78,0.98));
             }
 
             vec3 palette(float x,float species,float family){
@@ -953,61 +1095,59 @@ private class FractalRenderer(
                 float detail=0.5+0.5*sin(x*6.28318+species*1.7+family*0.9+uMood*0.4);
                 vec3 mainColor=moodPrimary(x+species*0.07+family*0.03);
                 vec3 accentColor=moodAccent(x+family*0.11);
-                float accentMask=smoothstep(0.82,0.985,detail)*0.24;
+                float accentMask=smoothstep(0.82,0.985,detail)*(uPalette>4.5?0.34:0.22);
                 return mix(mainColor,accentColor,accentMask);
             }
 
-            // Four lightweight 2D signatures per mood. These are analytic line
-            // fields over the existing plane: no geometry, depth buffer or raymarch.
+            // Four stable 2D signature variations for each of the six moods.
+            // Variant changes only at a realm boundary, never randomly per frame.
             float moodPattern(vec2 p,float time,int mood,int variant){
-                float r=max(length(p),0.0001);
-                float a=atan(p.y,p.x);
-                float q=0.0;
-                if(mood==0){ // Cosmic Blue: stellar / orbital / branching / wave structures
+                float r=max(length(p),0.0001),a=atan(p.y,p.x),q=0.0;
+                if(mood==0){ // Cosmic Blue: starbursts, orbital lace, branching waves
                     if(variant==0) q=exp(-abs(sin(a*7.0+r*3.8-time*0.12))*22.0)*exp(-r*0.30);
                     else if(variant==1) q=exp(-abs(sin(a*11.0+sin(r*5.0-time*0.10)*1.8))*25.0)*exp(-r*0.22);
                     else if(variant==2) q=exp(-abs(sin(log(r+0.18)*8.0-a*2.0+time*0.08))*24.0)*exp(-r*0.18);
                     else q=exp(-abs(sin(p.x*5.5+sin(p.y*3.0+time*0.08))*sin(p.y*5.0-p.x*1.8))*30.0)*exp(-r*0.12);
-                } else if(mood==1){ // Aurora Teal: flowing tides / mirrored mandalas / coral
+                } else if(mood==1){ // Aurora Teal: tidal lace, mirrored coral, flowing ribbons
                     if(variant==0) q=exp(-abs(sin(r*8.0+sin(a*3.0+time*0.10)*0.9))*24.0)*exp(-r*0.12);
                     else if(variant==1) q=exp(-abs(sin(a*8.0+sin(a*4.0+time*0.08)*2.0+r*2.0))*24.0)*exp(-r*0.20);
                     else if(variant==2) q=exp(-abs(sin(p.x*4.0+sin(p.y*3.0+time*0.07))*18.0))*exp(-abs(sin(p.y*5.0+time*0.06))*8.0);
                     else q=exp(-abs(sin(a*5.0+sin(r*4.0-time*0.09)*3.0))*23.0)*exp(-r*0.16);
-                } else if(mood==2){ // Solar Ember: flame curls / crystalline rays / circles
+                } else if(mood==2){ // Solar Ember: flame curls, phoenix rays, molten rings
                     if(variant==0) q=exp(-abs(sin(a*4.0-r*4.2+sin(r*2.0-time*0.1)))*22.0)*exp(-r*0.18);
                     else if(variant==1) q=exp(-abs(sin(a*6.0+sin(a*3.0)*0.7+r*3.0))*25.0)*exp(-r*0.22);
                     else if(variant==2) q=exp(-abs(sin(r*10.0+sin(a*5.0)*0.6))*25.0)*exp(-r*0.14);
                     else q=exp(-abs(sin(a*3.0+log(r+0.2)*5.0-time*0.08))*24.0)*exp(-r*0.15);
-                } else { // Emerald Gold: fern veins / branching lattice / crystal cells
+                } else if(mood==3){ // Emerald Gold: golden fern veins, crystal lattices, webbing
                     if(variant==0) q=exp(-abs(sin(a*5.0+sin(a*2.0)*1.5+r*2.5))*24.0)*exp(-r*0.18);
                     else if(variant==1) q=exp(-abs(sin(p.x*4.5+sin(p.y*2.2+time*0.06))*20.0))*exp(-abs(sin(p.y*4.5)*14.0));
                     else if(variant==2) q=exp(-abs(sin(a*6.0+r*3.5))*25.0)*exp(-abs(sin(r*5.0))*0.15);
                     else q=exp(-abs(sin(a*9.0+sin(r*3.0)*2.0))*24.0)*exp(-r*0.20);
+                } else if(mood==4){ // Violet Nebula: quartic petals, recursive nebula, fractal lace
+                    if(variant==0) q=exp(-abs(sin(a*8.0+r*2.8+sin(a*4.0)*0.8-time*0.06))*25.0)*exp(-r*0.17);
+                    else if(variant==1) q=exp(-abs(sin(a*4.0-r*5.0+sin(r*2.0+time*0.05)))*24.0)*exp(-r*0.14);
+                    else if(variant==2) q=exp(-abs(sin(log(r+0.16)*9.0+a*3.0))*25.0)*exp(-r*0.18);
+                    else q=exp(-abs(sin(p.x*5.0+sin(p.y*4.0+time*0.05))*sin(p.y*4.0-p.x*3.0))*28.0)*exp(-r*0.12);
+                } else { // Prismatic Infinity: spectrum rosettes, folded grids, kaleidoscopic waves
+                    if(variant==0) q=exp(-abs(sin(a*12.0+sin(r*4.0-time*0.07)*2.0))*25.0)*exp(-r*0.16);
+                    else if(variant==1) q=exp(-abs(sin(p.x*4.2+sin(p.y*3.1+time*0.06))*sin(p.y*4.7-p.x*2.2))*27.0)*exp(-r*0.10);
+                    else if(variant==2) q=exp(-abs(sin(a*5.0+log(r+0.18)*7.0+time*0.05))*24.0)*exp(-r*0.16);
+                    else q=exp(-abs(sin(r*9.0+sin(a*7.0+time*0.06)*1.3))*23.0)*exp(-r*0.15);
                 }
                 return clamp(q,0.0,1.0);
             }
 
-            // Signature touch blooms are independent of the background fractal.
-            // Each palette receives a different 2D motif, with a short soft fade.
+            // Independent mood-specific touch blooms; each grows and fades without
+            // modifying the background plane, realm seed or camera itinerary.
             float moodTouchPattern(vec2 delta,float age,int mood,float phase){
-                float r=max(length(delta),0.0001);
-                float a=atan(delta.y,delta.x);
-                float growth=smoothstep(0.02,0.22,age);
-                float fade=1.0-smoothstep(2.8,5.2,age);
-                float motif=0.0;
-                if(mood==0){
-                    float spokes=abs(sin(a*9.0+phase+age*0.55));
-                    motif=exp(-abs(spokes-r*2.6)*15.0)*exp(-abs(r-(0.10+age*0.11))*5.0);
-                } else if(mood==1){
-                    float petals=abs(sin(a*6.0+sin(r*7.0-age)*1.4+phase));
-                    motif=exp(-abs(petals-r*1.7)*17.0)*exp(-abs(r-(0.08+age*0.085))*4.0);
-                } else if(mood==2){
-                    float curl=abs(sin(a*3.0-r*5.0+age*1.5+phase));
-                    motif=exp(-abs(curl-r*1.6)*17.0)*exp(-r*0.55);
-                } else {
-                    float branch=abs(sin(a*5.0+sin(a*2.0)*1.2+phase));
-                    motif=exp(-abs(branch-r*2.1)*18.0)*exp(-abs(r-(0.09+age*0.075))*3.5);
-                }
+                float r=max(length(delta),0.0001),a=atan(delta.y,delta.x);
+                float growth=smoothstep(0.02,0.22,age),fade=1.0-smoothstep(2.8,5.2,age),motif=0.0;
+                if(mood==0){float spokes=abs(sin(a*9.0+phase+age*0.55));motif=exp(-abs(spokes-r*2.6)*15.0)*exp(-abs(r-(0.10+age*0.11))*5.0);}
+                else if(mood==1){float petals=abs(sin(a*6.0+sin(r*7.0-age)*1.4+phase));motif=exp(-abs(petals-r*1.7)*17.0)*exp(-abs(r-(0.08+age*0.085))*4.0);}
+                else if(mood==2){float curl=abs(sin(a*3.0-r*5.0+age*1.5+phase));motif=exp(-abs(curl-r*1.6)*17.0)*exp(-r*0.55);}
+                else if(mood==3){float branch=abs(sin(a*5.0+sin(a*2.0)*1.2+phase));motif=exp(-abs(branch-r*2.1)*18.0)*exp(-abs(r-(0.09+age*0.075))*3.5);}
+                else if(mood==4){float petals=abs(sin(a*8.0+sin(r*5.0+phase)*1.3+age*0.7));motif=exp(-abs(petals-r*2.3)*18.0)*exp(-abs(r-(0.08+age*0.09))*3.7);}
+                else {float prism=abs(sin(a*11.0+sin(a*3.0+phase)*1.1+r*2.8-age*0.5));motif=exp(-abs(prism-r*2.0)*18.0)*exp(-abs(r-(0.10+age*0.08))*3.4);}
                 return motif*growth*fade;
             }
 
@@ -1044,8 +1184,8 @@ private class FractalRenderer(
                     sculptRadial*sculptWave*0.045;
                 lrScreenUv += sculptOffset*sculptFalloff*clamp(uTouchStrength,0.0,1.0);
 
-                // A deliberately bounded camera itinerary. It never intersects a 3D
-                // distance fractalSample: the composition is a 2D world plane with 2.5D relief.
+                // A deliberately bounded 2D exploration itinerary. It transforms only the screen-space plane;
+                // the composition contains no 3D geometry, depth buffer or perspective camera.
                 // Distant reveal -> controlled approach -> hold -> turn -> distant departure.
                 float approach=smoothstep(0.00,0.34,lrPhaseLeg);
                 float retreat=smoothstep(0.72,1.00,lrPhaseLeg);
@@ -1081,52 +1221,38 @@ private class FractalRenderer(
                 plane=rot2(plane,(mids*0.30+beat*0.045)*sin(phase+length(plane)*2.0));
                 plane += vec2(sin(plane.y*18.0+phase),cos(plane.x*17.0-phase))*highs*0.022;
 
-                // Layered 2.5D depth: offset copies form a parallax halo behind the main surface.
-                vec2 backPoint=plane*0.83+vec2(0.075,-0.045);
-                vec3 backSample=fractalField(backPoint*(1.0+realmSeed*0.18),family,phase+0.7);
+                // Pure 2D fractal sampling: one complex-plane iteration field per pixel.
+                // No parallax copy, depth buffer, 3D normal, perspective or raymarch.
                 vec3 fractalSample=fractalField(plane,family,phase);
                 float orbitRidge=exp(-fractalSample.y*(8.0+highs*5.5));
                 float escapeEdge=1.0-smoothstep(0.04,0.19,fractalSample.x);
                 float interior=fractalSample.z;
                 float filaments=exp(-abs(sin(atan(plane.y,plane.x)*7.0+fractalSample.x*44.0+phase))*18.0);
-                float relief=clamp(orbitRidge*0.68+escapeEdge*0.28+filaments*0.12,0.0,1.0);
-                float backRelief=exp(-backSample.y*9.0)*(1.0-smoothstep(0.03,0.22,backSample.x));
-
-                // Derivative-based fake normals create raised edges and recessed channels
-                // without extra fractal iterations or a 3D raymarch.
-                float dx=dFdx(relief),dy=dFdy(relief);
-                vec3 normal=normalize(vec3(-dx*2.8,-dy*2.8,1.0));
-                vec3 lightDir=normalize(vec3(-0.48,0.62,0.62));
-                float diffuse=0.30+0.70*max(dot(normal,lightDir),0.0);
-                float rim=pow(1.0-max(normal.z,0.0),1.6);
-                float specular=pow(max(dot(reflect(-lightDir,normal),vec3(0.0,0.0,1.0)),0.0),14.0);
+                float surfaceMask=max(interior*0.72,escapeEdge*0.88);
+                float contourGradient=clamp((abs(dFdx(orbitRidge))+abs(dFdy(orbitRidge)))*3.0,0.0,1.0);
 
                 vec3 sky=vec3(0.003,0.006,0.018);
-                float nebula=exp(-dot(lrScreenUv+vec2(0.13*sin(t*0.018),0.1*cos(t*0.014)),lrScreenUv+vec2(0.13*sin(t*0.018),0.1*cos(t*0.014)))*2.1);
+                vec2 nebulaPoint=lrScreenUv+vec2(0.13*sin(t*0.018),0.1*cos(t*0.014));
+                float nebula=exp(-dot(nebulaPoint,nebulaPoint)*2.1);
                 sky+=palette(phase*0.12,float(species),float(family))*nebula*0.10;
-                // No continuously animated white star-speckle overlay: keep the realm clean
-                // so touch-created mini-fractals are the only secondary fractal blooms.
+                // The only atmospheric grain is the stable mathematical field itself;
+                // no noisy white star overlay competes with the touch-created blooms.
 
                 vec3 baseColor=palette(fractalSample.x*3.2+fractalSample.y*0.34+phase*0.08,float(species),float(family));
                 vec3 deepColor=palette(fractalSample.y*0.7+phase+0.3,float(species)+1.0,float(family)+1.0);
                 vec3 lrEdgeColor=palette(fractalSample.x*5.0+fractalSample.y*0.8+phase*0.2,float(species)+2.0,float(family)+2.0);
-                float surfaceMask=max(interior*0.72,escapeEdge*0.88);
-                float layeredHalo=backRelief*(1.0-smoothstep(0.02,0.25,backSample.x));
                 vec3 col=sky;
-                col+=deepColor*layeredHalo*0.15;
-                col=mix(col,baseColor*(0.24+diffuse*0.84),surfaceMask);
-                col+=lrEdgeColor*orbitRidge*(0.16+diffuse*0.18);
-                col+=lrEdgeColor*rim*0.18+vec3(1.0,0.82,0.65)*specular*0.22;
-                col+=deepColor*filaments*(0.035+highs*0.07);
+                col=mix(col,baseColor*(0.46+surfaceMask*0.34),surfaceMask);
+                col+=deepColor*orbitRidge*(0.10+highs*0.045);
+                col+=lrEdgeColor*contourGradient*(0.13+highs*0.06);
+                col+=lrEdgeColor*filaments*(0.035+highs*0.07);
+                float innerContour=exp(-abs(fractalSample.y-0.11)*22.0)*surfaceMask;
+                col*=1.0-innerContour*0.12;
 
-                // Delicate ambient shadow beneath the raised fractal layers.
-                float shadow=exp(-abs(fractalSample.y-0.11)*22.0)*surfaceMask;
-                col*=1.0-shadow*0.16;
-
-                // Distinct mood signature: four 2D pattern variations per palette.
+                // Distinct mood signature: four 2D pattern variations for each of six palettes.
                 // The variation advances with the realm cycle while the selected
                 // mood's dominant color remains stable across all four variations.
-                int moodId=int(clamp(floor(uPalette+0.5),0.0,3.0));
+                int moodId=int(clamp(floor(uPalette+0.5),0.0,5.0));
                 int moodVariant=cycle%4;
                 float signature=moodPattern(plane*0.72,t,moodId,moodVariant);
                 vec3 signatureColor=mix(moodPrimary(phase),moodAccent(phase+1.7),0.16);
@@ -1144,7 +1270,7 @@ private class FractalRenderer(
                     float radius=length(delta);
                     float eventKind=floor(s.w+0.5);
                     float touchVariant=worldHash(s.x*173.1+s.y*91.7+(uTime-age)*13.37+float(i)*7.91);
-                    int touchFamily=(family+int(floor(touchVariant*7.0)))%7;
+                    int touchFamily=(family+1+int(floor(touchVariant*66.0)))%67;
                     float touchPhase=phase+touchVariant*6.28318;
                     float ringRadius=0.10+age*0.075;
                     float ring=exp(-abs(radius-ringRadius)*42.0)*fade;

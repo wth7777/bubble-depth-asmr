@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.weight
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
@@ -32,6 +33,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.drawCircle
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.text.font.FontWeight
@@ -49,22 +51,18 @@ private fun Modifier.luminousTopCenterIllumination(tint: Color, enabled: Boolean
     drawBehind {
         if (enabled) {
             val radius = size.width * 0.34f
-            val centerX = size.width * 0.5f
-            val centerY = 0f
-            val diameter = (radius * 2).roundToInt()
-            // Draw a radial gradient circle using drawRect with radial gradient brush
-            drawRect(
+            drawCircle(
                 brush = Brush.radialGradient(
                     colors = listOf(
                         tint.copy(alpha = 0.27f),
                         tint.copy(alpha = 0.10f),
                         Color.Transparent
                     ),
-                    center = Offset(centerX, centerY),
+                    center = Offset(size.width * 0.5f, 0f),
                     radius = radius
                 ),
-                topLeft = Offset(centerX - radius, centerY - radius),
-                size = androidx.compose.ui.geometry.Size((radius * 2).toFloat(), (radius * 2).toFloat())
+                radius = radius,
+                center = Offset(size.width * 0.5f, 0f)
             )
         }
     }
@@ -87,7 +85,6 @@ fun LuminousRealmControlPanel(
     onSensitivityPreview: (Float, Boolean) -> Unit = { _, _ -> }
 ) {
     val gain = audioSensitivity.coerceIn(0.25f, 2.50f)
-    // Match Bubble Drift: preview only during an actual drag, never on a track tap.
     val sensitivityInteraction = remember { MutableInteractionSource() }
     val sensitivityDragging by sensitivityInteraction.collectIsDraggedAsState()
     LaunchedEffect(sensitivityDragging, gain) {
@@ -101,7 +98,9 @@ fun LuminousRealmControlPanel(
         Triple("Cosmic Blue", Color(0xFF79A9F5), 0),
         Triple("Aurora Teal", Color(0xFF78D3C6), 1),
         Triple("Solar Ember", Color(0xFFE89B70), 2),
-        Triple("Emerald Gold", Color(0xFFC8C77A), 3)
+        Triple("Emerald Gold", Color(0xFFE6C66F), 3),
+        Triple("Violet Nebula", Color(0xFFB79AFF), 4),
+        Triple("Prismatic Infinity", Color(0xFFF1A7D8), 5)
     )
 
     Column(
@@ -162,30 +161,21 @@ fun LuminousRealmControlPanel(
             fontWeight = FontWeight.SemiBold,
             letterSpacing = 1.sp
         )
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            palettes.take(2).forEach { (name, tint, index) ->
-                LuminousPaletteButton(
-                    label = name,
-                    tint = tint,
-                    selected = colorScheme == index,
-                    modifier = Modifier.weight(1f)
-                ) {
-                    onUiClick()
-                    onColorSchemeChange(index)
+        for (rowStart in palettes.indices step 2) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                for (index in rowStart until minOf(rowStart + 2, palettes.size)) {
+                    val (name, tint, paletteIndex) = palettes[index]
+                    LuminousPaletteButton(
+                        label = name,
+                        tint = tint,
+                        selected = colorScheme == paletteIndex,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        onUiClick()
+                        onColorSchemeChange(paletteIndex)
+                    }
                 }
-            }
-        }
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            palettes.drop(2).forEach { (name, tint, index) ->
-                LuminousPaletteButton(
-                    label = name,
-                    tint = tint,
-                    selected = colorScheme == index,
-                    modifier = Modifier.weight(1f)
-                ) {
-                    onUiClick()
-                    onColorSchemeChange(index)
-                }
+                if (rowStart + 1 >= palettes.size) Spacer(Modifier.weight(1f))
             }
         }
 
@@ -204,13 +194,7 @@ fun LuminousRealmControlPanel(
                 modifier = Modifier.weight(1.25f)
             ) {
                 onUiClick()
-                if (reactToOtherApps) {
-                    // Explicitly stop capture; changing the label/state alone is not enough.
-                    onStopExternalMusic()
-                    onReactToOtherAppsChange(false)
-                } else {
-                    onReactToOtherAppsChange(true)
-                }
+                onReactToOtherAppsChange(!reactToOtherApps)
             }
             LuminousActionButton(
                 label = "STOP AUDIO",
