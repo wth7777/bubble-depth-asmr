@@ -1153,7 +1153,7 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
 
             void main(){
                 float t=uTime;
-                float leg=43.0;
+                float leg=25.0;
                 float cycleF=floor(t/leg);
                 int cycle=int(cycleF);
                 float lrPhaseLeg=fract(t/leg);

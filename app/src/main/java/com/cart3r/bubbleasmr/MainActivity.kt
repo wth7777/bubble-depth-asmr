@@ -345,13 +345,11 @@ private fun StillwaterApp(audio: AsmrAudioEngine, prefs: android.content.SharedP
                     onRelease = { view ->
                         view.dispose()
                         fractalDriftView = null
-                        onStopExternalMusic()
                     }
                 )
                 Box(Modifier.fillMaxWidth().padding(16.dp), contentAlignment = Alignment.TopStart) {
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         GlassButton("‹  MENU") {
-                            onStopExternalMusic()
                             playing = false
                         }
                     }
