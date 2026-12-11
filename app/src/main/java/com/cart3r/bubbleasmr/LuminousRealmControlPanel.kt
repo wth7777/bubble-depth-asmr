@@ -199,16 +199,6 @@ fun LuminousRealmControlPanel(
                 onUiClick()
                 onReactToOtherAppsChange(!reactToOtherApps)
             }
-            LuminousActionButton(
-                label = "STOP AUDIO",
-                tint = Color(0xFF91A8B5),
-                selected = false,
-                modifier = Modifier.weight(0.75f)
-            ) {
-                onUiClick()
-                onStopExternalMusic()
-                onReactToOtherAppsChange(false)
-            }
         }
     }
 }
