@@ -34,18 +34,35 @@ object FractalAudioBus {
 
     data class Snapshot(val bass: Float, val mids: Float, val highs: Float, val overall: Float)
 
-    /** External capture is exclusive: session-0 output mix must not mask captured music. */
+    /**
+     * External capture takes priority over the app output-mix analyzer,
+     * but must never disable or clear the dedicated MediaPlayer analyzer.
+     */
     fun setExternalCaptureActive(value: Boolean) {
         externalCaptureActive = value
-        if (value) { outputMixBass=0f; outputMixMids=0f; outputMixHighs=0f; mediaBass=0f; mediaMids=0f; mediaHighs=0f }
-        else { externalBass=0f; externalMids=0f; externalHighs=0f }
+        if (value) {
+            outputMixBass = 0f
+            outputMixMids = 0f
+            outputMixHighs = 0f
+        } else {
+            externalBass = 0f
+            externalMids = 0f
+            externalHighs = 0f
+        }
     }
 
     fun setEnabled(value: Boolean) {
+        // This is the shared renderer/legacy-output gate, not the MediaPlayer gate.
+        // MediaPlayer Visualizers own their lifecycle and must survive External Audio OFF.
         enabled = value
-        FractalMediaPlayerAnalyzer.setEnabled(value)
         FractalOutputMixAnalyzer.setEnabled(value)
-        if (!value) { externalCaptureActive = false; clear() }
+        if (!value) {
+            externalCaptureActive = false
+            internalBass = 0f; internalMids = 0f; internalHighs = 0f
+            outputMixBass = 0f; outputMixMids = 0f; outputMixHighs = 0f
+            externalBass = 0f; externalMids = 0f; externalHighs = 0f
+            // Intentionally preserve the independent MediaPlayer bands.
+        }
     }
 
     /** Generated/procedural internal AudioTrack analysis. */
@@ -58,7 +75,7 @@ object FractalAudioBus {
 
     /** Dedicated FFT channel for Stillwater's built-in MediaPlayer tracks. */
     fun publishMediaPlayer(bass: Float, mids: Float, highs: Float) {
-        if (!enabled || externalCaptureActive) return
+        // Always accept internal MediaPlayer readings, including during external capture.
         mediaBass = smooth(mediaBass, bass.coerceIn(0f, 1f), 0.28f)
         mediaMids = smooth(mediaMids, mids.coerceIn(0f, 1f), 0.22f)
         mediaHighs = smooth(mediaHighs, highs.coerceIn(0f, 1f), 0.30f)
@@ -134,17 +151,38 @@ object FractalAudioBus {
     }
 
     fun snapshot(): Snapshot {
-        if (!enabled) return Snapshot(0f, 0f, 0f, 0f)
-        val bass: Float
-        val mids: Float
-        val highs: Float
-        if (externalCaptureActive) {
-            bass = externalBass; mids = externalMids; highs = externalHighs
-        } else {
-            bass = combine(combine(internalBass, mediaBass), outputMixBass)
-            mids = combine(combine(internalMids, mediaMids), outputMixMids)
-            highs = combine(combine(internalHighs, mediaHighs), outputMixHighs)
-        }
+        // Internal MediaPlayer audio remains active independently of the renderer gate.
+        // External capture is combined with internal audio, not substituted for it.
+        // The app output-mix analyzer is suppressed during external capture to avoid
+        // duplicating the app's own playback in the external-priority mode.
+        val useInternal = enabled
+        val useOutputMix = enabled && !externalCaptureActive
+        val useExternal = enabled && externalCaptureActive
+
+        val bass = combine(
+            combine(
+                combine(if (useInternal) internalBass else 0f, mediaBass),
+                if (useOutputMix) outputMixBass else 0f
+            ),
+            if (useExternal) externalBass else 0f
+        )
+
+        val mids = combine(
+            combine(
+                combine(if (useInternal) internalMids else 0f, mediaMids),
+                if (useOutputMix) outputMixMids else 0f
+            ),
+            if (useExternal) externalMids else 0f
+        )
+
+        val highs = combine(
+            combine(
+                combine(if (useInternal) internalHighs else 0f, mediaHighs),
+                if (useOutputMix) outputMixHighs else 0f
+            ),
+            if (useExternal) externalHighs else 0f
+        )
+
         return Snapshot(bass, mids, highs, max(bass, max(mids, highs)))
     }
 
