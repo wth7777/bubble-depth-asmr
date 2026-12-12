@@ -21,7 +21,7 @@ class LuminousMedia3TrackPlayer(
     private val trackId: String,
     rawResourceId: Int,
     private val bus: LuminousAudioBus,
-    spectrumBus: LuminousSpectrumBus = LuminousSpectrumBus
+    private val spectrumBus: LuminousSpectrumBus = LuminousSpectrumBus
 ) {
     private var trackGain = 1f
     private val processor = LuminousPcmAudioProcessor(trackId, bus, spectrumBus) { trackGain }
@@ -34,7 +34,6 @@ class LuminousMedia3TrackPlayer(
             // Keep the sink on PCM16 because the analyzer consumes PCM16. The sink
             // converts decoder float/high-resolution PCM before invoking our processor.
             .setEnableFloatOutput(false)
-            .setEnableAudioOutputPlaybackParameters(enableAudioOutputPlaybackParams)
             .setAudioProcessors(arrayOf<AudioProcessor>(processor))
             .build()
     }
