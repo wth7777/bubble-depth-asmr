@@ -726,7 +726,7 @@ class AsmrAudioEngine(context: Context) {
             // Publish healing frequencies as PCM16 for dedicated analysis
             val healingPcm = ByteArray(healingBuffer.size * 2)
             for (i in healingBuffer.indices) {
-                val sample = (healingBuffer[i] * 32767f).coerceIn(-32768f, 32767f).toShort()
+                val sample = (healingBuffer[i] * 32767f).coerceIn(-32768f, 32767f).toInt().toShort()
                 healingPcm[i * 2] = (sample.toInt() and 0xFF).toByte()
                 healingPcm[i * 2 + 1] = (sample.toInt() ushr 8).toByte()
             }
@@ -735,7 +735,7 @@ class AsmrAudioEngine(context: Context) {
             // Publish full procedural mix as PCM16 for analysis
             val proceduralPcm = ByteArray(buffer.size * 2)
             for (i in buffer.indices) {
-                val sample = (buffer[i] * 32767f).coerceIn(-32768f, 32767f).toShort()
+                val sample = (buffer[i] * 32767f).coerceIn(-32768f, 32767f).toInt().toShort()
                 proceduralPcm[i * 2] = (sample.toInt() and 0xFF).toByte()
                 proceduralPcm[i * 2 + 1] = (sample.toInt() ushr 8).toByte()
             }

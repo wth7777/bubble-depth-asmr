@@ -33,7 +33,6 @@ class LuminousMedia3TrackPlayer(
             // Keep the sink on PCM16 because the analyzer consumes PCM16. The sink
             // converts decoder float/high-resolution PCM before invoking our processor.
             .setEnableFloatOutput(false)
-            .setEnableAudioOutputPlaybackParameters(enableAudioOutputPlaybackParams)
             .setAudioProcessors(arrayOf<AudioProcessor>(processor))
             .build()
     }
