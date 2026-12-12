@@ -87,11 +87,11 @@ fun LuminousRealmControlPanel(
     onUiClick: () -> Unit = {},
     onSensitivityPreview: (Float, Boolean) -> Unit = { _, _ -> }
 ) {
-    val gain = audioSensitivity.coerceIn(0.25f, 2.50f)
+    val gain = audioSensitivity.coerceIn(0.12f, 6.00f)
     val sensitivityInteraction = remember { MutableInteractionSource() }
     val sensitivityDragging by sensitivityInteraction.collectIsDraggedAsState()
     LaunchedEffect(sensitivityDragging, gain) {
-        val previewLevel = ((gain - 0.25f) / (2.50f - 0.25f)).coerceIn(0f, 1f)
+        val previewLevel = ((gain - 0.12f) / (6.00f - 0.12f)).coerceIn(0f, 1f)
         onSensitivityPreview(if (sensitivityDragging) previewLevel else 0f, sensitivityDragging)
     }
     DisposableEffect(Unit) {
@@ -139,8 +139,8 @@ fun LuminousRealmControlPanel(
             }
             Slider(
                 value = gain,
-                onValueChange = { onAudioSensitivityChange(it.coerceIn(0.25f, 2.50f)) },
-                valueRange = 0.25f..2.50f,
+                onValueChange = { onAudioSensitivityChange(it.coerceIn(0.12f, 6.00f)) },
+                valueRange = 0.12f..6.00f,
                 interactionSource = sensitivityInteraction,
                 colors = SliderDefaults.colors(
                     thumbColor = LrPearl,
@@ -153,7 +153,7 @@ fun LuminousRealmControlPanel(
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                 Text("SUBTLE", color = LrMist.copy(alpha = 0.62f), fontSize = 8.sp, letterSpacing = 0.8.sp)
                 Text("ORIGINAL", color = LrMist.copy(alpha = 0.62f), fontSize = 8.sp, letterSpacing = 0.8.sp)
-                Text("STRONG", color = LrMist.copy(alpha = 0.62f), fontSize = 8.sp, letterSpacing = 0.8.sp)
+                Text("BUMP", color = LrMist.copy(alpha = 0.62f), fontSize = 8.sp, letterSpacing = 0.8.sp)
             }
         }
 

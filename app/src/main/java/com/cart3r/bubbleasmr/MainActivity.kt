@@ -298,7 +298,7 @@ private fun StillwaterApp(audio: AsmrAudioEngine, prefs: android.content.SharedP
         )
     }
     // Sensitivity and palette selections for Luminous Realms fractal drift.
-    // Continuous gain: 0.25x..2.50x; 1.0f preserves the original response.
+    // Continuous gain: 0.12x..6.00x; 1.0f preserves the original response.
     var audioSensitivity by remember { mutableStateOf(prefs.getFloat("luminous_audio_sensitivity", 1.0f)) }
     var mood by remember { mutableStateOf(prefs.getInt("luminous_mood", 0).coerceIn(0, 5)) }
     var reactToOtherApps by remember { mutableStateOf(false) }

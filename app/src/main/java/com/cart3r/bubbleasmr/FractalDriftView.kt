@@ -110,9 +110,9 @@ class FractalDriftView(
     }
 
     fun setAudioReactive(value: Boolean) { renderer?.audioReactive = value }
-    /** Continuous response gain: 0.25x..2.50x; 1.00x preserves the original response. */
+    /** Continuous response gain: 0.12x..6.00x; 1.00x preserves the original response. */
     fun setAudioSensitivity(value: Float) {
-        renderer?.audioSensitivity = value.coerceIn(0.25f, 2.50f)
+        renderer?.audioSensitivity = value.coerceIn(0.12f, 6.00f)
     }
     /** Six persistent palette identities: Blue, Teal, Ember, Emerald Gold, Violet Nebula, Prismatic Infinity. */
     fun setColorScheme(value: Int) { renderer?.colorScheme = value.coerceIn(0, 5) }
@@ -504,7 +504,7 @@ private class FractalRenderer(
         lastAudioSampleNs = nowNs
         // One global sensitivity control scales every band. Low is deliberately
         // restrained so music colors and gently shapes the world without bouncing it.
-        val sensitivity = audioSensitivity.coerceIn(0.25f, 2.50f)
+        val sensitivity = audioSensitivity.coerceIn(0.12f, 6.00f)
         smoothBass = smoothAudioBand(smoothBass, audio.bass * sensitivity, audioDt)
         smoothMids = smoothAudioBand(smoothMids, audio.mids * sensitivity, audioDt)
         smoothHighs = smoothAudioBand(smoothHighs, audio.highs * sensitivity, audioDt)

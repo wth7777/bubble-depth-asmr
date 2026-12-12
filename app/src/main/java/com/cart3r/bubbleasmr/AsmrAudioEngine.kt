@@ -1,6 +1,7 @@
 package com.cart3r.bubbleasmr
 
 import android.media.AudioAttributes
+import android.media.AudioManager
 import android.media.AudioFormat
 import android.media.AudioTrack
 import android.media.MediaPlayer
@@ -18,6 +19,15 @@ import kotlin.math.tanh
 /** Eighteen-layer procedural sound playground with independent gates and stereo binaural output. */
 class AsmrAudioEngine(context: Context) {
     private val appContext = context.applicationContext
+    // All internal OGG MediaPlayers share this private session.
+    // One Visualizer can therefore analyze simultaneous ambience layers and
+    // gapless standby-player handoffs without one effect per player.
+    private val ambientAudioSessionId: Int = runCatching {
+        (appContext.getSystemService(Context.AUDIO_SERVICE) as AudioManager).generateAudioSessionId()
+    }.getOrDefault(0).also { id ->
+        if (id <= 0) Log.w("StillwaterAudio", "Could not allocate shared internal audio session; using player sessions")
+        else Log.i("StillwaterAudio", "SHARED_INTERNAL_AUDIO_SESSION id=$id")
+    }
     private val ambientResourceNames = arrayOf(
         "background_beat", "alien_engine_room", "industrial", "engine_room", "lofi",
         "summer_love", "air_pass"
@@ -127,6 +137,12 @@ class AsmrAudioEngine(context: Context) {
         }
         try {
             player.setAudioAttributes(mediaAttributes)
+            // Must be set before setDataSource/prepareAsync. Both current and
+            // standby players, across all seven OGG layers, join one session.
+            if (ambientAudioSessionId > 0) {
+                runCatching { player.setAudioSessionId(ambientAudioSessionId) }
+                    .onFailure { Log.w("StillwaterAudio", "Shared MediaPlayer session rejected for ${ambientResourceNames[index]}", it) }
+            }
             player.isLooping = false
             val gain = (ambientVolumes[index] * ambientVolume.coerceIn(0f, 1f)).coerceIn(0f, 1f)
             player.setVolume(gain, gain)
@@ -362,6 +378,7 @@ class AsmrAudioEngine(context: Context) {
     private fun renderLoop() {
         val frames = 512
         val buffer = FloatArray(frames * 2)
+        val healingBuffer = FloatArray(frames * 2)
         val healingFrequencies = doubleArrayOf(
             174.0, 285.0, 396.0, 417.0, 528.0,
             639.0, 741.0, 852.0, 963.0, 1074.0,
@@ -401,6 +418,8 @@ class AsmrAudioEngine(context: Context) {
                 val mask = enabledSoundMask
                 var left = 0.0
                 var right = 0.0
+                var healingLeft = 0.0
+                var healingRight = 0.0
 
                 // 13 independent healing frequency channels with independent gates, phases and volumes.
                 val activeHealingMask = healingEnabledMask
@@ -435,6 +454,7 @@ class AsmrAudioEngine(context: Context) {
                     val sample = (fundamental + overtone) * padGain[index] * wobble * breath *
                         healingGates[index] * master * currentHealingVolumes[index]
                     left += sample; right += sample
+                    healingLeft += sample; healingRight += sample
                 }
 
                 // Gidget: two slow zipper-like textured scrapes, up then down.
@@ -699,9 +719,28 @@ class AsmrAudioEngine(context: Context) {
 
                 buffer[i * 2] = tanh(left).toFloat()
                 buffer[i * 2 + 1] = tanh(right).toFloat()
+                healingBuffer[i * 2] = tanh(healingLeft).toFloat()
+                healingBuffer[i * 2 + 1] = tanh(healingRight).toFloat()
                 clock += 1.0 / sampleRate
             }
-            FractalAudioBus.publishInternalPcm(buffer)
+            // Publish healing frequencies as PCM16 for dedicated analysis
+            val healingPcm = ByteArray(healingBuffer.size * 2)
+            for (i in healingBuffer.indices) {
+                val sample = (healingBuffer[i] * 32767f).coerceIn(-32768f, 32767f).toShort()
+                healingPcm[i * 2] = (sample.toInt() and 0xFF).toByte()
+                healingPcm[i * 2 + 1] = (sample.toInt() ushr 8).toByte()
+            }
+            FractalAudioBus.publishHealingPcm16("healing_mix", healingPcm, sampleRate, 2)
+
+            // Publish full procedural mix as PCM16 for analysis
+            val proceduralPcm = ByteArray(buffer.size * 2)
+            for (i in buffer.indices) {
+                val sample = (buffer[i] * 32767f).coerceIn(-32768f, 32767f).toShort()
+                proceduralPcm[i * 2] = (sample.toInt() and 0xFF).toByte()
+                proceduralPcm[i * 2 + 1] = (sample.toInt() ushr 8).toByte()
+            }
+            FractalAudioBus.publishProceduralPcm16("main", proceduralPcm, sampleRate, 2)
+
             if ((track?.write(buffer, 0, buffer.size, AudioTrack.WRITE_BLOCKING) ?: -1) < 0) break
         }
     }
@@ -721,6 +760,7 @@ class AsmrAudioEngine(context: Context) {
         thread = null
         track?.runCatching { pause(); flush(); release() }
         track = null
+        FractalAudioBus.stopAllHealingSounds()
         synchronized(ambientLock) {
             ambientEnabled.indices.forEach { index ->
                 ambientEnabled[index] = false
