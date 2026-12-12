@@ -15,17 +15,18 @@ import java.util.WeakHashMap
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.sqrt
 
-/** FFT analysis of Stillwater-owned MediaPlayer output. No microphone/AudioRecord access. */
+/** FFT analysis of Stillwater-owned MediaPlayer output. This never records microphone input. */
 internal object FractalMediaPlayerAnalyzer {
     private const val TAG = "FractalMediaPlayer"
     private const val CAPTURE_RATE = 20_000
     private const val REPORT_INTERVAL_MS = 2_500L
     private const val ACTIVE_FRESH_MS = 650L
-    private const val RETRY_MS = 700L
+    private const val RETRY_MS = 1_200L
 
     private data class Bands(val bass: Float, val mids: Float, val highs: Float) {
         companion object { val ZERO = Bands(0f, 0f, 0f) }
     }
+
     private data class SessionState(
         val visualizer: Visualizer,
         val player: WeakReference<MediaPlayer>,
@@ -35,6 +36,7 @@ internal object FractalMediaPlayerAnalyzer {
         @Volatile var lastCallbackMs: Long = 0L,
         @Volatile var bands: Bands = Bands.ZERO
     )
+
     private data class Pending(val context: Context, val label: String)
 
     private val lock = Any()
@@ -46,30 +48,29 @@ internal object FractalMediaPlayerAnalyzer {
     private val retryTask = object : Runnable {
         override fun run() {
             retryScheduled = false
-            val waiting = synchronized(pending) { pending.entries.map { Triple(it.key, it.value.context, it.value.label) } }
+            val waiting = synchronized(pending) {
+                pending.entries.map { Triple(it.key, it.value.context, it.value.label) }
+            }
             waiting.forEach { (player, context, label) -> attach(context, player, label) }
             if (pending.isNotEmpty()) scheduleRetry()
         }
     }
 
-    /** Call from MediaPlayer.OnPreparedListener. Context is used only for permission checks. */
+    /** Attach after MediaPlayer is prepared. Failed attempts remain queued and are retried. */
     fun attach(context: Context, player: MediaPlayer, label: String = "ambient") {
         val app = context.applicationContext
         if (app.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
-            pending[player] = Pending(app, label)
-            Log.i(TAG, "WAITING_PERMISSION label=$label")
-            scheduleRetry()
+            queueRetry(player, app, label, "WAITING_PERMISSION")
             return
         }
+
         val sessionId = runCatching { player.audioSessionId }.getOrDefault(0)
         if (sessionId <= 0) {
-            pending[player] = Pending(app, label)
-            Log.w(TAG, "WAITING_SESSION label=$label session=$sessionId")
-            scheduleRetry()
+            queueRetry(player, app, label, "WAITING_SESSION session=$sessionId")
             return
         }
-        pending.remove(player)
         if (sessions.containsKey(sessionId)) {
+            pending.remove(player)
             Log.d(TAG, "ALREADY_ATTACHED label=$label session=$sessionId")
             return
         }
@@ -81,13 +82,14 @@ internal object FractalMediaPlayerAnalyzer {
             visualizer.captureSize = minOf(range[1], maxOf(range[0], 1024))
             runCatching { visualizer.setScalingMode(Visualizer.SCALING_MODE_NORMALIZED) }
             val state = SessionState(visualizer, WeakReference(player), label)
+
             visualizer.setDataCaptureListener(object : Visualizer.OnDataCaptureListener {
                 override fun onWaveFormDataCapture(v: Visualizer?, waveform: ByteArray?, samplingRate: Int) = Unit
+
                 override fun onFftDataCapture(v: Visualizer?, fft: ByteArray?, samplingRate: Int) {
                     if (fft == null || fft.size < 8) return
                     val current = sessions[sessionId] ?: return
                     val owner = current.player.get()
-                    // A prepared successor is deliberately silent until promoted and started.
                     val playing = owner != null && runCatching { owner.isPlaying }.getOrDefault(false)
                     val now = SystemClock.elapsedRealtime()
                     current.callbacks++
@@ -100,18 +102,35 @@ internal object FractalMediaPlayerAnalyzer {
                     }
                 }
             }, minOf(CAPTURE_RATE, Visualizer.getMaxCaptureRate()), false, true)
+
+            // Enable before publishing the session. If enable throws, no dead session is
+            // left in the map to block all subsequent retries (the previous failure mode).
+            visualizer.enabled = true
             val previous = sessions.putIfAbsent(sessionId, state)
             if (previous != null) {
+                runCatching { visualizer.enabled = false }
                 runCatching { visualizer.release() }
+                pending.remove(player)
                 Log.w(TAG, "SESSION_COLLISION label=$label session=$sessionId; kept existing session")
                 return
             }
-            visualizer.enabled = true
+
+            pending.remove(player)
             Log.i(TAG, "ATTACHED label=$label session=$sessionId enabled=true")
         } catch (t: Throwable) {
-            Log.e(TAG, "ATTACH_FAILED label=$label session=$sessionId ${t.javaClass.simpleName}:${t.message}", t)
+            // Do not strand a failed player. Keep retrying while it remains owned by
+            // AsmrAudioEngine; permission or transient Visualizer failures can recover.
+            if (sessionId > 0) sessions.remove(sessionId)
+            runCatching { visualizer?.enabled = false }
             runCatching { visualizer?.release() }
+            queueRetry(player, app, label, "ATTACH_RETRY session=$sessionId ${t.javaClass.simpleName}:${t.message}")
         }
+    }
+
+    private fun queueRetry(player: MediaPlayer, context: Context, label: String, reason: String) {
+        val firstWait = pending.put(player, Pending(context.applicationContext, label)) == null
+        if (firstWait) Log.w(TAG, "$reason label=$label; retrying")
+        scheduleRetry()
     }
 
     fun detach(player: MediaPlayer?) {
@@ -127,14 +146,10 @@ internal object FractalMediaPlayerAnalyzer {
         }
     }
 
-    /**
-     * Compatibility shim for older callers. Internal MediaPlayer analysis has its
-     * own player lifecycle and must never be gated by the External Audio switch.
-     * Sessions are enabled on attach and released only by detach(player).
-     */
+    /** Compatibility shim. External Audio never owns or gates internal MediaPlayer analysis. */
     @Deprecated("Internal ambience analysis is independent of external playback capture")
     fun setEnabled(value: Boolean) {
-        Log.i(TAG, "IGNORED_LEGACY_ENABLE_REQUEST=$value; internal MediaPlayer analysis remains active")
+        Log.i(TAG, "IGNORED_LEGACY_ENABLE_REQUEST=$value; internal analysis owns its player lifecycle")
         val waiting = synchronized(pending) {
             pending.entries.map { Triple(it.key, it.value.context, it.value.label) }
         }
