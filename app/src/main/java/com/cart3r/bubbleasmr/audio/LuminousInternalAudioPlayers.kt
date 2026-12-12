@@ -6,10 +6,11 @@ import android.content.Context
 class LuminousInternalAudioPlayers(
     context: Context,
     bus: LuminousAudioBus,
-    rawTracks: Map<String, Int>
+    rawTracks: Map<String, Int>,
+    spectrumBus: LuminousSpectrumBus = LuminousSpectrumBus
 ) {
     private val tracks = rawTracks.mapValues { (id, resourceId) ->
-        LuminousMedia3TrackPlayer(context.applicationContext, id, resourceId, bus)
+        LuminousMedia3TrackPlayer(context.applicationContext, id, resourceId, bus, spectrumBus)
     }
 
     fun setEnabled(trackId: String, enabled: Boolean) {

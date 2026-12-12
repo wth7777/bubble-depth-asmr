@@ -12,6 +12,7 @@ import java.nio.ByteOrder
 class LuminousPcmAudioProcessor(
     private val trackId: String,
     private val bus: LuminousAudioBus,
+    private val spectrumBus: LuminousSpectrumBus = LuminousSpectrumBus,
     private val gainProvider: () -> Float = { 1f }
 ) : BaseAudioProcessor() {
     private var analyzer: PcmBandAnalyzer? = null
@@ -19,9 +20,10 @@ class LuminousPcmAudioProcessor(
         if (inputAudioFormat.encoding != C.ENCODING_PCM_16BIT) {
             throw AudioProcessor.UnhandledAudioFormatException(inputAudioFormat)
         }
-        analyzer = PcmBandAnalyzer(inputAudioFormat.sampleRate, inputAudioFormat.channelCount) {
-            bus.publishInternal(trackId, it, gainProvider())
-        }
+        analyzer = PcmBandAnalyzer(
+            inputAudioFormat.sampleRate, inputAudioFormat.channelCount,
+            onSpectrumFrame = { spectrumBus.publishInternal(trackId, it, gainProvider()) }
+        ) { bus.publishInternal(trackId, it, gainProvider()) }
         return inputAudioFormat
     }
 
@@ -39,5 +41,6 @@ class LuminousPcmAudioProcessor(
     override fun onReset() {
         analyzer = null
         bus.removeInternal(trackId)
+        spectrumBus.removeInternal(trackId)
     }
 }

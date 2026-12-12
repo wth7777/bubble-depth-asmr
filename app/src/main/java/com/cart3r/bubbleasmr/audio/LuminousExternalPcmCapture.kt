@@ -18,6 +18,7 @@ import kotlin.concurrent.thread
 class LuminousExternalPcmCapture(
     private val projection: MediaProjection,
     private val bus: LuminousAudioBus,
+    private val spectrumBus: LuminousSpectrumBus = LuminousSpectrumBus,
     private val sampleRate: Int = 48_000,
     private val channels: Int = 2
 ) {
@@ -53,7 +54,12 @@ class LuminousExternalPcmCapture(
             projection.registerCallback(projectionCallback, callbackHandler)
             callbackRegistered = true
             bus.setExternalActive(true)
-            val analyzer = PcmBandAnalyzer(sampleRate, channels, onFrame = bus::publishExternal)
+            spectrumBus.setExternalActive(true)
+            val analyzer = PcmBandAnalyzer(
+                sampleRate, channels,
+                onSpectrumFrame = spectrumBus::publishExternal,
+                onFrame = bus::publishExternal
+            )
             record.startRecording()
             worker = thread(name = "LuminousExternalPcm", isDaemon = true) {
                 val buffer = ShortArray(2048 * channels)
@@ -85,5 +91,6 @@ class LuminousExternalPcmCapture(
             runCatching { projection.unregisterCallback(projectionCallback) }
         }
         bus.setExternalActive(false)
+        spectrumBus.setExternalActive(false)
     }
 }

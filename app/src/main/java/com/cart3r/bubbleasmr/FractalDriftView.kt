@@ -34,6 +34,7 @@ import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.atomic.AtomicInteger
 import javax.microedition.khronos.opengles.GL10
 import kotlin.random.Random
+import com.cart3r.bubbleasmr.audio.LuminousSpectrumBus
 
 private data class LuminousSessionSeed(
     val seed: Float,
@@ -439,6 +440,8 @@ private class FractalRenderer(
     private var previousRawBass = 0f
     private var beatEnvelope = 0f
     private var lastAudioLogNs = 0L
+    // LUMINOUS_SPECTRUM_TOUCH_UPGRADE_V1
+    private val spectrumPacked = FloatArray(24)
         private data class SeedRequest(
         val x: Float,
         val y: Float,
@@ -505,6 +508,9 @@ private class FractalRenderer(
         // One global sensitivity control scales every band. Low is deliberately
         // restrained so music colors and gently shapes the world without bouncing it.
         val sensitivity = audioSensitivity.coerceIn(0.12f, 6.00f)
+        val spectrumSensitivity = ((sensitivity - 0.12f) / 5.88f).coerceIn(0f, 1f)
+        val spectrumFrame = LuminousSpectrumBus.snapshot(spectrumSensitivity)
+        val spectrumLive = spectrumFrame.rms > 0.000025f
         smoothBass = smoothAudioBand(smoothBass, audio.bass * sensitivity, audioDt)
         smoothMids = smoothAudioBand(smoothMids, audio.mids * sensitivity, audioDt)
         smoothHighs = smoothAudioBand(smoothHighs, audio.highs * sensitivity, audioDt)
@@ -561,6 +567,12 @@ private class FractalRenderer(
         GLES30.glVertexAttribPointer(pos,2,GLES30.GL_FLOAT,false,0,quad)
         uniform1f("uTime",t); uniform2f("uResolution",width.toFloat(),height.toFloat())
         uniform3f("uAudio", smoothBass, smoothMids, smoothHighs)
+        for (i in 0 until 24) spectrumPacked[i] = if (spectrumLive) spectrumFrame.bands[i] else 0f
+        GLES30.glUniform4fv(GLES30.glGetUniformLocation(program, "uSpectrum[0]"), 6, spectrumPacked, 0)
+        uniform4f("uSpectrumMotion", if (spectrumLive) spectrumFrame.beat else 0f,
+            if (spectrumLive) spectrumFrame.spectralFlux else 0f,
+            if (spectrumLive) spectrumFrame.centroid else 0f,
+            if (spectrumLive) spectrumFrame.rms else 0f)
         uniform1f("uBeat", beatEnvelope)
         uniform1f("uPalette", colorScheme.toFloat())
         uniform1f("uWorldSeed", worldSeed)
@@ -686,7 +698,9 @@ private class FractalRenderer(
                     else -> 0f            // Gentle portal disturbance
                 }
 
-                enqueueSeed(x, y, eventKind)
+                val touchFractalType = Random.nextInt(10)
+                val encodedTouchKind = eventKind + (touchFractalType + 1) * 0.01f
+                enqueueSeed(x, y, encodedTouchKind)
 
                 // Directional surprises remain, but happen less often
                 // and use smaller, gentler camera adjustments.
@@ -823,6 +837,8 @@ private class FractalRenderer(
             uniform float uTime;
             uniform vec2 uResolution;
             uniform vec3 uAudio;
+            uniform vec4 uSpectrum[6]; // 24 logarithmic spectral bands
+            uniform vec4 uSpectrumMotion; // beat, spectral flux, centroid, PCM RMS
             uniform float uBeat;
             uniform float uWorldSeed;
             uniform float uOpeningSpecies;
@@ -1151,6 +1167,57 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
                 return motif*growth*fade;
             }
 
+            // Ten independent touch-only fractal families. Each uses a fixed iteration
+            // budget and a local orbit trap, so touch complexity remains bounded on Pixel 8a.
+            vec2 touchFractalField(vec2 p, int type, float phase){
+                vec2 z=p;
+                vec2 c=vec2(-0.19+0.08*cos(phase),0.66+0.08*sin(phase*0.73));
+                vec2 previous=vec2(0.0);
+                float trap=4.0;
+                float iteration=0.0;
+                for(int i=0;i<14;i++){
+                    vec2 old=z;
+                    if(type==0){ // Burning Ship: folded quadratic flame
+                        z=abs(z); z=vec2(z.x*z.x-z.y*z.y,2.0*z.x*z.y)+c;
+                    }else if(type==1){ // Tricorn: conjugate quadratic
+                        z=vec2(z.x*z.x-z.y*z.y,-2.0*z.x*z.y)+c;
+                    }else if(type==2){ // Newton cubic basin
+                        vec2 f=cpow3(z)-vec2(1.0,0.0);
+                        vec2 fp=3.0*cmul(z,z);
+                        z-=cdiv(f,fp+vec2(0.0004,0.0001))*0.72;
+                        trap=min(trap,abs(length(z)-1.0));
+                    }else if(type==3){ // Phoenix recurrence with memory
+                        z=cmul(z,z)+c+previous*vec2(-0.24,0.035); previous=old;
+                    }else if(type==4){ // Celtic fold
+                        z=vec2(abs(z.x),z.y); z=cmul(z,z)+c;
+                        trap=min(trap,abs(z.x-z.y));
+                    }else if(type==5){ // Buffalo: full absolute-value fold
+                        z=abs(z); z=cmul(z,z)+c;
+                        trap=min(trap,abs(z.x+z.y));
+                    }else if(type==6){ // Dendrite Julia
+                        c=vec2(0.0,0.72); z=cmul(z,z)+c;
+                        trap=min(trap,abs(z.x));
+                    }else if(type==7){ // Sierpinski-style triangular fold
+                        z=abs(z); if(z.x+z.y>1.0) z=vec2(1.0-z.y,1.0-z.x);
+                        z=z*2.05-vec2(0.52,0.48); z=cmul(z,z)+c*0.24;
+                        trap=min(trap,abs(z.x+z.y-0.5));
+                    }else if(type==8){ // Kleinian-inspired rational lace map
+                        vec2 z2=cmul(z,z);
+                        z=cdiv(z2+c*0.35,z2*0.34+vec2(0.82,0.06));
+                        z=rot2(z,0.045+0.018*sin(phase));
+                        trap=min(trap,abs(length(z)-0.72));
+                    }else{ // Cubic Multibrot bloom
+                        z=cpow3(z)+c*0.72;
+                        trap=min(trap,abs(length(z)-0.85));
+                    }
+                    float r=length(z);
+                    trap=min(trap,min(abs(z.x),abs(z.y)));
+                    if(r>10.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
+                    iteration=float(i+1);
+                }
+                return vec2(iteration/14.0,trap);
+            }
+
             void main(){
                 float t=uTime;
                 float leg=25.0;
@@ -1166,6 +1233,17 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
                 float mids=clamp(uAudio.y,0.0,1.0);
                 float highs=clamp(uAudio.z,0.0,1.0);
                 float beat=clamp(uBeat,0.0,1.0);
+                vec4 sp0=uSpectrum[0],sp1=uSpectrum[1],sp2=uSpectrum[2];
+                vec4 sp3=uSpectrum[3],sp4=uSpectrum[4],sp5=uSpectrum[5];
+                float subBass=(sp0.x+sp0.y+sp0.z+sp0.w)*0.25;
+                float bassBody=(sp1.x+sp1.y+sp1.z+sp1.w)*0.25;
+                float lowMid=(sp2.x+sp2.y+sp2.z+sp2.w)*0.25;
+                float midBody=(sp3.x+sp3.y+sp3.z+sp3.w)*0.25;
+                float upperMid=(sp4.x+sp4.y+sp4.z+sp4.w)*0.25;
+                float airDetail=(sp5.x+sp5.y+sp5.z+sp5.w)*0.25;
+                float spectralBeat=clamp(uSpectrumMotion.x,0.0,1.0);
+                float spectralFlux=clamp(uSpectrumMotion.y,0.0,1.0);
+                float spectralCentroid=clamp(uSpectrumMotion.z,0.0,1.0);
 
                 vec2 aspect=vec2(uResolution.x/uResolution.y,1.0);
                 vec2 lrScreenUv=(vUv-0.5)*aspect;
@@ -1203,6 +1281,18 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
                 vec2 plane=rot2(lrScreenUv, cameraYaw);
                 plane=(plane+cameraDrift+turnPan)/zoom;
                 plane.y+=uCamera.y*0.13;
+                // Spectral choreography: sub-bass breathes the whole form; bass attacks
+                // pulse its silhouette; mids flex branches; upper bands animate filaments.
+                float spectralRadius=length(plane);
+                float bassBreath=subBass*0.030+bassBody*0.022;
+                plane*=1.0-bassBreath;
+                plane.x+=sin(plane.y*(2.4+lowMid*2.1)+phase+t*0.31)*lowMid*0.052;
+                plane.y+=cos(plane.x*(2.0+midBody*2.8)-phase-t*0.27)*midBody*0.046;
+                plane=rot2(plane,(midBody*0.17+upperMid*0.11)*sin(phase+spectralRadius*1.7+t*0.18));
+                float attackWave=sin(spectralRadius*(8.0+spectralCentroid*12.0)-t*3.2+phase);
+                plane+=normalize(plane+vec2(0.0001))*attackWave*spectralFlux*0.035;
+                plane+=vec2(sin(plane.y*27.0+phase+t*0.22),cos(plane.x*31.0-phase-t*0.19))*
+                    (upperMid*0.010+airDetail*0.018);
 
                 // Realm-specific framing and organic camera drift; no unbounded zoom.
                 plane=rot2(plane,(realmVariant-0.5)*0.30);
@@ -1304,6 +1394,12 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
                             vec2(0.12*sin(age+touchPhase),0.10*cos(age*0.7-touchPhase));
                         vec2 mini=miniFractalField(miniCoord,touchFamily,touchPhase+age*0.22);
                         trueMini=(1.0-smoothstep(0.16,0.82,mini.x))*exp(-mini.y*13.0)*localInfluence;
+                        int touchType=int(floor(fract(s.w)*100.0))-1;
+                        if(touchType<0) touchType=int(floor(touchVariant*10.0));
+                        vec2 dedicatedMini=touchFractalField(miniCoord*0.88,touchType,touchPhase+age*0.22);
+                        float dedicatedGlow=(1.0-smoothstep(0.12,0.82,dedicatedMini.x))*
+                            exp(-dedicatedMini.y*12.0)*localInfluence;
+                        trueMini=max(trueMini,dedicatedGlow*0.92);
                     }
                     col+=eventColor*(ring*0.34+miniFractal*0.22+trueMini*0.52+localInfluence*0.06);
                     if(eventKind<1.0) col+=eventColor*localInfluence*0.13;
@@ -1367,6 +1463,12 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
                 col+=lrEdgeColor*highs*(0.055+filaments*0.13);
                 col+=lrEdgeColor*beat*(0.012+orbitRidge*0.026);
 
+                float spectralRidge=exp(-abs(sin(atan(plane.y,plane.x)*(9.0+upperMid*5.0)+
+                    fractalSample.y*37.0+phase+t*0.20))*(14.0+airDetail*9.0));
+                float transientHalo=exp(-abs(length(plane)-(0.22+fract(t*0.16)*0.36))*18.0)*spectralFlux;
+                col+=lrEdgeColor*spectralRidge*(upperMid*0.045+airDetail*0.075);
+                col+=palette(phase+spectralCentroid,float(species)+3.0,float(family)+2.0)*
+                    (transientHalo*0.12+spectralBeat*orbitRidge*0.055);
                 // Distance/turn atmosphere: soften the realm during departure, then
                 // let the next randomized realm reveal at a comfortable wide scale.
                 float lrRealmReveal=smoothstep(0.0,0.11,lrPhaseLeg);

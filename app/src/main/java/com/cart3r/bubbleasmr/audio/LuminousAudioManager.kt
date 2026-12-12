@@ -10,8 +10,11 @@ class LuminousAudioManager(
     rawOggResources: Map<String, Int>
 ) {
     val bus = LuminousAudioBus()
-    private val internalPlayers = LuminousInternalAudioPlayers(context.applicationContext, bus, rawOggResources)
+    /** Shared 24-band output read by the renderer; all PCM sources publish through this bus. */
+    private val spectrumBus = LuminousSpectrumBus
+    private val internalPlayers = LuminousInternalAudioPlayers(context.applicationContext, bus, rawOggResources, spectrumBus)
     private val pcmAnalyzers = HashMap<String, PcmBandAnalyzer>()
+    private val pcmGains = HashMap<String, Float>()
     private var externalCapture: LuminousExternalPcmCapture? = null
     @Volatile private var sensitivity = 0.5f
 
@@ -20,8 +23,8 @@ class LuminousAudioManager(
     fun setSensitivity(normalized: Float) { sensitivity = normalized.coerceIn(0f, 1f) }
 
     /** Feed the exact PCM16 samples already written to the app's procedural AudioTrack. */
-    @Synchronized fun publishProceduralPcm16(streamId: String, pcm: ByteArray, sampleRate: Int, channels: Int) {
-        publishInternalPcm16("procedural:$streamId", pcm, sampleRate, channels)
+    @Synchronized fun publishProceduralPcm16(streamId: String, pcm: ByteArray, sampleRate: Int, channels: Int, gain: Float = 1f) {
+        publishInternalPcm16("procedural:$streamId", pcm, sampleRate, channels, gain)
     }
 
     /**
@@ -31,27 +34,32 @@ class LuminousAudioManager(
      * Multiple simultaneously playing healing voices use different IDs and are
      * energy-aggregated by LuminousAudioBus without waveform cancellation.
      */
-    @Synchronized fun publishHealingPcm16(soundId: String, pcm: ByteArray, sampleRate: Int, channels: Int) {
+    @Synchronized fun publishHealingPcm16(soundId: String, pcm: ByteArray, sampleRate: Int, channels: Int, gain: Float = 1f) {
         require(soundId.isNotBlank()) { "Healing sound ID must not be blank" }
-        publishInternalPcm16("healing:$soundId", pcm, sampleRate, channels)
+        publishInternalPcm16("healing:$soundId", pcm, sampleRate, channels, gain)
     }
 
     /** Removes a completed/stopped healing voice immediately from the internal mix. */
     @Synchronized fun stopHealingSound(soundId: String) {
         val key = "healing:$soundId"
         pcmAnalyzers.remove(key)
+        pcmGains.remove(key)
         bus.removeInternal(key)
+        spectrumBus.removeInternal(key)
     }
 
     /** Call when the healing sound board is stopped or its owner is released. */
     @Synchronized fun stopAllHealingSounds() {
         val keys = pcmAnalyzers.keys.filter { it.startsWith("healing:") }
-        keys.forEach { key -> pcmAnalyzers.remove(key); bus.removeInternal(key) }
+        keys.forEach { key -> pcmAnalyzers.remove(key); pcmGains.remove(key); bus.removeInternal(key); spectrumBus.removeInternal(key) }
     }
 
-    @Synchronized private fun publishInternalPcm16(trackId: String, pcm: ByteArray, sampleRate: Int, channels: Int) {
+    @Synchronized private fun publishInternalPcm16(trackId: String, pcm: ByteArray, sampleRate: Int, channels: Int, gain: Float = 1f) {
+        pcmGains[trackId] = gain.coerceIn(0f, 1f)
         val analyzer = pcmAnalyzers.getOrPut(trackId) {
-            PcmBandAnalyzer(sampleRate, channels) { bus.publishInternal(trackId, it) }
+            PcmBandAnalyzer(sampleRate, channels, onSpectrumFrame = { spectrumBus.publishInternal(trackId, it, pcmGains[trackId] ?: 1f) }) {
+                bus.publishInternal(trackId, it, pcmGains[trackId] ?: 1f)
+            }
         }
         analyzer.acceptPcm16(pcm)
     }
@@ -60,7 +68,7 @@ class LuminousAudioManager(
     @Synchronized fun startExternal(projection: MediaProjection) {
         check(Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) { "External playback capture requires Android 10 or newer" }
         externalCapture?.stop()
-        externalCapture = LuminousExternalPcmCapture(projection, bus).also { it.start() }
+        externalCapture = LuminousExternalPcmCapture(projection, bus, spectrumBus).also { it.start() }
     }
 
     @Synchronized fun stopExternal() {
@@ -71,9 +79,14 @@ class LuminousAudioManager(
     /** Called by the existing renderer once per frame; sensitivity is applied inside the bus. */
     fun snapshotForRenderer(): LuminousAudioFrame = bus.snapshot(sensitivity)
 
+    /** 24-band musical feature frame. sensitivity is normalized 0..1. */
+    fun snapshotSpectrumForRenderer(): LuminousSpectrumFrame = spectrumBus.snapshot(sensitivity)
+
     @Synchronized fun release() {
         stopExternal()
         internalPlayers.release()
         pcmAnalyzers.clear()
+        pcmGains.clear()
+        spectrumBus.clearInternal()
     }
 }

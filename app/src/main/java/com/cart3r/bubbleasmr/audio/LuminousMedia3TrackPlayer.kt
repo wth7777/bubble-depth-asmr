@@ -20,10 +20,11 @@ class LuminousMedia3TrackPlayer(
     private val context: Context,
     private val trackId: String,
     rawResourceId: Int,
-    private val bus: LuminousAudioBus
+    private val bus: LuminousAudioBus,
+    spectrumBus: LuminousSpectrumBus = LuminousSpectrumBus
 ) {
     private var trackGain = 1f
-    private val processor = LuminousPcmAudioProcessor(trackId, bus) { trackGain }
+    private val processor = LuminousPcmAudioProcessor(trackId, bus, spectrumBus) { trackGain }
     private val renderersFactory = object : DefaultRenderersFactory(context) {
         override fun buildAudioSink(
             context: Context,
@@ -33,6 +34,7 @@ class LuminousMedia3TrackPlayer(
             // Keep the sink on PCM16 because the analyzer consumes PCM16. The sink
             // converts decoder float/high-resolution PCM before invoking our processor.
             .setEnableFloatOutput(false)
+            .setEnableAudioOutputPlaybackParameters(enableAudioOutputPlaybackParams)
             .setAudioProcessors(arrayOf<AudioProcessor>(processor))
             .build()
     }
@@ -51,6 +53,7 @@ class LuminousMedia3TrackPlayer(
     fun release() {
         player.release()
         bus.removeInternal(trackId)
+        spectrumBus.removeInternal(trackId)
     }
 
     private fun rawResourceUri(resourceId: Int): Uri =
