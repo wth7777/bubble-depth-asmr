@@ -100,7 +100,7 @@ class MainActivity : ComponentActivity() {
         audio.enabledSoundMask = prefs.getInt("sound_mask", 0) and 0x3FFF0
         prefs.edit().putInt("sound_mask", audio.enabledSoundMask).apply()
         audio.start()
-        setContent { StillwaterApp(audio, prefs, ::requestExternalMusicCapture, ::stopExternalMusicCapture) }
+        setContent { StillwaterApp(audio, prefs, ::requestExternalMusicCapture, ::stopExternalMusicCapture, ::requestInternalAudioAnalysisPermission) }
     }
 
     /** Preserve the user's old Summer Love and Air Pass switches/levels across the new seven-pad layout. */
@@ -169,6 +169,19 @@ class MainActivity : ComponentActivity() {
             Toast.makeText(this, "Allow audio permission to react to music from other apps.", Toast.LENGTH_LONG).show()
         }
     }
+    // Internal MediaPlayer Visualizer also requires RECORD_AUDIO, but must not
+    // launch the separate MediaProjection consent used only for other apps.
+    private val internalAudioAnalysisPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (!granted) {
+            Toast.makeText(
+                this,
+                "Allow audio permission for Luminous Realms to react to Stillwater ambience.",
+                Toast.LENGTH_LONG
+            ).show()
+        }
+    }
 
     private val playbackCaptureLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult()
@@ -194,6 +207,11 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private fun requestInternalAudioAnalysisPermission() {
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            internalAudioAnalysisPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+        }
+    }
     private fun launchExternalPlaybackConsent() {
         val manager = getSystemService(MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
         playbackCaptureLauncher.launch(manager.createScreenCaptureIntent())
@@ -240,7 +258,7 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
-private fun StillwaterApp(audio: AsmrAudioEngine, prefs: android.content.SharedPreferences, onRequestExternalMusic: () -> Unit, onStopExternalMusic: () -> Unit) {
+private fun StillwaterApp(audio: AsmrAudioEngine, prefs: android.content.SharedPreferences, onRequestExternalMusic: () -> Unit, onStopExternalMusic: () -> Unit, onRequestInternalAudioAnalysisPermission: () -> Unit) {
     var playing by remember { mutableStateOf(false) }
     var showSettings by remember { mutableStateOf(false) }
     var hapticTestStatus by remember { mutableStateOf("Run a motor test to separate real vibration from speaker bass.") }
@@ -412,7 +430,13 @@ private fun StillwaterApp(audio: AsmrAudioEngine, prefs: android.content.SharedP
                     Text("B U B B L E   A S M R", color = Gold, fontSize = 12.sp, letterSpacing = 4.sp)
                     Text("A quieter place to drift away.", color = Mist, fontSize = 14.sp)
                     Spacer(Modifier.height(14.dp))
-                    PlayOrb { audio.playUiClick(); playing = true }
+                    PlayOrb {
+                        audio.playUiClick()
+                        if (selectedDrift == "fractal" && oggEnabled.any { it }) {
+                            onRequestInternalAudioAnalysisPermission()
+                        }
+                        playing = true
+                    }
                     Text("ENTER THE SELECTED DRIFT", color = Mist.copy(alpha = .78f), fontSize = 10.sp, letterSpacing = 2.sp)
                     Spacer(Modifier.height(6.dp))
                     GlassPanel {
@@ -814,6 +838,7 @@ private fun StillwaterApp(audio: AsmrAudioEngine, prefs: android.content.SharedP
                                             val next = !oggEnabled[index]
                                             oggEnabled[index] = next
                                             audio.setOggEnabled(index, next)
+                                            if (next) onRequestInternalAudioAnalysisPermission()
                                             prefs.edit().putBoolean("atmosphere_enabled_$index", next).apply()
                                         }
                                         VolumeControl("${oggNames[index]} volume", oggVolumes[index], onPreview = audio::previewSlider) { level ->
