@@ -442,7 +442,7 @@ private fun StillwaterApp(audio: AsmrAudioEngine, prefs: android.content.SharedP
                 ) {
                     Spacer(Modifier.height(12.dp))
                     Text("STILLWATER", color = Pearl, fontSize = 31.sp, fontWeight = FontWeight.Light, letterSpacing = 7.sp)
-                    Text("B U B B L E   A S M R", color = Gold, fontSize = 12.sp, letterSpacing = 4.sp)
+                    Text("S T I L L W A T E R   A S M R", color = Gold, fontSize = 12.sp, letterSpacing = 3.sp)
                     Text("A quieter place to drift away.", color = Mist, fontSize = 14.sp)
                     Spacer(Modifier.height(14.dp))
                     PlayOrb {
@@ -483,26 +483,8 @@ private fun StillwaterApp(audio: AsmrAudioEngine, prefs: android.content.SharedP
                             }
                         }
                     }
-                    GlassPanel {
-                        Row(
-                            Modifier.fillMaxWidth()
-                                .clip(RoundedCornerShape(14.dp))
-                                .clickable {
-                                    audio.playUiClick()
-                                    expandedSound = !expandedSound
-                                }
-                                .padding(vertical = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Column(Modifier.weight(1f)) {
-                                Text("SOUND SETTINGS", color = Gold, fontSize = 11.sp, letterSpacing = 2.sp, fontWeight = FontWeight.SemiBold)
-                                Text("Shared healing frequencies and atmosphere sounds", color = Mist.copy(alpha = .78f), fontSize = 10.sp)
-                            }
-                            Text(if (expandedSound) "CLOSE" else "OPEN", color = Teal, fontSize = 9.sp, letterSpacing = 1.sp)
-                        }
-                    }
                     AnimatedVisibility(
-                        visible = expandedDrift != null || expandedSound,
+                        visible = true,
                         enter = expandVertically(expandFrom = Alignment.Top) + fadeIn(),
                         exit = shrinkVertically(shrinkTowards = Alignment.Top) + fadeOut()
                     ) {
@@ -819,6 +801,24 @@ private fun StillwaterApp(audio: AsmrAudioEngine, prefs: android.content.SharedP
                                 onUiClick = { audio.playUiClick() },
                                 onSensitivityPreview = { level, touching -> audio.previewSlider(level, touching) },
                             )
+                        }
+                    }
+                    GlassPanel {
+                        Row(
+                            Modifier.fillMaxWidth()
+                                .clip(RoundedCornerShape(14.dp))
+                                .clickable {
+                                    audio.playUiClick()
+                                    expandedSound = !expandedSound
+                                }
+                                .padding(vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(Modifier.weight(1f)) {
+                                Text("SOUND SETTINGS", color = Gold, fontSize = 11.sp, letterSpacing = 2.sp, fontWeight = FontWeight.SemiBold)
+                                Text("Shared healing frequencies and atmosphere sounds", color = Mist.copy(alpha = .78f), fontSize = 10.sp)
+                            }
+                            Text(if (expandedSound) "CLOSE" else "OPEN", color = Teal, fontSize = 9.sp, letterSpacing = 1.sp)
                         }
                     }
                     if (expandedSound) {
