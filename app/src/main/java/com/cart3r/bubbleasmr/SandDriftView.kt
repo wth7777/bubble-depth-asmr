@@ -1250,63 +1250,53 @@ class SandDriftView(context: Context) : View(context) {
         val scaleX = width.toFloat() / (gridW - 1)
         val scaleY = height.toFloat() / gridH
 
-        // One modest wave group every 8.6 seconds, visible for 5.7 seconds.
-        // The remaining interval is intentionally calm; no constant whitewater.
-        val period = 8.6f
-        val visibleDuration = 5.7f
-        val cycle = kotlin.math.floor((elapsed + 1.7f) / period).toInt()
-        val age = (elapsed + 1.7f) - cycle * period
+        // Each swell begins above the top edge. No phase offset: the first frame
+        // cannot show a wave already sitting in the distant water.
+        val period = 8.8f
+        val visibleDuration = 6.1f
+        val cycle = kotlin.math.floor(elapsed / period).toInt()
+        val age = elapsed - cycle * period
         if (age < 0f || age > visibleDuration) return
 
         val progress = (age / visibleDuration).coerceIn(0f, 1f)
-        val easedProgress = progress * progress * (3f - 2f * progress)
-
-        // The crest travels from roughly 23% of the water region offshore to within
-        // 4% of the shoreline, then dissipates before touching the beach.
-        val offshoreDistance = gridH * (0.232f - 0.192f * easedProgress)
-        val phaseBreak = ((progress - 0.68f) / 0.25f).coerceIn(0f, 1f)
-        val breakIn = phaseBreak * phaseBreak * (3f - 2f * phaseBreak)
-        val fadeOut = (1f - ((progress - 0.91f) / 0.08f).coerceIn(0f, 1f))
-        val breaker = (breakIn * fadeOut).coerceIn(0f, 1f)
+        val breakIn = ((progress - 0.69f) / 0.23f).coerceIn(0f, 1f)
+        val breakEase = breakIn * breakIn * (3f - 2f * breakIn)
+        val breakFade = (1f - ((progress - 0.95f) / 0.05f).coerceIn(0f, 1f))
+        val breaker = (breakEase * breakFade).coerceIn(0f, 1f)
 
         nearshoreWavePath.reset()
         nearshoreWaveHighlightPath.reset()
-
         var first = true
-        for (x in 4 until gridW - 4 step 3) {
+        for (x in 3 until gridW - 3 step 2) {
             val nx = x.toFloat() / (gridW - 1)
-            // Slight alongshore phase variation and two low-amplitude bends keep the
-            // crest organic without making the water look choppy or storm-driven.
             val localProgress = (progress +
-                0.035f * sin(nx * 6.283185f + elapsed * 0.19f) +
-                0.018f * sin(nx * 15.7f - elapsed * 0.11f)).coerceIn(0f, 1f)
+                0.025f * sin(nx * 6.283185f + elapsed * 0.17f) +
+                0.012f * sin(nx * 15.7f - elapsed * 0.10f)).coerceIn(0f, 1f)
             val localEase = localProgress * localProgress * (3f - 2f * localProgress)
-            val localDistance = gridH * (0.232f - 0.192f * localEase)
-            val ripple = sin(nx * 18f + elapsed * 1.25f) * 1.15f +
-                sin(nx * 34f - elapsed * 0.82f) * 0.55f
-            val crestY = (edge[x] - localDistance + ripple) * scaleY
+            val startOffscreenY = -gridH * 0.085f
+            val nearShoreTargetY = edge[x] - gridH * 0.038f
+            val ripple = sin(nx * 17f + elapsed * 1.05f) * 0.85f +
+                sin(nx * 31f - elapsed * 0.72f) * 0.38f
+            val crestY = (startOffscreenY + (nearShoreTargetY - startOffscreenY) * localEase + ripple) * scaleY
             val px = x * scaleX
-
             if (first) {
-                nearshoreWavePath.moveTo(px, crestY + 1.2f * density)
-                nearshoreWaveHighlightPath.moveTo(px, crestY - 1.0f * density)
+                nearshoreWavePath.moveTo(px, crestY + 1.0f * density)
+                nearshoreWaveHighlightPath.moveTo(px, crestY - 0.9f * density)
                 first = false
             } else {
-                nearshoreWavePath.lineTo(px, crestY + 1.2f * density)
-                nearshoreWaveHighlightPath.lineTo(px, crestY - 1.0f * density)
+                nearshoreWavePath.lineTo(px, crestY + 1.0f * density)
+                nearshoreWaveHighlightPath.lineTo(px, crestY - 0.9f * density)
             }
         }
-
         if (first) return
 
-        // A soft teal ridge gives the moving swell shape without painting a solid band.
         nearshoreWaveWashPaint.color = if (bioluminescentNightEnabled) {
             AndroidColor.rgb(67, 181, 190)
         } else {
             AndroidColor.rgb(100, 190, 190)
         }
-        nearshoreWaveWashPaint.alpha = (14f + 28f * motion).toInt().coerceIn(0, 42)
-        nearshoreWaveWashPaint.strokeWidth = (1.8f + 2.0f * motion) * density
+        nearshoreWaveWashPaint.alpha = (16f + 30f * motion).toInt().coerceIn(0, 46)
+        nearshoreWaveWashPaint.strokeWidth = (1.8f + 1.8f * motion) * density
         canvas.drawPath(nearshoreWavePath, nearshoreWaveWashPaint)
 
         nearshoreWaveHighlightPaint.color = if (bioluminescentNightEnabled) {
@@ -1314,51 +1304,59 @@ class SandDriftView(context: Context) : View(context) {
         } else {
             AndroidColor.WHITE
         }
-        nearshoreWaveHighlightPaint.alpha = (9f + 18f * motion).toInt().coerceIn(0, 27)
-        nearshoreWaveHighlightPaint.strokeWidth = (0.55f + 0.45f * motion) * density
+        nearshoreWaveHighlightPaint.alpha = (12f + 22f * motion).toInt().coerceIn(0, 34)
+        nearshoreWaveHighlightPaint.strokeWidth = (0.65f + 0.45f * motion) * density
         canvas.drawPath(nearshoreWaveHighlightPath, nearshoreWaveHighlightPaint)
 
-        // Foam appears only during the final part of the approach. Short deterministic
-        // dashes form broken clusters, not a continuous stripe or a second shoreline.
+        // A breaker is a small cluster of foam, not merely a faint white line.
+        // Clusters follow the crest, vary alongshore, and fade before reaching sand.
         if (breaker > 0.015f) {
-            nearshoreWaveFoamPaint.color = if (bioluminescentNightEnabled) {
-                AndroidColor.rgb(174, 255, 246)
-            } else {
-                AndroidColor.WHITE
-            }
-            nearshoreWaveFoamPaint.strokeWidth = (0.75f + 0.55f * motion) * density
-            val foamCycle = kotlin.math.floor(elapsed / period).toInt()
-            for (x in 8 until gridW - 8 step 12) {
+            val foamColor = if (bioluminescentNightEnabled) AndroidColor.rgb(190, 255, 248) else AndroidColor.WHITE
+            nearshoreWaveFoamPaint.color = foamColor
+            nearshoreWaveFoamPaint.strokeWidth = (1.0f + 0.65f * motion) * density
+            foamFillPaint.color = foamColor
+            val foamCycle = cycle
+            for (x in 6 until gridW - 6 step 8) {
                 val nx = x.toFloat() / (gridW - 1)
                 val localProgress = (progress +
-                    0.035f * sin(nx * 6.283185f + elapsed * 0.19f) +
-                    0.018f * sin(nx * 15.7f - elapsed * 0.11f)).coerceIn(0f, 1f)
-                val localBreakIn = ((localProgress - 0.68f) / 0.25f).coerceIn(0f, 1f)
-                val localFade = (1f - ((localProgress - 0.91f) / 0.08f).coerceIn(0f, 1f))
-                val localBreaker = localBreakIn * localBreakIn * (3f - 2f * localBreakIn) * localFade
-                if (localBreaker <= 0.015f) continue
+                    0.025f * sin(nx * 6.283185f + elapsed * 0.17f) +
+                    0.012f * sin(nx * 15.7f - elapsed * 0.10f)).coerceIn(0f, 1f)
+                val localBreak = ((localProgress - 0.69f) / 0.23f).coerceIn(0f, 1f)
+                val localBreakEase = localBreak * localBreak * (3f - 2f * localBreak)
+                val localFade = (1f - ((localProgress - 0.95f) / 0.05f).coerceIn(0f, 1f))
+                val localBreaker = localBreakEase * localFade
+                if (localBreaker <= 0.025f) continue
 
                 val hash = sin(x * 12.9898f + foamCycle * 78.233f) * 43758.5453f
                 val noise = hash - kotlin.math.floor(hash)
-                if (noise < 0.43f) continue
-
+                if (noise < 0.28f) continue
                 val localEase = localProgress * localProgress * (3f - 2f * localProgress)
-                val localDistance = gridH * (0.232f - 0.192f * localEase)
-                val ripple = sin(nx * 18f + elapsed * 1.25f) * 1.15f +
-                    sin(nx * 34f - elapsed * 0.82f) * 0.55f
+                val startOffscreenY = -gridH * 0.085f
+                val nearShoreTargetY = edge[x] - gridH * 0.038f
+                val ripple = sin(nx * 17f + elapsed * 1.05f) * 0.85f +
+                    sin(nx * 31f - elapsed * 0.72f) * 0.38f
                 val px = x * scaleX
-                val py = (edge[x] - localDistance + ripple) * scaleY
-                val alpha = (localBreaker * motion * (38f + noise * 52f))
-                    .toInt().coerceIn(0, 56)
-                if (alpha < 3) continue
+                val py = (startOffscreenY + (nearShoreTargetY - startOffscreenY) * localEase + ripple) * scaleY
+                val alpha = (localBreaker * motion * (105f + noise * 65f)).toInt().coerceIn(0, 150)
+                if (alpha < 8) continue
+
                 nearshoreWaveFoamPaint.alpha = alpha
-                val dash = (1.4f + noise * 2.8f) * scaleX
-                val drift = sin(x * 0.17f + elapsed * 0.9f) * 0.7f * density
+                val dash = (2.0f + noise * 4.0f) * scaleX
+                val drift = sin(x * 0.17f + elapsed * 0.85f) * 0.85f * density
                 canvas.drawLine(px, py, px + dash, py + drift, nearshoreWaveFoamPaint)
+
+                // A few rounded foam bubbles make the breaking action read clearly.
+                foamFillPaint.alpha = (alpha * 0.82f).toInt().coerceIn(0, 130)
+                val dotRadius = (0.65f + noise * 0.85f) * density
+                canvas.drawCircle(px + dash * 0.42f, py + drift - dotRadius, dotRadius, foamFillPaint)
+                if (noise > 0.58f) {
+                    canvas.drawCircle(px + dash * 0.92f, py + drift + dotRadius * 0.7f, dotRadius * 0.72f, foamFillPaint)
+                }
             }
             nearshoreWaveFoamPaint.alpha = 255
+            foamFillPaint.alpha = 255
+            foamFillPaint.color = AndroidColor.WHITE
         }
-
         nearshoreWaveWashPaint.alpha = 255
         nearshoreWaveHighlightPaint.alpha = 255
     }

@@ -81,6 +81,18 @@ internal object LuminousFractalCatalog {
     )
     const val COUNT = 67
     fun byId(id: Int): LuminousFractalPreset = all[id.coerceIn(0, COUNT - 1)]
+    /** Weighted random permutation without replacement: every one of the 67 presets
+     * appears exactly once per cycle, while the selected color mood biases the order.
+     */
+    fun weightedOrder(mood: Int, seed: Int): IntArray {
+        val selectedMood = mood.coerceIn(0, 5)
+        val random = kotlin.random.Random(seed)
+        return all.sortedBy { preset ->
+            val u = (1.0 - random.nextDouble()).coerceAtLeast(1.0e-9)
+            -kotlin.math.ln(u) / preset.moodWeights[selectedMood].coerceAtLeast(1)
+        }.map { it.id }.toIntArray()
+    }
+
     fun weightedIds(mood: Int, random01: Float): Int {
         val m = mood.coerceIn(0, 5)
         val total = all.sumOf { it.moodWeights[m] }

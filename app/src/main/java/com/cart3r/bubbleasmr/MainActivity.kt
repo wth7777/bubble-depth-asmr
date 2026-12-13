@@ -283,6 +283,7 @@ private fun StillwaterApp(audio: AsmrAudioEngine, prefs: android.content.SharedP
     // The selected mode remains the launch target; this nullable value controls
     // whether its settings accordion is currently expanded beneath the selectors.
     var expandedDrift by remember { mutableStateOf<String?>(null) }
+    var expandedSound by remember { mutableStateOf(false) }
     var sandView by remember { mutableStateOf<SandDriftView?>(null) }
     var fractalDriftView by remember { mutableStateOf<FractalDriftView?>(null) }
     var sandSiftVolume by remember { mutableStateOf(prefs.getFloat("sand_sift_volume", 0.72f)) }
@@ -335,9 +336,11 @@ private fun StillwaterApp(audio: AsmrAudioEngine, prefs: android.content.SharedP
         audioSensitivity = prefs.getFloat("luminous_audio_sensitivity", 1.0f)
         mood = prefs.getInt("luminous_mood", 0).coerceIn(0, 5)
     }
-    BackHandler(enabled = playing || showSettings || expandedDrift != null) {
+    BackHandler(enabled = playing || showSettings || expandedDrift != null || expandedSound) {
         if (playing) playing = false
+        else if (showSettings) showSettings = false
         else if (expandedDrift != null) expandedDrift = null
+        else if (expandedSound) expandedSound = false
         else showSettings = false
     }
     MaterialTheme(colorScheme = darkColorScheme(
@@ -474,8 +477,26 @@ private fun StillwaterApp(audio: AsmrAudioEngine, prefs: android.content.SharedP
                             }
                         }
                     }
+                    GlassPanel {
+                        Row(
+                            Modifier.fillMaxWidth()
+                                .clip(RoundedCornerShape(14.dp))
+                                .clickable {
+                                    audio.playUiClick()
+                                    expandedSound = !expandedSound
+                                }
+                                .padding(vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(Modifier.weight(1f)) {
+                                Text("SOUND SETTINGS", color = Gold, fontSize = 11.sp, letterSpacing = 2.sp, fontWeight = FontWeight.SemiBold)
+                                Text("Shared healing frequencies and atmosphere sounds", color = Mist.copy(alpha = .78f), fontSize = 10.sp)
+                            }
+                            Text(if (expandedSound) "CLOSE" else "OPEN", color = Teal, fontSize = 9.sp, letterSpacing = 1.sp)
+                        }
+                    }
                     AnimatedVisibility(
-                        visible = expandedDrift != null,
+                        visible = expandedDrift != null || expandedSound,
                         enter = expandVertically(expandFrom = Alignment.Top) + fadeIn(),
                         exit = shrinkVertically(shrinkTowards = Alignment.Top) + fadeOut()
                     ) {
@@ -770,28 +791,31 @@ private fun StillwaterApp(audio: AsmrAudioEngine, prefs: android.content.SharedP
                             }
                         }
                     }
-                    GlassPanel {
-                        Text("LUMINOUS REALMS", color = Gold, fontSize = 11.sp, letterSpacing = 2.sp, fontWeight = FontWeight.SemiBold)
-                        Text("A living mathematical dreamscape shaped by touch and sound.", color = Mist.copy(alpha = .82f), fontSize = 11.sp)
-                        LuminousRealmControlPanel(
-                            audioSensitivity = audioSensitivity,
-                            onAudioSensitivityChange = { audioSensitivity = it; fractalDriftView?.setAudioSensitivity(it) },
-                            colorScheme = mood,
-                            onColorSchemeChange = {
-                                mood = it.coerceIn(0, 5)
-                                prefs.edit().putInt("luminous_mood", mood).apply()
-                                fractalDriftView?.setMood(mood)
-                            },
-                            reactToOtherApps = reactToOtherApps,
-                            onReactToOtherAppsChange = { newValue ->
-                                reactToOtherApps = newValue
-                                if (newValue) onRequestExternalMusic() else onStopExternalMusic()
-                            },
-                            onStopExternalMusic = { onStopExternalMusic() },
-                            onUiClick = { audio.playUiClick() },
-                            onSensitivityPreview = { level, touching -> audio.previewSlider(level, touching) },
-                        )
+                    if (expandedDrift == "fractal") {
+                        GlassPanel {
+                            Text("LUMINOUS REALMS", color = Gold, fontSize = 11.sp, letterSpacing = 2.sp, fontWeight = FontWeight.SemiBold)
+                            Text("A living mathematical dreamscape shaped by touch and sound.", color = Mist.copy(alpha = .82f), fontSize = 11.sp)
+                            LuminousRealmControlPanel(
+                                audioSensitivity = audioSensitivity,
+                                onAudioSensitivityChange = { audioSensitivity = it; fractalDriftView?.setAudioSensitivity(it) },
+                                colorScheme = mood,
+                                onColorSchemeChange = {
+                                    mood = it.coerceIn(0, 5)
+                                    prefs.edit().putInt("luminous_mood", mood).apply()
+                                    fractalDriftView?.setMood(mood)
+                                },
+                                reactToOtherApps = reactToOtherApps,
+                                onReactToOtherAppsChange = { newValue ->
+                                    reactToOtherApps = newValue
+                                    if (newValue) onRequestExternalMusic() else onStopExternalMusic()
+                                },
+                                onStopExternalMusic = { onStopExternalMusic() },
+                                onUiClick = { audio.playUiClick() },
+                                onSensitivityPreview = { level, touching -> audio.previewSlider(level, touching) },
+                            )
+                        }
                     }
+                    if (expandedSound) {
                     GlassPanel {
                         Text("HEALING FREQUENCIES", color = Gold, fontSize = 11.sp, letterSpacing = 2.sp, fontWeight = FontWeight.SemiBold)
                         Text("Soft tonal layers to shape your listening mood", color = Mist.copy(alpha = .82f), fontSize = 11.sp)
@@ -882,6 +906,8 @@ private fun StillwaterApp(audio: AsmrAudioEngine, prefs: android.content.SharedP
                             }
                         }
                     }
+                    }
+                    if (expandedDrift != null) {
                     GlassPanel {
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                             Column(Modifier.weight(1f)) {
@@ -900,6 +926,7 @@ private fun StillwaterApp(audio: AsmrAudioEngine, prefs: android.content.SharedP
                                 Text("If the test is silent: Android Settings → Sound & vibration → Vibration & haptics. Check touch feedback and vibration intensity.", color = Mist.copy(alpha = .82f), fontSize = 11.sp)
                             }
                         }
+                    }
                     }
                     Text("STILLWATER  •  BREATHE  •  DRIFT", color = Mist.copy(alpha = .48f), fontSize = 9.sp, letterSpacing = 2.sp)
                     Text("HAPTICS TIP  •  Enable Android vibration & touch feedback to feel each pop.",

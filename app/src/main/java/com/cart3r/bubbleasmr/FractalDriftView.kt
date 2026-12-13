@@ -39,17 +39,27 @@ import com.cart3r.bubbleasmr.audio.LuminousSpectrumBus
 private data class LuminousSessionSeed(
     val seed: Float,
     val openingSpecies: Int,
-    val openingFamily: Int
+    val openingFamily: Int,
+    val familyOrder: IntArray,
+    val initialMood: Int
 )
 
 private fun nextLuminousSessionSeed(context: Context): LuminousSessionSeed {
     val prefs = context.getSharedPreferences("luminous_realms_session", Context.MODE_PRIVATE)
     val previousSpecies = prefs.getInt("last_opening_species", -1)
     val previousFamily = prefs.getInt("last_opening_family", -1)
+    val settings = context.getSharedPreferences("stillwater_preferences", Context.MODE_PRIVATE)
+    val mood = settings.getInt("luminous_mood", 0).coerceIn(0, 5)
+    val seed = Random.nextFloat()
     var species = Random.nextInt(0, 4)
-    var family = Random.nextInt(0, LuminousFractalCatalog.COUNT)
+    val familyOrder = LuminousFractalCatalog.weightedOrder(mood, (seed * Int.MAX_VALUE).toInt())
     if (species == previousSpecies) species = (species + Random.nextInt(1, 4)) % 4
-    if (family == previousFamily) family = (family + Random.nextInt(1, LuminousFractalCatalog.COUNT)) % LuminousFractalCatalog.COUNT
+    if (familyOrder[0] == previousFamily) {
+        val swap = familyOrder[0]
+        familyOrder[0] = familyOrder[1]
+        familyOrder[1] = swap
+    }
+    val family = familyOrder[0]
     // Commit synchronously: this is a tiny preference record and guarantees
     // the next renderer session can reject the previous opening combination.
     val saved = prefs.edit()
@@ -57,7 +67,7 @@ private fun nextLuminousSessionSeed(context: Context): LuminousSessionSeed {
         .putInt("last_opening_family", family)
         .commit()
     if (!saved) Log.w("FractalDrift", "Could not persist the previous opening selection")
-    return LuminousSessionSeed(Random.nextFloat(), species, family)
+    return LuminousSessionSeed(seed, species, family, familyOrder, mood)
 }
 
 /**
@@ -408,7 +418,12 @@ private class FractalRenderer(
     @Volatile var audioReactive = true
     @Volatile var audioSensitivity = 1.0f // 1.00x preserves the original response
     @Volatile var colorScheme = 0
-    @Volatile var mood = 0
+    @Volatile var mood = sessionSeed.initialMood
+    private var familyOrder = sessionSeed.familyOrder.copyOf()
+    private var familyOrderMood = sessionSeed.initialMood
+    private var lastFamilyCycle = -1
+    private var familyOrderStartCycle = 0
+    private var activeFamilyId = sessionSeed.openingFamily
     private var program = 0
     private var startNs = 0L
     private var width = 1
@@ -500,6 +515,31 @@ private class FractalRenderer(
             if (program == 0) return
         val nowNs = System.nanoTime()
         val t = (nowNs - startNs) / 1_000_000_000f
+        val realmCycle = kotlin.math.floor(t / 25.0f).toInt()
+        if (realmCycle != lastFamilyCycle) {
+            val requestedMood = mood.coerceIn(0, 5)
+            if (realmCycle == 0) {
+                activeFamilyId = sessionSeed.openingFamily
+            } else if (requestedMood != familyOrderMood) {
+                familyOrder = LuminousFractalCatalog.weightedOrder(
+                    requestedMood,
+                    (sessionSeed.seed * Int.MAX_VALUE).toInt() xor (realmCycle * 7919)
+                )
+                if (familyOrder[0] == activeFamilyId) {
+                    val first = familyOrder[0]
+                    familyOrder[0] = familyOrder[1]
+                    familyOrder[1] = first
+                }
+                familyOrderMood = requestedMood
+                familyOrderStartCycle = realmCycle
+                activeFamilyId = familyOrder[0]
+            } else {
+                val orderIndex = (realmCycle - familyOrderStartCycle) % LuminousFractalCatalog.COUNT
+                activeFamilyId = familyOrder[orderIndex]
+            }
+            lastFamilyCycle = realmCycle
+            Log.i("FractalDrift", "REALM_FAMILY cycle=$realmCycle preset=$activeFamilyId mood=$requestedMood catalog=${LuminousFractalCatalog.COUNT}")
+        }
         val audio = if (audioReactive) FractalAudioBus.snapshot()
             else FractalAudioBus.Snapshot(0f, 0f, 0f, 0f)
         val audioDt = if (lastAudioSampleNs == 0L) 0.016f
@@ -578,6 +618,7 @@ private class FractalRenderer(
         uniform1f("uWorldSeed", worldSeed)
         uniform1f("uOpeningSpecies", sessionSeed.openingSpecies.toFloat())
         uniform1f("uOpeningFamily", sessionSeed.openingFamily.toFloat())
+        uniform1f("uActiveFamily", activeFamilyId.toFloat())
         uniform1f("uMood",mood.toFloat())
         uniform4f(
             "uCamera",
@@ -691,10 +732,10 @@ private class FractalRenderer(
                 val choice = Random.nextFloat()
 
                 val eventKind = when {
-                    choice < 0.42f -> 2f  // Miniature fractal: signature response
-                    choice < 0.68f -> 4f  // More frequent, unmistakable Tesla discharge
-                    choice < 0.91f -> 5f  // Richer drifting cosmic dust cloud
-                    choice < 0.96f -> 1f  // Particle bloom
+                    choice < 0.58f -> 2f  // Distinct miniature fractal bloom: most common touch surprise
+                    choice < 0.77f -> 4f  // Branching Tesla discharge
+                    choice < 0.94f -> 5f  // Drifting cosmic dust cloud
+                    choice < 0.98f -> 1f  // Particle bloom
                     else -> 0f            // Gentle portal disturbance
                 }
 
@@ -843,6 +884,7 @@ private class FractalRenderer(
             uniform float uWorldSeed;
             uniform float uOpeningSpecies;
             uniform float uOpeningFamily;
+            uniform float uActiveFamily;
             uniform float uMood;
             uniform float uPalette;
             uniform vec4 uSeeds[10];
@@ -970,8 +1012,13 @@ private class FractalRenderer(
                 vec2 oldZ=vec2(0.0), olderZ=vec2(0.0);
                 vec2 juliaC=vec2(-0.21+0.13*cos(phase*0.71+variant*1.731),0.67+0.12*sin(phase*0.53+variant*2.117));
                 float trap=4.0, escaped=0.0, smoothIter=0.0;
-                float presetAngle=mod(variant*0.6180339,6.2831853);
-                c=rot2(c,presetAngle*0.075);
+                float presetAngle=mod(variant*2.3999632,6.2831853);
+                float presetHash=worldHash(variant*5.173+13.9);
+                c=rot2(c,presetAngle*0.24);
+                c=c*(0.84+0.32*presetHash)+vec2(
+                    (presetHash-0.5)*0.34,
+                    (worldHash(variant*9.17+3.1)-0.5)*0.34
+                );
                 for(int i=0;i<72;i++){
                     vec2 prev=z;
                     if(engine==0){z=abs(z);z=cmul(z,z)+c;}                         // Burning Ship
@@ -1029,8 +1076,13 @@ if(r>18.0){escaped=1.0;smoothIter=float(i)+1.0-log2(max(log2(r),0.0001));break;}
                 vec2 z=(engine==4||engine==6||engine==14||engine==15||engine==16||engine==20||engine==21||engine==22||engine==27||engine==28||engine==31||engine==32||engine==33||engine==34||engine==35||engine==36)?c:vec2(0.0);
                 vec2 oldZ=vec2(0.0),olderZ=vec2(0.0);
                 float trap=4.0,iteration=0.0;
-                float presetAngle=mod(variant*0.6180339,6.2831853);
-                c=rot2(c,presetAngle*0.075);
+                float presetAngle=mod(variant*2.3999632,6.2831853);
+                float presetHash=worldHash(variant*5.173+13.9);
+                c=rot2(c,presetAngle*0.24);
+                c=c*(0.84+0.32*presetHash)+vec2(
+                    (presetHash-0.5)*0.34,
+                    (worldHash(variant*9.17+3.1)-0.5)*0.34
+                );
                 vec2 jc=vec2(-0.21+0.13*cos(phase*0.71+variant*1.731),0.67+0.12*sin(phase*0.53+variant*2.117));
                 for(int i=0;i<16;i++){
                     vec2 prev=z;
@@ -1224,7 +1276,7 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
                 float cycleF=floor(t/leg);
                 int cycle=int(cycleF);
                 float lrPhaseLeg=fract(t/leg);
-                int family=familyForCycle(cycle);
+                int family=int(uActiveFamily+0.5);
                 int species=speciesForCycle(cycle);
                 float realmSeed=worldHash(float(cycle)*7.13+3.7);
                 float realmVariant=worldHash(float(cycle)*19.73+realmSeed*41.17+2.9);
@@ -1269,10 +1321,13 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
                 float retreat=smoothstep(0.72,1.00,lrPhaseLeg);
                 // zoom is magnification: lower values show more of the realm.
                 // The launch is deliberately wide; the approach has a hard upper limit.
-                float variantScale=mix(0.88,1.12,realmVariant);
-                float zoom=mix(0.36,0.66,approach)*variantScale;
-                zoom=mix(zoom,0.39*variantScale,retreat);
-                zoom=clamp(zoom,0.34,0.68);
+                float variantScale=mix(0.92,1.08,realmVariant);
+                float cameraFraming=worldHash(float(cycle)*31.71+44.2);
+                float realmCloseZoom=mix(0.38,0.68,cameraFraming);
+                float zoom=mix(0.35,realmCloseZoom,approach)*variantScale;
+                zoom += sin(t*0.105+realmSeed*6.28318)*0.010;
+                zoom=mix(zoom,0.37*variantScale,retreat);
+                zoom=clamp(zoom,0.32,0.72);
                 float turn=smoothstep(0.57,0.83,lrPhaseLeg);
                 float cameraYaw=mix(0.0,1.05,turn)+uCamera.x*0.16;
                 vec2 cameraDrift=vec2(sin(lrPhaseLeg*6.28318+realmSeed*6.0),cos(lrPhaseLeg*6.28318+realmSeed*4.0))*0.12;
@@ -1322,6 +1377,16 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
 
                 // Pure 2D fractal sampling: one complex-plane iteration field per pixel.
                 // No parallax copy, depth buffer, 3D normal, perspective or raymarch.
+                // Every fourth realm becomes a true mirrored kaleidoscope. Folding the
+                // same complex plane avoids a second fractal iteration pass on Pixel 8a.
+                if (cycle % 4 == 2 || realmVariant > 0.88) {
+                    float kaleidoSectors=6.0+floor(realmVariant*7.0);
+                    float sectorAngle=6.2831853/kaleidoSectors;
+                    float kaleidoAngle=atan(plane.y,plane.x);
+                    float foldedAngle=abs(mod(kaleidoAngle+sectorAngle*0.5,sectorAngle)-sectorAngle*0.5);
+                    vec2 kaleidoPlane=vec2(cos(foldedAngle),sin(foldedAngle))*length(plane);
+                    plane=mix(plane,kaleidoPlane,0.94);
+                }
                 vec3 fractalSample=fractalField(plane,family,phase+mids*0.16+highs*0.055);
                 float orbitRidge=exp(-fractalSample.y*(8.0+highs*8.0));
                 float escapeEdge=1.0-smoothstep(0.04,0.19,fractalSample.x);
@@ -1380,7 +1445,7 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
                     float touchPhase=phase+touchVariant*6.28318;
                     float ringRadius=0.10+age*0.075;
                     float ring=exp(-abs(radius-ringRadius)*42.0)*fade;
-                    float localInfluence=exp(-dot(delta,delta)*17.0)*fade;
+                    float localInfluence=exp(-dot(delta,delta)*12.5)*fade;
                     vec3 eventColor=palette(age*0.09+s.w*0.17+touchPhase,float(species)+eventKind+touchVariant*2.0+1.0,float(touchFamily)+2.0);
                     float dedicatedTouch=moodTouchPattern(delta,age,moodId,touchPhase);
                     vec3 dedicatedTouchColor=mix(moodPrimary(touchPhase+age*0.12),moodAccent(touchPhase),0.12);
@@ -1389,7 +1454,7 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
                     float miniFractal=exp(-abs(petal-radius*5.0)*13.0)*localInfluence;
                     float trueMini=0.0;
                     if(localInfluence>0.012){
-                        float touchScale=mix(2.7,5.4,worldHash(touchVariant*31.7+float(i)*0.17));
+                        float touchScale=mix(3.1,6.2,worldHash(touchVariant*31.7+float(i)*0.17));
                         vec2 miniCoord=rot2(delta*touchScale, (touchVariant-0.5)*2.4)+
                             vec2(0.12*sin(age+touchPhase),0.10*cos(age*0.7-touchPhase));
                         vec2 mini=miniFractalField(miniCoord,touchFamily,touchPhase+age*0.22);
@@ -1399,12 +1464,12 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
                         vec2 dedicatedMini=touchFractalField(miniCoord*0.88,touchType,touchPhase+age*0.22);
                         float dedicatedGlow=(1.0-smoothstep(0.12,0.82,dedicatedMini.x))*
                             exp(-dedicatedMini.y*12.0)*localInfluence;
-                        trueMini=max(trueMini,dedicatedGlow*0.92);
+                        trueMini=max(trueMini,dedicatedGlow*1.18);
                     }
-                    col+=eventColor*(ring*0.34+miniFractal*0.22+trueMini*0.52+localInfluence*0.06);
+                    col+=eventColor*(ring*0.34+miniFractal*0.24+trueMini*0.82+localInfluence*0.07);
                     if(eventKind<1.0) col+=eventColor*localInfluence*0.13;
                     else if(eventKind<2.0) col+=eventColor*ring*0.20;
-                    else if(eventKind<3.0) col+=eventColor*(miniFractal*0.20+trueMini*0.52);
+                    else if(eventKind<3.0) col+=eventColor*(miniFractal*0.28+trueMini*0.76);
                     else if(eventKind<4.0) col+=eventColor*exp(-abs(radius-(0.08+0.04*sin(age*1.8)))*32.0)*fade*0.24;
 
                     // Tesla-coil touch: a fast branching bolt shoots away from the finger.
