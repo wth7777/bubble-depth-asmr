@@ -285,6 +285,10 @@ private fun StillwaterApp(audio: AsmrAudioEngine, prefs: android.content.SharedP
     var expandedDrift by remember { mutableStateOf<String?>(null) }
     var expandedSound by remember { mutableStateOf(false) }
     var sandView by remember { mutableStateOf<SandDriftView?>(null) }
+    // Separate daytime scene preference: default to open dry sand; shoreline is opt-in.
+    var sandShorelineEnabled by remember {
+        mutableStateOf(prefs.getBoolean("sand_daytime_shoreline_enabled", false))
+    }
     var fractalDriftView by remember { mutableStateOf<FractalDriftView?>(null) }
     var sandSiftVolume by remember { mutableStateOf(prefs.getFloat("sand_sift_volume", 0.72f)) }
     var sandWaveVolume by remember {
@@ -320,7 +324,7 @@ private fun StillwaterApp(audio: AsmrAudioEngine, prefs: android.content.SharedP
     val coloredNoiseEnabled = remember { mutableStateListOf(*(0..2).map { prefs.getBoolean("luminous_noise_enabled_$it", false) }.toTypedArray()) }
     LaunchedEffect(Unit) {
         prefs.edit()
-            .putBoolean("sand_shoreline_enabled", true)
+            .putBoolean("sand_daytime_shoreline_enabled", sandShorelineEnabled)
             .putBoolean("sand_bioluminescent_night", false)
             .apply()
         healingVolumes.forEachIndexed { index, level -> audio.setHealingVolume(index, level) }
@@ -389,7 +393,7 @@ private fun StillwaterApp(audio: AsmrAudioEngine, prefs: android.content.SharedP
                     factory = { context -> SandDriftView(context).also { view ->
                         sandView = view
                         view.setSandSoundVolume(sandSiftVolume * ambientVolume.coerceIn(0f, 1f))
-                        view.setShorelineEnabled(true)
+                        view.setShorelineEnabled(sandShorelineEnabled)
                         view.setShorelineWaveMotion(sandWaveMotion)
                         view.setWaveAmbienceVolume(
                             sandWaveVolume * ambientVolume.coerceIn(0f, 1f)
@@ -398,7 +402,7 @@ private fun StillwaterApp(audio: AsmrAudioEngine, prefs: android.content.SharedP
                     update = { view ->
                         if (sandView !== view) sandView = view
                         view.setSandSoundVolume(sandSiftVolume * ambientVolume.coerceIn(0f, 1f))
-                        view.setShorelineEnabled(true)
+                        view.setShorelineEnabled(sandShorelineEnabled)
                         view.setShorelineWaveMotion(sandWaveMotion)
                         view.setWaveAmbienceVolume(
                             sandWaveVolume * ambientVolume.coerceIn(0f, 1f)
@@ -578,29 +582,34 @@ private fun StillwaterApp(audio: AsmrAudioEngine, prefs: android.content.SharedP
                                     fontWeight = FontWeight.SemiBold
                                 )
                                 Text(
-                                    "The shoreline stays in the background while the sand remains the focus",
+                                    "Choose open sand or add the gentle daytime shoreline.",
                                     color = Mist.copy(alpha = .82f),
                                     fontSize = 11.sp
                                 )
-                                Row(
-                                    Modifier.fillMaxWidth()
-                                        .clip(RoundedCornerShape(14.dp))
-                                        .background(Teal.copy(alpha = .13f))
-                                        .border(1.dp, Teal.copy(alpha = .55f), RoundedCornerShape(14.dp))
-                                        .padding(12.dp),
-                                    verticalAlignment = Alignment.CenterVertically
+                                ColorModeChoice(
+                                    "Regular Sand",
+                                    "Open sand for digging and sculpting; no shoreline or ocean.",
+                                    !sandShorelineEnabled,
+                                    Gold
                                 ) {
-                                    Column(Modifier.weight(1f)) {
-                                        Text("Gentle Daytime Shoreline", color = Pearl, fontSize = 14.sp, fontWeight = FontWeight.Medium)
-                                        Text(
-                                            "A small translucent turquoise shoreline; the sand remains the focus",
-                                            color = Mist.copy(alpha = .78f),
-                                            fontSize = 11.sp
-                                        )
-                                    }
-                                    Text("ON", color = Teal, fontSize = 9.sp, letterSpacing = 1.sp)
+                                    audio.playUiClick()
+                                    sandShorelineEnabled = false
+                                    prefs.edit().putBoolean("sand_daytime_shoreline_enabled", false).apply()
+                                    sandView?.setShorelineEnabled(false)
+                                }
+                                ColorModeChoice(
+                                    "Gentle Shoreline",
+                                    "Adds translucent turquoise water, small waves, and foam.",
+                                    sandShorelineEnabled,
+                                    Teal
+                                ) {
+                                    audio.playUiClick()
+                                    sandShorelineEnabled = true
+                                    prefs.edit().putBoolean("sand_daytime_shoreline_enabled", true).apply()
+                                    sandView?.setShorelineEnabled(true)
                                 }
                             }
+                            if (sandShorelineEnabled) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Text("WATER MOVEMENT", color = Gold, fontSize = 11.sp, letterSpacing = 2.sp, fontWeight = FontWeight.SemiBold)
                                 Spacer(Modifier.weight(1f))
@@ -625,6 +634,7 @@ private fun StillwaterApp(audio: AsmrAudioEngine, prefs: android.content.SharedP
                                 color = Mist.copy(alpha = 0.68f),
                                 fontSize = 10.sp
                             )
+                            }
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Text("SAND SOUND CONTROLS", color = Gold, fontSize = 11.sp, letterSpacing = 2.sp, fontWeight = FontWeight.SemiBold)
                                 Spacer(Modifier.weight(1f))
@@ -643,20 +653,18 @@ private fun StillwaterApp(audio: AsmrAudioEngine, prefs: android.content.SharedP
                                 sandView?.setSandSoundVolume(sandSiftVolume * ambientVolume.coerceIn(0f, 1f))
                                 prefs.edit().putFloat("sand_sift_volume", it).apply()
                             }
-                            VolumeControl(
-                                "Ocean waves sound",
-                                sandWaveVolume,
-                                onPreview = audio::previewSlider
-                            ) {
-                                sandWaveVolume = it
-
-                                sandView?.setWaveAmbienceVolume(
-                                    it * ambientVolume.coerceIn(0f, 1f)
-                                )
-
-                                prefs.edit()
-                                    .putFloat("sand_wave_volume", it)
-                                    .apply()
+                            if (sandShorelineEnabled) {
+                                VolumeControl(
+                                    "Ocean waves sound",
+                                    sandWaveVolume,
+                                    onPreview = audio::previewSlider
+                                ) {
+                                    sandWaveVolume = it
+                                    sandView?.setWaveAmbienceVolume(
+                                        it * ambientVolume.coerceIn(0f, 1f)
+                                    )
+                                    prefs.edit().putFloat("sand_wave_volume", it).apply()
+                                }
                             }
                         }
                     }
