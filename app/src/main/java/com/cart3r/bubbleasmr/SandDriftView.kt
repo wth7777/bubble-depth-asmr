@@ -585,21 +585,20 @@ class SandDriftView(context: Context) : View(context) {
 
         // One slow, screen-scale wave cycle. The visible breaker and shoreline
         // run-up share this cadence so the beach reads as one coherent event.
-        val rawPhase = t / 10.8f +
+        val rawPhase = t / 6.8f +
             nx * .025f +
             .018f * sin(nx * (Math.PI.toFloat() * 2f * 1.4f) + t * .13f)
 
         val phase = ((rawPhase % 1f) + 1f) % 1f
 
-        // Water advances relatively quickly, then retreats more slowly.
-        // Sharpened transition curve: steeper in the middle, flat at turning points,
-        // synchronized to the 10.8-second breaker cadence.
-        val runUp = if (phase < .38f) {
-            val u = phase / .38f
+        // Faster 6.8-second wave: 32% approach, 68% retreat. Both legs
+        // are faster than the previous 10.8-second cycle.
+        val runUp = if (phase < .32f) {
+            val u = phase / .32f
             // 6th-order smootherstep: flat at endpoints, steeper in the middle
             u * u * u * (u * (u * 6f - 15f) + 10f)
         } else {
-            val u = (phase - .38f) / .62f
+            val u = (phase - .32f) / .68f
             1f - u * u * u * (u * (u * 6f - 15f) + 10f)
         }
 
@@ -620,19 +619,19 @@ class SandDriftView(context: Context) : View(context) {
             sin(nx * 17f + t * .17f) * .005f +
             sin(nx * 31f - t * .12f) * .003f
 
-        // Sand-first composition: keep the shoreline around 30-36% down the
-        // screen so roughly 64-70% remains visible, sculptable sand. The water
-        // stays present as a narrow atmospheric band rather than dominating view.
+        // The retreat now pulls almost to the top screen edge (~7.5%); the
+        // incoming wash advances down to roughly 35%, creating a clearly visible
+        // long withdrawal rather than the previous shallow 7.5%-screen excursion.
         val normalizedEdge =
-            .285f +
-            centerBowl * .018f +
-            runUp * .075f * group +
+            .075f +
+            centerBowl * .012f +
+            runUp * .285f * group +
             shortWave * .72f +
             irregular * .72f
 
         // Wide safety bounds; normal wave motion must not hit either clamp.
         return (normalizedEdge * gridH)
-            .coerceIn(gridH * .265f, gridH * .385f)
+            .coerceIn(gridH * .045f, gridH * .395f)
     }
 
     private fun drawShoreline(canvas: Canvas) {
@@ -685,33 +684,9 @@ class SandDriftView(context: Context) : View(context) {
 
             // Plankton excitation is no longer deposited by the gentle shoreline
             // wash. The offshore secondary breaker/foam event is the primary source.
-            if (previous.isFinite() && yEdge < previous - .12f) {
-                // The wave is retreating. Leave a damp band behind.
-                val from = max(0, yEdge.toInt())
-                val to = min(gridH - 1, (previous + 1f).toInt())
-
-                for (gy in from..to) {
-                    val distance =
-                        (gy - yEdge) / max(1f, previous - yEdge)
-
-                    val bandShape = (
-                        1f - abs(distance - .35f) / .65f
-                    ).coerceIn(0f, 1f)
-
-                    val fade = .62f + .38f * bandShape
-
-                    val idx = gy * gridW + x
-                    val wetValue = fade * .92f
-
-                    if (wetValue > shorelineWet[idx] + .002f) {
-                        shorelineWet[idx] = wetValue
-                        shorelineWetDirty = true
-                        shorelineWetHasMoisture = true
-                    }
-
-                }
-                // No retreat-edge plankton deposits: shoreline glow stays minimal.
-            }
+            // Retreat does not re-apply moisture every frame. Cells were wetted
+            // on water contact above; once exposed, their own four-second dry-down
+            // begins immediately. A later water contact resets them to fully wet.
 
             shorelinePreviousEdge[x] = yEdge
         }
@@ -779,16 +754,18 @@ class SandDriftView(context: Context) : View(context) {
             lastShorelineWetUpdateMs = now
 
             if (shorelineWetHasMoisture) {
-                // Slow moisture memory: wet sand visibly darkens, then dries gradually.
-                val dryFactor = kotlin.math.exp(-dryDt / 22.0f)
+                // Wet cells stay fully wet while the water covers them. The
+                // instant a cell is exposed, its moisture falls linearly to dry
+                // color over four seconds. Re-contact restores it to 1.0 above,
+                // restarting the complete four-second recovery.
                 var anyWet = false
-
                 for (i in shorelineWet.indices) {
                     val before = shorelineWet[i]
-
                     if (before > .003f) {
-                        val after = before * dryFactor
-
+                        val gx = i % gridW
+                        val gy = i / gridW
+                        val stillSubmerged = gy.toFloat() <= shorelineCurrentEdge[gx]
+                        val after = if (stillSubmerged) 1f else (before - dryDt * .25f).coerceAtLeast(0f)
                         if (after > .003f) {
                             shorelineWet[i] = after
                             anyWet = true

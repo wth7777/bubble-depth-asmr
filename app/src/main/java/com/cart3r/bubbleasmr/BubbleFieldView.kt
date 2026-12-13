@@ -90,6 +90,7 @@ class BubbleFieldView(context: Context, private var audio: AsmrAudioEngine) : Vi
     @Volatile private var waterUndercurrentEnabled = false
     @Volatile private var bubbleSize: BubbleSize = BubbleSize.PEARL
     private var spacing = 0f
+    private var baseSpacing = 0f
     private var radius = 0f
     private var lastFrameNs = 0L
     private var lastHapticMs = 0L
@@ -115,9 +116,10 @@ class BubbleFieldView(context: Context, private var audio: AsmrAudioEngine) : Vi
     fun setBubbleSize(size: BubbleSize) {
         if (bubbleSize == size) return
         bubbleSize = size
-        val newRadius = spacing * size.radiusFactor
-        bubbles.forEach { it.radius = newRadius }
-        invalidate()
+        // Rebuild the grid when size changes so Beach Ball gets genuinely wider
+        // cell spacing, not merely a larger circle inside the old crowded grid.
+        if (width > 0 && height > 0) createField(width.toFloat(), height.toFloat())
+        else invalidate()
     }
     fun setColorMode(mode: BubbleColorMode) {
         if (colorMode != mode) {
@@ -168,17 +170,15 @@ class BubbleFieldView(context: Context, private var audio: AsmrAudioEngine) : Vi
 
     private fun createField(w: Float, h: Float) {
         bubbles.clear(); fingers.clear(); indentMarks.clear()
-        spacing = (min(w, h) / if (w > h) 22f else 21f).coerceIn(16f * density, 23f * density)
-        radius = spacing * bubbleSize.radiusFactor
+        baseSpacing = (min(w, h) / if (w > h) 22f else 21f).coerceIn(16f * density, 23f * density)
+        // Beach Ball uses a 1.55x cell pitch in BOTH axes. Its radius stays
+        // 0.70x the normal base pitch, leaving a real 0.15x-base gap between
+        // neighboring circles. Rows and columns therefore reduce naturally;
+        // no arbitrary four-row trim and no horizontal/vertical overlap.
+        spacing = if (bubbleSize == BubbleSize.BEACH_BALL) baseSpacing * 1.55f else baseSpacing
+        radius = baseSpacing * bubbleSize.radiusFactor
         val cols = (w / spacing).toInt().coerceAtLeast(1)
-        val fullRows = (h / spacing).toInt().coerceAtLeast(1)
-        // Beach Ball bubbles need more breathing room: keep the horizontal
-        // layout intact but remove four centered rows from the tall field.
-        val rows = if (bubbleSize == BubbleSize.BEACH_BALL) {
-            (fullRows - 4).coerceAtLeast(1)
-        } else {
-            fullRows
-        }
+        val rows = (h / spacing).toInt().coerceAtLeast(1)
         val startX = (w - (cols - 1) * spacing) * 0.5f
         val startY = (h - (rows - 1) * spacing) * 0.5f
         var seed = 0x4C41524D
@@ -364,7 +364,7 @@ class BubbleFieldView(context: Context, private var audio: AsmrAudioEngine) : Vi
         // Soft opal palette: a restrained champagne surface transitions through
         // apricot, coral, rose, violet, blue, teal and finally deep plum.
         val colors = intArrayOf(
-            Color.rgb(239, 213, 126), Color.rgb(238, 185, 133), Color.rgb(231, 147, 128),
+            Color.rgb(255, 222, 92), Color.rgb(244, 190, 126), Color.rgb(231, 147, 128),
             Color.rgb(215, 119, 145), Color.rgb(194, 105, 164), Color.rgb(166, 101, 184),
             Color.rgb(135, 100, 190), Color.rgb(109, 104, 184), Color.rgb(91, 116, 174),
             Color.rgb(77, 133, 160), Color.rgb(69, 145, 139), Color.rgb(76, 151, 117),
