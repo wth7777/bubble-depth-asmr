@@ -958,7 +958,6 @@ class SandDriftView(context: Context) : View(context) {
 
         canvas.drawPath(path, shorelinePaint)
         shorelinePaint.shader = null
-        drawShallowWaterContours(canvas, edge, elapsed, density, path)
 
         if (bioluminescentNightEnabled) {
             drawBioluminescentWater(
@@ -969,14 +968,8 @@ class SandDriftView(context: Context) : View(context) {
                 now
             )
 
-            drawBioluminescentWaveEdge(
-                canvas,
-                edge,
-                density
-            )
         }
 
-        drawGentleNearshoreWaves(canvas, edge, elapsed, density)
         drawSecondaryBreakingWaves(canvas, edge, elapsed, density)
 
         // No continuous shoreline stroke: the edge is defined by the translucent
@@ -1435,7 +1428,7 @@ class SandDriftView(context: Context) : View(context) {
             val breakOffset = 0.052f + breakerHash(slot, 701) * 0.075f
             val foamRunout = (14f + breakerHash(slot, 809) * 28f) *
                 (0.62f + strength * 0.55f)
-            val foamLife = 1.65f + breakerHash(slot, 907) * 1.15f
+            val foamLife = 2.05f + breakerHash(slot, 907) * 1.25f
             val progress = (age / duration).coerceIn(0f, 1f)
             val breakAge = age - duration * breakProgress
 
@@ -1491,13 +1484,13 @@ class SandDriftView(context: Context) : View(context) {
                 val travel = 1f - exp(-breakAge * (1.15f + speed * 2.4f))
                 val fade = (1f - t * t) * strength
                 nearshoreWaveFoamPaint.color = foamColor
-                nearshoreWaveFoamPaint.strokeWidth = (0.8f + strength * 1.1f) * density
+                nearshoreWaveFoamPaint.strokeWidth = (1.35f + strength * 1.55f) * density
                 foamFillPaint.color = foamColor
 
-                for (x in 5 until gridW - 5 step 5) {
+                for (x in 5 until gridW - 5 step 4) {
                     val nx = x.toFloat() / (gridW - 1)
                     val along = breakerHash(x / 5, slot + 1709)
-                    if (along < 0.22f) continue
+                    if (along < 0.16f) continue
                     val localOffset = breakOffset +
                         0.009f * sin(nx * 13f + slot * 0.71f) +
                         (breakerHash(x / 7, slot + 1201) - 0.5f) * 0.012f
@@ -1508,16 +1501,16 @@ class SandDriftView(context: Context) : View(context) {
                         (patchNoise - 0.5f) * (2.5f + 4.5f * travel)
                     val px = x * scaleX
                     val py = patchY * scaleY
-                    val alpha = (fade * (48f + patchNoise * 82f)).toInt().coerceIn(0, 125)
+                    val alpha = (fade * (58f + patchNoise * 92f)).toInt().coerceIn(0, 145)
                     if (alpha < 5) continue
 
                     nearshoreWaveFoamPaint.alpha = alpha
-                    val dashLength = (2.5f + patchNoise * 5.0f) * scaleX
+                    val dashLength = (3.0f + patchNoise * 6.0f) * scaleX
                     val sideDrift = (breakerHash(x, slot + 2203) - 0.5f) * 2.8f * density
                     canvas.drawLine(px, py, px + dashLength, py + sideDrift, nearshoreWaveFoamPaint)
 
-                    foamFillPaint.alpha = (alpha * 0.76f).toInt().coerceIn(0, 100)
-                    val radius = (0.48f + patchNoise * 0.85f) * density
+                    foamFillPaint.alpha = (alpha * 0.82f).toInt().coerceIn(0, 118)
+                    val radius = (0.62f + patchNoise * 1.0f) * density
                     canvas.drawCircle(px + dashLength * 0.42f, py - radius * 0.4f, radius, foamFillPaint)
                     if (patchNoise > 0.48f) {
                         val trailing = (breakerHash(x / 5, slot + 2609) - 0.5f) * 5.0f * density
@@ -2046,54 +2039,9 @@ sedimentDelta[donor] -= carried
         val elapsedSeconds =
             (SystemClock.uptimeMillis() - shorelineStartMs) * 0.001f
 
-        // Generate irregular foam only at a genuine advancing breaker/turning crest.
-        for (x in 3 until gridW - 3 step 3) {
-            val phase = shorelineFoamPhaseAt(x, elapsedSeconds)
-            val advance = shorelineFoamAdvance[x]
-            if (phase < 0.08f) shorelineFoamCycleSpawned[x] = false
-
-            val inBreakerWindow = phase >= 0.275f && phase <= 0.365f
-            // The shoreline wash is not the main breaker. Permit only a rare,
-            // delicate trace here; the independent offshore breaker below owns
-            // the visible foam event and its forward momentum.
-            val quietTrace = breakerHash(x / 3, kotlin.math.floor(elapsedSeconds / 9.2f).toInt() + 7919)
-            if (allowSpawn && !shorelineFoamCycleSpawned[x] &&
-                inBreakerWindow && advance >= 0.035f && quietTrace > 0.94f
-            ) {
-                shorelineFoamCycleSpawned[x] = true
-                val spawnCount = (advance * 1.15f).toInt().coerceIn(1, 2)
-                repeat(spawnCount) {
-                    if (shorelineFoam.size >= 850) return@repeat
-                    val spreadX = (nextFoamRandom() - 0.5f) * 7f
-                    val spawnX = (x + spreadX).coerceIn(1f, (gridW - 2).toFloat())
-                    val spawnY = (
-                        shorelineCurrentEdge[x] - 0.8f + nextFoamRandom() * 2.0f
-                    ).coerceIn(1f, (gridH - 2).toFloat())
-                    val gx = spawnX.toInt().coerceIn(1, gridW - 2)
-                    val gy = spawnY.toInt().coerceIn(1, gridH - 2)
-                    val index = gy * gridW + gx
-                    val alongshore = (nextFoamRandom() - 0.5f) * 1.8f
-                    val vx = waterFlowX[index] * 11f + alongshore
-                    // Positive screen-Y is landward swash; negative is seaward backwash.
-                    // Boundary momentum is already included in waterFlowY.
-                    val vy = waterFlowY[index] * 13f
-                    shorelineFoam.add(
-                        ShoreFoamParticle(
-                            x = spawnX,
-                            y = spawnY,
-                            vx = vx,
-                            vy = vy,
-                            age = 0f,
-                            lifetime = 4.2f,
-                            radius = 0.42f + nextFoamRandom() * 0.72f,
-                            seed = foamRandom,
-                            stranded = false,
-                            strandedAge = 0f
-                        )
-                    )
-                }
-            }
-        }
+        // The first shoreline wash is deliberately foam-free in both day and night.
+        // All visible breaker foam is generated by drawSecondaryBreakingWaves().
+        // Keep the legacy particle advection below intact for compatibility.
 
         val iterator = shorelineFoam.iterator()
         while (iterator.hasNext()) {
