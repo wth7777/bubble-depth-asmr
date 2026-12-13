@@ -200,6 +200,19 @@ class SandDriftView(context: Context) : View(context) {
         color = AndroidColor.WHITE
     }
     private val shorelinePaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    // Low-contrast paired contours add shallow-water depth without introducing
+    // another simulation or a second full-resolution render pass.
+    private val waterContourPath = android.graphics.Path()
+    private val waterContourShadowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeCap = Paint.Cap.ROUND
+        strokeJoin = Paint.Join.ROUND
+    }
+    private val waterContourLightPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeCap = Paint.Cap.ROUND
+        strokeJoin = Paint.Join.ROUND
+    }
     private val foamPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     // Persistent excavation memory ensures the exposed bottom layer stays dark even
     // after the height field locally smooths or settles toward a flatter profile.
@@ -937,6 +950,7 @@ class SandDriftView(context: Context) : View(context) {
 
         canvas.drawPath(path, shorelinePaint)
         shorelinePaint.shader = null
+        drawShallowWaterContours(canvas, edge, elapsed, density, path)
 
         if (bioluminescentNightEnabled) {
             drawBioluminescentWater(
@@ -962,6 +976,69 @@ class SandDriftView(context: Context) : View(context) {
 
         // Keep shoreline animation advancing even when no sand particles are active.
         postInvalidateOnAnimation()
+    }
+
+    /**
+     * Very soft, broken-looking depth contours follow the underwater slope.
+     * They are clipped to the translucent water sheet and remain deliberately
+     * low contrast so the beach still reads as calm shallow water, not stripes.
+     */
+    private fun drawShallowWaterContours(
+        canvas: Canvas,
+        edge: FloatArray,
+        elapsed: Float,
+        density: Float,
+        waterClip: android.graphics.Path
+    ) {
+        val sx = width.toFloat() / (gridW - 1)
+        val sy = height.toFloat() / gridH
+        val offsets = floatArrayOf(18f, 34f, 55f, 79f)
+        val horizon = if (bioluminescentNightEnabled) gridH * 0.135f else 0f
+        val save = canvas.save()
+        canvas.clipPath(waterClip)
+
+        for (band in offsets.indices) {
+            waterContourPath.reset()
+            var started = false
+            for (x in 2 until gridW - 2 step 2) {
+                val nx = x.toFloat() / (gridW - 1)
+                val offset = offsets[band]
+                val swell = sin(nx * 10.5f + elapsed * (0.19f + band * 0.025f)) * (1.2f + band * 0.28f)
+                val cross = sin(nx * 25.0f - elapsed * 0.11f + band * 1.7f) * 0.62f
+                val gy = edge[x] - offset + swell + cross
+                if (gy <= horizon + 5f || gy >= edge[x] - 7f) continue
+                val px = x * sx
+                val py = gy * sy
+                if (!started) {
+                    waterContourPath.moveTo(px, py)
+                    started = true
+                } else {
+                    waterContourPath.lineTo(px, py)
+                }
+            }
+            if (!started) continue
+
+            val depthFade = 1f - band * 0.13f
+            waterContourShadowPaint.color = if (bioluminescentNightEnabled) {
+                AndroidColor.argb((7f * depthFade).toInt(), 0, 9, 18)
+            } else {
+                AndroidColor.argb((8f * depthFade).toInt(), 25, 78, 82)
+            }
+            waterContourShadowPaint.strokeWidth = (1.8f - band * 0.12f) * density
+            canvas.save()
+            canvas.translate(0f, 1.15f * density)
+            canvas.drawPath(waterContourPath, waterContourShadowPaint)
+            canvas.restore()
+
+            waterContourLightPaint.color = if (bioluminescentNightEnabled) {
+                AndroidColor.argb((10f * depthFade).toInt(), 100, 205, 213)
+            } else {
+                AndroidColor.argb((13f * depthFade).toInt(), 218, 246, 229)
+            }
+            waterContourLightPaint.strokeWidth = (0.72f + (3 - band) * 0.08f) * density
+            canvas.drawPath(waterContourPath, waterContourLightPaint)
+        }
+        canvas.restoreToCount(save)
     }
 
     /** Sparse, independently twinkling plankton flashes on the retreating wet film and touch wake. */
@@ -2163,10 +2240,30 @@ sedimentDelta[donor] -= carried
                 // A thin, warm umber darkening: visibly wet, but still recognisably sand.
                 // Day retains natural wet-sand darkening.
                 // Night uses one consistent base sand exposure.
-                val wetShade = shoreDamp * 0.12f
+                val wetShade = shoreDamp * 0.18f
                 r *= 1f - wetShade
                 g *= 1f - wetShade * 0.90f
                 b *= 1f - wetShade * 0.78f
+
+                // Perspective-scaled natural sand ripples: finer and lower contrast
+                // near the distant wash, broader and more legible in the foreground.
+                // This is analytic shading only; it does not alter the sculptable height field.
+                val perspective = ((y.toFloat() / (gridH - 1) - 0.34f) / 0.66f)
+                    .coerceIn(0f, 1f)
+                val rippleFrequency = 0.052f + perspective * 0.052f
+                val sandRidgePhase = x * rippleFrequency +
+                    y * (0.010f + (1f - perspective) * 0.018f) + texture[i] * 1.45f
+                val duneRidge = sin(sandRidgePhase)
+                val rippleVisibility = exposedAmount * (0.35f + perspective * 0.65f)
+                val reliefShade = duneRidge * rippleVisibility * (1.8f + perspective * 4.4f)
+                // A faint broad foreground falloff gives the surface a camera-like depth cue.
+                val foregroundContrast = 0.94f + perspective * 0.06f
+                val sandMidR = 190f
+                val sandMidG = 151f
+                val sandMidB = 101f
+                r = sandMidR + (r - sandMidR) * foregroundContrast + reliefShade
+                g = sandMidG + (g - sandMidG) * foregroundContrast + reliefShade * 0.91f
+                b = sandMidB + (b - sandMidB) * foregroundContrast + reliefShade * 0.72f
 
                 if (bioluminescentNightEnabled) {
                     val trailGlow = bioTrail[i].coerceIn(0f, 1f)
