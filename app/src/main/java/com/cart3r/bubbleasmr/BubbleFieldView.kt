@@ -26,7 +26,7 @@ import kotlin.math.sin
 import kotlin.math.sqrt
 
 enum class BubbleColorMode { OPAL, RAINBOW_DRIFT, DARK_TOUCH_GLOW, NEON }
-enum class BubbleSize(val radiusFactor: Float) { PEARL(0.43f), PETITE(0.34f), BEACH_BALL(0.58f) }
+enum class BubbleSize(val radiusFactor: Float) { PEARL(0.43f), PETITE(0.34f), BEACH_BALL(0.70f) }
 
 
 /** Explicit motor test so device vibration can be separated from speaker bass. */
@@ -171,7 +171,14 @@ class BubbleFieldView(context: Context, private var audio: AsmrAudioEngine) : Vi
         spacing = (min(w, h) / if (w > h) 22f else 21f).coerceIn(16f * density, 23f * density)
         radius = spacing * bubbleSize.radiusFactor
         val cols = (w / spacing).toInt().coerceAtLeast(1)
-        val rows = (h / spacing).toInt().coerceAtLeast(1)
+        val fullRows = (h / spacing).toInt().coerceAtLeast(1)
+        // Beach Ball bubbles need more breathing room: keep the horizontal
+        // layout intact but remove four centered rows from the tall field.
+        val rows = if (bubbleSize == BubbleSize.BEACH_BALL) {
+            (fullRows - 4).coerceAtLeast(1)
+        } else {
+            fullRows
+        }
         val startX = (w - (cols - 1) * spacing) * 0.5f
         val startY = (h - (rows - 1) * spacing) * 0.5f
         var seed = 0x4C41524D
