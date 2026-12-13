@@ -287,12 +287,6 @@ private fun StillwaterApp(audio: AsmrAudioEngine, prefs: android.content.SharedP
     var sandView by remember { mutableStateOf<SandDriftView?>(null) }
     var fractalDriftView by remember { mutableStateOf<FractalDriftView?>(null) }
     var sandSiftVolume by remember { mutableStateOf(prefs.getFloat("sand_sift_volume", 0.72f)) }
-    var shorelineEnabled by remember { mutableStateOf(prefs.getBoolean("sand_shoreline_enabled", false)) }
-    var bioluminescentNightEnabled by remember {
-        mutableStateOf(
-            prefs.getBoolean("sand_bioluminescent_night", false)
-        )
-    }
     var sandWaveVolume by remember {
         mutableStateOf(
             prefs.getFloat("sand_wave_volume", 0.36f)
@@ -325,6 +319,10 @@ private fun StillwaterApp(audio: AsmrAudioEngine, prefs: android.content.SharedP
     val coloredNoiseVolumes = remember { mutableStateListOf(*(0..2).map { prefs.getFloat("luminous_noise_volume_$it", 0.42f) }.toTypedArray()) }
     val coloredNoiseEnabled = remember { mutableStateListOf(*(0..2).map { prefs.getBoolean("luminous_noise_enabled_$it", false) }.toTypedArray()) }
     LaunchedEffect(Unit) {
+        prefs.edit()
+            .putBoolean("sand_shoreline_enabled", true)
+            .putBoolean("sand_bioluminescent_night", false)
+            .apply()
         healingVolumes.forEachIndexed { index, level -> audio.setHealingVolume(index, level) }
         for (index in 0..12) {
             val enabled = (healingEnabledMask and (1 shl index)) != 0
@@ -391,11 +389,8 @@ private fun StillwaterApp(audio: AsmrAudioEngine, prefs: android.content.SharedP
                     factory = { context -> SandDriftView(context).also { view ->
                         sandView = view
                         view.setSandSoundVolume(sandSiftVolume * ambientVolume.coerceIn(0f, 1f))
-                        view.setShorelineEnabled(shorelineEnabled)
+                        view.setShorelineEnabled(true)
                         view.setShorelineWaveMotion(sandWaveMotion)
-                        view.setBioluminescentNightEnabled(
-                            bioluminescentNightEnabled
-                        )
                         view.setWaveAmbienceVolume(
                             sandWaveVolume * ambientVolume.coerceIn(0f, 1f)
                         )
@@ -403,11 +398,8 @@ private fun StillwaterApp(audio: AsmrAudioEngine, prefs: android.content.SharedP
                     update = { view ->
                         if (sandView !== view) sandView = view
                         view.setSandSoundVolume(sandSiftVolume * ambientVolume.coerceIn(0f, 1f))
-                        view.setShorelineEnabled(shorelineEnabled)
+                        view.setShorelineEnabled(true)
                         view.setShorelineWaveMotion(sandWaveMotion)
-                        view.setBioluminescentNightEnabled(
-                            bioluminescentNightEnabled
-                        )
                         view.setWaveAmbienceVolume(
                             sandWaveVolume * ambientVolume.coerceIn(0f, 1f)
                         )
@@ -586,138 +578,27 @@ private fun StillwaterApp(audio: AsmrAudioEngine, prefs: android.content.SharedP
                                     fontWeight = FontWeight.SemiBold
                                 )
                                 Text(
-                                    "Keep the original dry beach, or bring in a gentle shoreline",
+                                    "The shoreline stays in the background while the sand remains the focus",
                                     color = Mist.copy(alpha = .82f),
                                     fontSize = 11.sp
                                 )
                                 Row(
                                     Modifier.fillMaxWidth()
                                         .clip(RoundedCornerShape(14.dp))
-                                        .background(if (!shorelineEnabled) Teal.copy(alpha = .13f) else Color(0x16000000))
-                                        .border(
-                                            1.dp,
-                                            if (!shorelineEnabled) Teal.copy(alpha = .55f) else Color(0x22FFFFFF),
-                                            RoundedCornerShape(14.dp)
-                                        )
-                                        .clickable {
-                                            audio.playUiClick()
-                                            shorelineEnabled = false
-                                            bioluminescentNightEnabled = false
-                                            prefs.edit()
-                                                .putBoolean("sand_shoreline_enabled", false)
-                                                .putBoolean("sand_bioluminescent_night", false)
-                                                .apply()
-                                            sandView?.setShorelineEnabled(false)
-                                            sandView?.setBioluminescentNightEnabled(false)
-                                        }
+                                        .background(Teal.copy(alpha = .13f))
+                                        .border(1.dp, Teal.copy(alpha = .55f), RoundedCornerShape(14.dp))
                                         .padding(12.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Column(Modifier.weight(1f)) {
-                                        Text("Dry Sand", color = Pearl, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                                        Text("Gentle Daytime Shoreline", color = Pearl, fontSize = 14.sp, fontWeight = FontWeight.Medium)
                                         Text(
-                                            "The original untouched beach experience",
+                                            "A small translucent turquoise shoreline; the sand remains the focus",
                                             color = Mist.copy(alpha = .78f),
                                             fontSize = 11.sp
                                         )
                                     }
-                                    if (!shorelineEnabled) {
-                                        Text("SELECTED", color = Teal, fontSize = 9.sp, letterSpacing = 1.sp)
-                                    }
-                                }
-                                Row(
-                                    Modifier.fillMaxWidth()
-                                        .clip(RoundedCornerShape(14.dp))
-                                        .background(if (shorelineEnabled) Teal.copy(alpha = .13f) else Color(0x16000000))
-                                        .border(
-                                            1.dp,
-                                            if (shorelineEnabled) Teal.copy(alpha = .55f) else Color(0x22FFFFFF),
-                                            RoundedCornerShape(14.dp)
-                                        )
-                                        .clickable {
-                                            audio.playUiClick()
-                                            shorelineEnabled = true
-                                            bioluminescentNightEnabled = false
-                                            prefs.edit()
-                                                .putBoolean("sand_shoreline_enabled", true)
-                                                .putBoolean("sand_bioluminescent_night", false)
-                                                .apply()
-                                            sandView?.setShorelineEnabled(true)
-                                            sandView?.setBioluminescentNightEnabled(false)
-                                        }
-                                        .padding(12.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Column(Modifier.weight(1f)) {
-                                        Text("Gentle Shoreline", color = Pearl, fontSize = 14.sp, fontWeight = FontWeight.Medium)
-                                        Text(
-                                            "Irregular waves, wet sand and soft foam",
-                                            color = Mist.copy(alpha = .78f),
-                                            fontSize = 11.sp
-                                        )
-                                    }
-                                    if (shorelineEnabled) {
-                                        Text("SELECTED", color = Teal, fontSize = 9.sp, letterSpacing = 1.sp)
-                                    }
-                                }
-
-                                Row(
-                                    Modifier.fillMaxWidth()
-                                        .clip(RoundedCornerShape(14.dp))
-                                        .background(
-                                            if (bioluminescentNightEnabled)
-                                                Color(0xFF16404A)
-                                            else
-                                                Color(0x16000000)
-                                        )
-                                        .border(
-                                            1.dp,
-                                            if (bioluminescentNightEnabled)
-                                                Color(0xFF55DCCF).copy(alpha = 0.65f)
-                                            else
-                                                Color(0x22FFFFFF),
-                                            RoundedCornerShape(14.dp)
-                                        )
-                                        .clickable {
-                                            audio.playUiClick()
-
-                                            shorelineEnabled = true
-                                            bioluminescentNightEnabled = true
-
-                                            prefs.edit()
-                                                .putBoolean("sand_shoreline_enabled", true)
-                                                .putBoolean("sand_bioluminescent_night", true)
-                                                .apply()
-
-                                            sandView?.setShorelineEnabled(true)
-                                            sandView?.setBioluminescentNightEnabled(true)
-                                        }
-                                        .padding(12.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Column(Modifier.weight(1f)) {
-                                        Text(
-                                            "Bioluminescent Night",
-                                            color = Pearl,
-                                            fontSize = 14.sp,
-                                            fontWeight = FontWeight.Medium
-                                        )
-
-                                        Text(
-                                            "Glowing plankton, luminous waves and midnight-blue water",
-                                            color = Mist.copy(alpha = 0.78f),
-                                            fontSize = 11.sp
-                                        )
-                                    }
-
-                                    if (bioluminescentNightEnabled) {
-                                        Text(
-                                            "SELECTED",
-                                            color = Color(0xFF70E7DC),
-                                            fontSize = 9.sp,
-                                            letterSpacing = 1.sp
-                                        )
-                                    }
+                                    Text("ON", color = Teal, fontSize = 9.sp, letterSpacing = 1.sp)
                                 }
                             }
                             Row(verticalAlignment = Alignment.CenterVertically) {

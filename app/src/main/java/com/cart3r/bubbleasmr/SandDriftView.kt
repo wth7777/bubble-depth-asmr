@@ -53,7 +53,7 @@ class SandDriftView(context: Context) : View(context) {
     private var foamRandom = 0x61C88647
     private var lastFoamUpdateMs = 0L
 
-    private var bioluminescentNightEnabled = false
+    private val bioluminescentNightEnabled = false
 
     private val bioParticles = ArrayList<BioPlanktonParticle>(540)
 
@@ -404,29 +404,16 @@ class SandDriftView(context: Context) : View(context) {
         invalidate()
     }
 
+    /** Bioluminescent night was retired; retain a no-op compatibility hook. */
     fun setBioluminescentNightEnabled(enabled: Boolean) {
-        if (bioluminescentNightEnabled == enabled) return
-
-        if (enabled) {
-            setShorelineEnabled(true)
-            bioluminescentNightEnabled = true
-            seedBioParticles()
-            lastBioParticleUpdateMs = 0L
-            lastBioTrailUpdateMs = 0L
-            lastBioRenderMs = 0L
-        } else {
-            bioluminescentNightEnabled = false
-            bioParticles.clear()
-            bioTrail.fill(0f)
-            bioTouchPoints.clear()
-            lastBioTouchExcitation.clear()
-            lastBioParticleUpdateMs = 0L
-            lastBioTrailUpdateMs = 0L
-            lastBioRenderMs = 0L
-            bioTouchPointer.fill(-1)
-        }
-
-        needsRender = true
+        // Daytime shoreline is the sole supported Sand Drift scene.
+        if (bioParticles.isNotEmpty()) bioParticles.clear()
+        bioTrail.fill(0f)
+        bioImpact.fill(0f)
+        bioTouch.fill(0f)
+        bioTouchPoints.clear()
+        lastBioTouchExcitation.clear()
+        bioTouchPointer.fill(-1)
         invalidate()
     }
 
@@ -641,17 +628,19 @@ class SandDriftView(context: Context) : View(context) {
             sin(nx * 17f + t * .17f) * .005f +
             sin(nx * 31f - t * .12f) * .003f
 
-        // Resting shoreline averages about 44% shallow water / 56% sculptable sand.
+        // Sand-first composition: keep the shoreline around 30-36% down the
+        // screen so roughly 64-70% remains visible, sculptable sand. The water
+        // stays present as a narrow atmospheric band rather than dominating view.
         val normalizedEdge =
-            .365f +
-            centerBowl * .025f +
-            runUp * .13f * group +
-            shortWave +
-            irregular
+            .285f +
+            centerBowl * .018f +
+            runUp * .075f * group +
+            shortWave * .72f +
+            irregular * .72f
 
         // Wide safety bounds; normal wave motion must not hit either clamp.
         return (normalizedEdge * gridH)
-            .coerceIn(gridH * .30f, gridH * .54f)
+            .coerceIn(gridH * .265f, gridH * .385f)
     }
 
     private fun drawShoreline(canvas: Canvas) {
