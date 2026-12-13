@@ -180,11 +180,6 @@ class SandDriftView(context: Context) : View(context) {
     // the proven v2.5 shoreline foam transport or terrain timing.
     private val nearshoreWavePath = android.graphics.Path()
     private val nearshoreWaveHighlightPath = android.graphics.Path()
-    // Per-event contact memory: once a secondary-breaker foam patch reaches exposed
-    // sand, its Y position is latched so later shoreline retreat cannot pull it along.
-    private val breakerFoamContactY = Array(3) { FloatArray(gridW) { Float.NaN } }
-    private val breakerFoamBaseEdge = Array(3) { FloatArray(gridW) { Float.NaN } }
-    private val breakerFoamContactSlot = IntArray(3) { Int.MIN_VALUE }
     private val nearshoreWaveWashPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
         strokeCap = Paint.Cap.ROUND
@@ -379,9 +374,6 @@ class SandDriftView(context: Context) : View(context) {
         shorelineStepRetreat.fill(0f)
         shorelineFoamAdvance.fill(0f)
         shorelineSimulationTimeDebt = 0f
-        breakerFoamContactY.forEach { it.fill(Float.NaN) }
-        breakerFoamBaseEdge.forEach { it.fill(Float.NaN) }
-        breakerFoamContactSlot.fill(Int.MIN_VALUE)
         lastShorelineTerrainUpdateMs = 0L
         shorelineFoamCycleSpawned.fill(false)
         shorelineWetDirty = false
@@ -591,9 +583,9 @@ class SandDriftView(context: Context) : View(context) {
         val nx = x.toFloat() / (gridW - 1)
         val t = nowSeconds
 
-        // A 9.2-second wave cycle with a slight phase difference
-        // across the shoreline creates a traveling, irregular front.
-        val rawPhase = t / 9.2f +
+        // One slow, screen-scale wave cycle. The visible breaker and shoreline
+        // run-up share this cadence so the beach reads as one coherent event.
+        val rawPhase = t / 14.8f +
             nx * .025f +
             .018f * sin(nx * (Math.PI.toFloat() * 2f * 1.4f) + t * .13f)
 
@@ -601,7 +593,7 @@ class SandDriftView(context: Context) : View(context) {
 
         // Water advances relatively quickly, then retreats more slowly.
         // Sharpened transition curve: steeper in the middle, flat at turning points,
-        // same 9.2-second period preserved.
+        // synchronized to the 14.8-second breaker cadence.
         val runUp = if (phase < .34f) {
             val u = phase / .34f
             // 6th-order smootherstep: flat at endpoints, steeper in the middle
@@ -940,6 +932,7 @@ class SandDriftView(context: Context) : View(context) {
         // Reuse the exact water-sheet boundary and clip; caustics/glints remain
         // inside the translucent water and never spill onto exposed sand.
         drawWaterOptics(canvas, path, elapsed, density)
+        drawGentleNearshoreWaves(canvas, edge, elapsed, density)
         drawSecondaryBreakingWaves(canvas, edge, elapsed, density)
 
         // No continuous shoreline stroke: the edge is defined by the translucent
@@ -1362,8 +1355,9 @@ class SandDriftView(context: Context) : View(context) {
     }
 
     /**
-     * First event: a quiet, shallow shoreline wash. It advances and retreats gently
-     * but deliberately does not create a visible foam crest.
+     * A barely visible distant swell. The shoreline occupies only the upper
+     * 30–35% of this portrait scene, so this is deliberately a hint, not a
+     * second fully formed breaker or a repeating field of ocean waves.
      */
     private fun drawGentleNearshoreWaves(
         canvas: Canvas,
@@ -1376,65 +1370,39 @@ class SandDriftView(context: Context) : View(context) {
 
         val scaleX = width.toFloat() / (gridW - 1)
         val scaleY = height.toFloat() / gridH
-        val period = 8.8f
-        val visibleDuration = 6.1f
-        val cycle = kotlin.math.floor(elapsed / period).toInt()
-        val age = elapsed - cycle * period
-        if (age < 0f || age > visibleDuration) return
+        val phase = ((elapsed / 14.8f) % 1f).coerceIn(0f, 1f)
+        val swellTravel = 0.5f - 0.5f * kotlin.math.cos(phase * 6.283185f)
+        val centerY = gridH * (0.052f + swellTravel * 0.018f)
 
-        val progress = (age / visibleDuration).coerceIn(0f, 1f)
-        val eased = progress * progress * (3f - 2f * progress)
         nearshoreWavePath.reset()
-        nearshoreWaveHighlightPath.reset()
         var first = true
-        for (x in 3 until gridW - 3 step 2) {
+        for (x in 5 until gridW - 5 step 3) {
             val nx = x.toFloat() / (gridW - 1)
-            val localProgress = (eased +
-                0.018f * sin(nx * 6.283185f + elapsed * 0.17f) +
-                0.009f * sin(nx * 15.7f - elapsed * 0.10f)).coerceIn(0f, 1f)
-            val startY = -gridH * 0.085f
-            val targetY = edge[x] - gridH * 0.025f
-            val ripple = sin(nx * 17f + elapsed * 0.72f) * 0.58f +
-                sin(nx * 31f - elapsed * 0.48f) * 0.24f
-            val crestY = (startY + (targetY - startY) * localProgress + ripple) * scaleY
+            val contour = sin(nx * 9.5f + elapsed * 0.19f) * 1.15f +
+                sin(nx * 21f - elapsed * 0.11f) * 0.42f
+            val y = (centerY + contour) * scaleY
             val px = x * scaleX
             if (first) {
-                nearshoreWavePath.moveTo(px, crestY + 0.75f * density)
-                nearshoreWaveHighlightPath.moveTo(px, crestY - 0.55f * density)
+                nearshoreWavePath.moveTo(px, y)
                 first = false
             } else {
-                nearshoreWavePath.lineTo(px, crestY + 0.75f * density)
-                nearshoreWaveHighlightPath.lineTo(px, crestY - 0.55f * density)
+                nearshoreWavePath.lineTo(px, y)
             }
         }
         if (first) return
 
-        nearshoreWaveWashPaint.color = if (bioluminescentNightEnabled) {
-            AndroidColor.rgb(56, 190, 180)
-        } else {
-            AndroidColor.rgb(100, 190, 190)
-        }
-        nearshoreWaveWashPaint.alpha = (9f + 16f * motion).toInt().coerceIn(0, 26)
-        nearshoreWaveWashPaint.strokeWidth = (1.2f + 1.0f * motion) * density
+        nearshoreWaveWashPaint.color = AndroidColor.rgb(119, 203, 193)
+        nearshoreWaveWashPaint.alpha = (3f + motion * 5f).toInt().coerceIn(0, 8)
+        nearshoreWaveWashPaint.strokeWidth = 0.85f * density
         canvas.drawPath(nearshoreWavePath, nearshoreWaveWashPaint)
-
-        nearshoreWaveHighlightPaint.color = if (bioluminescentNightEnabled) {
-            AndroidColor.rgb(132, 235, 228)
-        } else {
-            AndroidColor.WHITE
-        }
-        nearshoreWaveHighlightPaint.alpha = (4f + 8f * motion).toInt().coerceIn(0, 12)
-        nearshoreWaveHighlightPaint.strokeWidth = 0.48f * density
-        canvas.drawPath(nearshoreWaveHighlightPath, nearshoreWaveHighlightPaint)
         nearshoreWaveWashPaint.alpha = 255
-        nearshoreWaveHighlightPaint.alpha = 255
     }
 
     /**
-     * Second event: independently scheduled offshore breakers. Event spacing,
-     * approach speed, break location, strength and foam run-out are deterministic
-     * random values per event, so they vary naturally without frame-to-frame flicker.
-     * Foam is drawn as a moving, fragmented sheet that glides landward after impact.
+     * Exactly one visible main breaker per cycle. It advances through the compact
+     * water band, breaks once, then leaves a short, sparse foam fringe. The next
+     * wave is not introduced until this event has cleared, preventing stacked
+     * breaker trains in the limited shoreline area.
      */
     private fun drawSecondaryBreakingWaves(
         canvas: Canvas,
@@ -1447,182 +1415,92 @@ class SandDriftView(context: Context) : View(context) {
 
         val scaleX = width.toFloat() / (gridW - 1)
         val scaleY = height.toFloat() / gridH
-        val slotLength = 13.2f
-        val currentSlot = kotlin.math.floor(elapsed / slotLength).toInt()
-        val firstSlot = max(0, currentSlot - 1)
-        val lastSlot = currentSlot + 1
-        val foamColor = if (bioluminescentNightEnabled) {
-            AndroidColor.rgb(190, 255, 248)
-        } else {
-            AndroidColor.WHITE
+        val period = 14.8f
+        val cycle = kotlin.math.floor(elapsed / period).toInt()
+        val age = elapsed - cycle * period
+        val approachDuration = 8.6f + breakerHash(cycle, 401) * 0.8f
+        val foamDuration = 2.25f
+        val breakProgress = 0.78f + breakerHash(cycle, 601) * 0.035f
+        val strength = (0.48f + breakerHash(cycle, 503) * 0.18f) * motion
+        val breakOffset = 0.072f + breakerHash(cycle, 701) * 0.018f
+        val breakAge = age - approachDuration * breakProgress
+        val foamAge = breakAge - 0.16f
+
+        // Main wave: one broad but low crest moving through the visible water.
+        if (age <= approachDuration * breakProgress) {
+            val progress = (age / (approachDuration * breakProgress)).coerceIn(0f, 1f)
+            val eased = progress * progress * (3f - 2f * progress)
+            nearshoreWavePath.reset()
+            nearshoreWaveHighlightPath.reset()
+            var first = true
+            for (x in 4 until gridW - 4 step 2) {
+                val nx = x.toFloat() / (gridW - 1)
+                val localOffset = breakOffset +
+                    0.0065f * sin(nx * 12.5f + cycle * 0.73f) +
+                    (breakerHash(x / 8, cycle + 1201) - 0.5f) * 0.006f
+                val startY = gridH * 0.075f
+                val breakY = edge[x] - gridH * localOffset
+                val irregularity = sin(nx * 15f + elapsed * 0.44f) * 0.52f +
+                    sin(nx * 29f - elapsed * 0.31f) * 0.22f
+                val y = (startY + (breakY - startY) * eased + irregularity) * scaleY
+                val px = x * scaleX
+                if (first) {
+                    nearshoreWavePath.moveTo(px, y + 0.65f * density)
+                    nearshoreWaveHighlightPath.moveTo(px, y - 0.55f * density)
+                    first = false
+                } else {
+                    nearshoreWavePath.lineTo(px, y + 0.65f * density)
+                    nearshoreWaveHighlightPath.lineTo(px, y - 0.55f * density)
+                }
+            }
+            if (!first) {
+                nearshoreWaveWashPaint.color = AndroidColor.rgb(91, 184, 176)
+                nearshoreWaveWashPaint.alpha = (13f + strength * 15f).toInt().coerceIn(0, 30)
+                nearshoreWaveWashPaint.strokeWidth = (1.55f + strength * 0.75f) * density
+                canvas.drawPath(nearshoreWavePath, nearshoreWaveWashPaint)
+                nearshoreWaveHighlightPaint.color = AndroidColor.rgb(226, 250, 239)
+                nearshoreWaveHighlightPaint.alpha = (8f + strength * 13f).toInt().coerceIn(0, 22)
+                nearshoreWaveHighlightPaint.strokeWidth = 0.62f * density
+                canvas.drawPath(nearshoreWaveHighlightPath, nearshoreWaveHighlightPaint)
+            }
         }
 
-        for (slot in firstSlot..lastSlot) {
-            val contactBucket = ((slot % breakerFoamContactY.size) + breakerFoamContactY.size) % breakerFoamContactY.size
-            if (breakerFoamContactSlot[contactBucket] != slot) {
-                breakerFoamContactY[contactBucket].fill(Float.NaN)
-                breakerFoamBaseEdge[contactBucket].fill(Float.NaN)
-                breakerFoamContactSlot[contactBucket] = slot
-            }
-            val chance = breakerHash(slot, 101)
-            if (chance < 0.20f) continue // occasional quiet gaps between breakers
+        // A compact, broken foam edge appears only after the crest reaches its
+        // break point. It runs up a few pixels, never a broad white sheet.
+        if (foamAge >= 0f && foamAge <= foamDuration) {
+            val fade = (1f - foamAge / foamDuration).coerceIn(0f, 1f)
+            val travel = 1f - exp(-foamAge * 0.78f)
+            nearshoreWaveFoamPaint.color = AndroidColor.WHITE
+            nearshoreWaveFoamPaint.strokeWidth = (1.05f + strength * 0.65f) * density
+            foamFillPaint.color = AndroidColor.WHITE
 
-            val jitter = (breakerHash(slot, 211) - 0.5f) * 5.6f
-            val start = if (slot == 0) {
-                2.0f + breakerHash(slot, 307) * 3.0f
-            } else {
-                slot * slotLength + 2.0f + jitter
-            }
-            val duration = 4.5f + breakerHash(slot, 401) * 1.9f
-            val age = elapsed - start
-            if (age < 0f || age > duration + 2.8f) continue
-
-            val speed = (1f / duration).coerceIn(0.155f, 0.225f)
-            val strength = (0.42f + breakerHash(slot, 503) * 0.58f) * motion
-            val breakProgress = 0.60f + breakerHash(slot, 601) * 0.19f
-            val breakOffset = 0.052f + breakerHash(slot, 701) * 0.075f
-            // Keep the foam concentrated at the break. Only a small fringe of
-            // bubbles receives forward momentum after the short post-impact pause.
-            val foamRunout = (6.5f + breakerHash(slot, 809) * 9.5f) *
-                (0.60f + strength * 0.35f)
-            val foamLife = 2.05f + breakerHash(slot, 907) * 1.25f
-            val progress = (age / duration).coerceIn(0f, 1f)
-            val breakAge = age - duration * breakProgress
-
-            // The incoming crest travels from beyond the visible water into a
-            // randomized offshore break zone, never all the way to the sand edge.
-            if (progress <= breakProgress + 0.035f) {
-                val approach = (progress / breakProgress).coerceIn(0f, 1f)
-                val eased = approach * approach * (3f - 2f * approach)
-                nearshoreWavePath.reset()
-                nearshoreWaveHighlightPath.reset()
-                var first = true
-                for (x in 3 until gridW - 3 step 2) {
-                    val nx = x.toFloat() / (gridW - 1)
-                    val localBreakOffset = breakOffset +
-                        0.009f * sin(nx * 13f + slot * 0.71f) +
-                        (breakerHash(x / 7, slot + 1201) - 0.5f) * 0.012f
-                    val startY = -gridH * 0.075f
-                    val breakY = edge[x] - gridH * localBreakOffset
-                    val ripple = sin(nx * 18f + elapsed * (0.72f + speed)) * 0.72f +
-                        sin(nx * 33f - elapsed * 0.51f) * 0.28f
-                    val y = (startY + (breakY - startY) * eased + ripple) * scaleY
-                    val px = x * scaleX
-                    if (first) {
-                        nearshoreWavePath.moveTo(px, y + 0.9f * density)
-                        nearshoreWaveHighlightPath.moveTo(px, y - 0.8f * density)
-                        first = false
-                    } else {
-                        nearshoreWavePath.lineTo(px, y + 0.9f * density)
-                        nearshoreWaveHighlightPath.lineTo(px, y - 0.8f * density)
-                    }
-                }
-                if (!first) {
-                    nearshoreWaveWashPaint.color = if (bioluminescentNightEnabled) {
-                        AndroidColor.rgb(67, 181, 190)
-                    } else AndroidColor.rgb(84, 194, 178)
-                    nearshoreWaveWashPaint.alpha = (if (bioluminescentNightEnabled) {
-                        12f + strength * 25f
-                    } else {
-                        // Day crest must be readable before the foam appears.
-                        23f + strength * 27f
-                    }).toInt().coerceIn(0, if (bioluminescentNightEnabled) 38 else 50)
-                    nearshoreWaveWashPaint.strokeWidth = (if (bioluminescentNightEnabled) {
-                        1.5f + strength * 1.6f
-                    } else {
-                        2.0f + strength * 1.7f
-                    }) * density
-                    canvas.drawPath(nearshoreWavePath, nearshoreWaveWashPaint)
-                    nearshoreWaveHighlightPaint.color = if (bioluminescentNightEnabled) {
-                        AndroidColor.rgb(145, 239, 230)
-                    } else AndroidColor.rgb(224, 255, 248)
-                    nearshoreWaveHighlightPaint.alpha = (if (bioluminescentNightEnabled) {
-                        8f + strength * 17f
-                    } else {
-                        18f + strength * 23f
-                    }).toInt().coerceIn(0, if (bioluminescentNightEnabled) 25 else 42)
-                    nearshoreWaveHighlightPaint.strokeWidth = (if (bioluminescentNightEnabled) {
-                        0.65f
-                    } else {
-                        0.92f
-                    }) * density
-                    canvas.drawPath(nearshoreWaveHighlightPath, nearshoreWaveHighlightPaint)
+            for (x in 6 until gridW - 6 step 5) {
+                val nx = x.toFloat() / (gridW - 1)
+                val patch = breakerHash(x / 5, cycle + 1709)
+                if (patch < 0.29f) continue
+                val localOffset = breakOffset +
+                    0.0065f * sin(nx * 12.5f + cycle * 0.73f) +
+                    (breakerHash(x / 8, cycle + 1201) - 0.5f) * 0.006f
+                val breakY = edge[x] - gridH * localOffset
+                val runout = (2.8f + patch * 3.6f) * travel
+                val smallDrift = (breakerHash(x, cycle + 2203) - 0.5f) * 1.05f
+                val py = (breakY + runout + smallDrift) * scaleY
+                val px = x * scaleX
+                val alpha = (fade * strength * (52f + patch * 58f)).toInt().coerceIn(0, 92)
+                if (alpha < 5) continue
+                nearshoreWaveFoamPaint.alpha = alpha
+                val dash = (1.8f + patch * 3.2f) * scaleX
+                canvas.drawLine(px, py, px + dash, py + smallDrift * 0.35f * scaleY, nearshoreWaveFoamPaint)
+                if (patch > 0.72f) {
+                    foamFillPaint.alpha = (alpha * 0.62f).toInt().coerceIn(0, 56)
+                    canvas.drawCircle(px + dash * 0.55f, py, (0.48f + patch * 0.42f) * density, foamFillPaint)
                 }
             }
-
-            // Let the breaker read as a compact crest first. After a very slight
-            // impact pause, only a small fringe of bubbles rolls forward from it.
-            val foamAge = breakAge - 0.14f
-            if (foamAge >= 0f && foamAge <= foamLife) {
-                val t = (foamAge / foamLife).coerceIn(0f, 1f)
-                val travel = 1f - exp(-foamAge * (0.92f + speed * 1.7f))
-                val fade = (1f - t * t) * strength
-                nearshoreWaveFoamPaint.color = foamColor
-                nearshoreWaveFoamPaint.strokeWidth = (1.35f + strength * 1.55f) * density
-                foamFillPaint.color = foamColor
-
-                for (x in 5 until gridW - 5 step 4) {
-                    val nx = x.toFloat() / (gridW - 1)
-                    val along = breakerHash(x / 5, slot + 1709)
-                    if (along < 0.16f) continue
-                    val localOffset = breakOffset +
-                        0.009f * sin(nx * 13f + slot * 0.71f) +
-                        (breakerHash(x / 7, slot + 1201) - 0.5f) * 0.012f
-                    // Capture the event's shoreline reference once. The foam keeps
-                    // its world position if the beach later retracts beneath it.
-                    if (!breakerFoamBaseEdge[contactBucket][x].isFinite()) {
-                        breakerFoamBaseEdge[contactBucket][x] = edge[x]
-                    }
-                    val eventEdge = breakerFoamBaseEdge[contactBucket][x]
-                    val breakY = eventEdge - gridH * localOffset
-                    val localRunout = foamRunout * (0.24f + along * 0.42f) * travel
-                    val patchNoise = breakerHash(x / 3, slot + 1901)
-                    val movingPatchY = breakY + localRunout +
-                        (patchNoise - 0.5f) * (1.1f + 2.0f * travel)
-                    // Screen Y increases toward sand. Latch the patch on first contact
-                    // with the exposed beach; do not let the changing edge keep advecting it.
-                    val latchedY = breakerFoamContactY[contactBucket][x]
-                    val patchY = if (latchedY.isFinite()) {
-                        latchedY
-                    } else if (movingPatchY >= edge[x] - 0.35f) {
-                        val contactY = max(movingPatchY, edge[x] + 0.25f)
-                        breakerFoamContactY[contactBucket][x] = contactY
-                        contactY
-                    } else {
-                        movingPatchY
-                    }
-                    val px = x * scaleX
-                    val py = patchY * scaleY
-                    val alpha = (fade * (58f + patchNoise * 92f)).toInt().coerceIn(0, 145)
-                    if (alpha < 5) continue
-
-                    // Concentrate the night-time living glow around the actual offshore
-                    // break and its foam, not the old shoreline wash/retreat line.
-                    if (bioluminescentNightEnabled && x % 8 == 5) {
-                        exciteBioAt(x.toFloat(), (breakY + 1.5f).coerceIn(1f, gridH - 2f),
-                            (0.42f + strength * 0.18f).coerceIn(0.42f, 0.62f), 3.1f, bioImpact)
-                        exciteBioAt(x.toFloat(), patchY.coerceIn(1f, gridH - 2f),
-                            0.34f, 2.6f, bioImpact)
-                    }
-
-                    nearshoreWaveFoamPaint.alpha = alpha
-                    val dashLength = (3.0f + patchNoise * 6.0f) * scaleX
-                    val sideDrift = (breakerHash(x, slot + 2203) - 0.5f) * 1.6f * density
-                    canvas.drawLine(px, py, px + dashLength, py + sideDrift, nearshoreWaveFoamPaint)
-
-                    foamFillPaint.alpha = (alpha * 0.82f).toInt().coerceIn(0, 118)
-                    val radius = (0.62f + patchNoise * 1.0f) * density
-                    canvas.drawCircle(px + dashLength * 0.42f, py - radius * 0.4f, radius, foamFillPaint)
-                    if (patchNoise > 0.48f) {
-                        val trailing = (breakerHash(x / 5, slot + 2609) - 0.5f) * 2.4f * density
-                        canvas.drawCircle(px - radius + trailing, py + radius * 0.85f, radius * 0.72f, foamFillPaint)
-                    }
-                }
-                nearshoreWaveFoamPaint.alpha = 255
-                foamFillPaint.alpha = 255
-                foamFillPaint.color = AndroidColor.WHITE
-            }
+            nearshoreWaveFoamPaint.alpha = 255
+            foamFillPaint.alpha = 255
+            foamFillPaint.color = AndroidColor.WHITE
         }
+
         nearshoreWaveWashPaint.alpha = 255
         nearshoreWaveHighlightPaint.alpha = 255
     }
@@ -2123,7 +2001,7 @@ sedimentDelta[donor] -= carried
     private fun shorelineFoamPhaseAt(x: Int, nowSeconds: Float): Float {
         val nx = x.toFloat() / (gridW - 1)
 
-        val rawPhase = nowSeconds / 9.2f +
+        val rawPhase = nowSeconds / 14.8f +
             nx * .025f +
             .018f * sin(
                 nx * (Math.PI.toFloat() * 2f * 1.4f) +
