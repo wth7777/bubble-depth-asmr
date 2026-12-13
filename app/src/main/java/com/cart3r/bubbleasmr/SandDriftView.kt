@@ -29,17 +29,14 @@ class SandDriftView(context: Context) : View(context) {
     private data class ShoreFoamParticle(
         var x: Float,
         var y: Float,
+        var vx: Float,
+        var vy: Float,
         var age: Float,
         val lifetime: Float,
         val radius: Float,
         val seed: Int,
-        val launchStartX: Float,
-        val launchStartY: Float,
-        val targetX: Float,
-        val targetY: Float,
-        val launchDuration: Float,
-        val fadeStartAge: Float,
-        var stranded: Boolean = false
+        var stranded: Boolean = false,
+        var strandedAge: Float = 0f
     )
     private data class BioPlanktonParticle(
         var x: Float,
@@ -51,6 +48,7 @@ class SandDriftView(context: Context) : View(context) {
         val brightness: Float
     )
 
+    // SHORELINE_FLOW_V2_3: water-advected foam + balanced mineral grains + bio wake
     private val shorelineFoam = ArrayList<ShoreFoamParticle>(900)
     private var foamRandom = 0x61C88647
     private var lastFoamUpdateMs = 0L
@@ -155,7 +153,14 @@ class SandDriftView(context: Context) : View(context) {
     private val v5TerrainDelta = FloatArray(gridW * gridH)
     private var lastShorelineTerrainUpdateMs = 0L
 
+    // Signed shoreline displacement queued between terrain-simulation ticks.
+    // Separate queues prevent incoming and retreating motion from cancelling.
     private val shorelineAdvanceAccum = FloatArray(gridW)
+    private val shorelineRetreatAccum = FloatArray(gridW)
+    private val shorelineStepAdvance = FloatArray(gridW)
+    private val shorelineStepRetreat = FloatArray(gridW)
+    private val shorelineFoamAdvance = FloatArray(gridW)
+    private var shorelineSimulationTimeDebt = 0f
     private val shorelineFoamCycleSpawned = BooleanArray(gridW)
 
     private val foamPath = android.graphics.Path()
@@ -216,7 +221,7 @@ class SandDriftView(context: Context) : View(context) {
     private fun seedTexture() {
         var seed = 0x51A7D12
         var batchPosition = 0
-        val batch = ByteArray(50) { if (it < 40) 0 else if (it < 47) 1 else 2 }
+        val batch = ByteArray(50) { when { it < 30 -> 0; it < 40 -> 1; it < 47 -> 2; else -> 3 } }
         for (i in texture.indices) {
             seed = seed * 1664525 + 1013904223
             texture[i] = (((seed ushr 8) and 0xFFFF) / 65535f - .5f) * .095f
@@ -249,6 +254,11 @@ class SandDriftView(context: Context) : View(context) {
         shorelineWetDirty = false
         shorelinePreviousEdge.fill(Float.NaN)
         shorelineAdvanceAccum.fill(0f)
+        shorelineRetreatAccum.fill(0f)
+        shorelineStepAdvance.fill(0f)
+        shorelineStepRetreat.fill(0f)
+        shorelineFoamAdvance.fill(0f)
+        shorelineSimulationTimeDebt = 0f
         shorelineFoamCycleSpawned.fill(false)
         shorelineTerrainDelta.fill(0f)
         shorelineTerrainStrength.fill(0f)
@@ -303,6 +313,13 @@ class SandDriftView(context: Context) : View(context) {
         lastShorelineWetUpdateMs = shorelineStartMs
         lastShorelineWetRenderMs = 0L
         shorelinePreviousEdge.fill(Float.NaN)
+        shorelineAdvanceAccum.fill(0f)
+        shorelineRetreatAccum.fill(0f)
+        shorelineStepAdvance.fill(0f)
+        shorelineStepRetreat.fill(0f)
+        shorelineFoamAdvance.fill(0f)
+        shorelineSimulationTimeDebt = 0f
+        lastShorelineTerrainUpdateMs = 0L
         shorelineFoamCycleSpawned.fill(false)
         shorelineWetDirty = false
 
@@ -553,8 +570,9 @@ class SandDriftView(context: Context) : View(context) {
             sin(nx * 17f + t * .17f) * .005f +
             sin(nx * 31f - t * .12f) * .003f
 
+        // Resting shoreline averages about 44% shallow water / 56% sculptable sand.
         val normalizedEdge =
-            .345f +
+            .365f +
             centerBowl * .025f +
             runUp * .13f * group +
             shortWave +
@@ -585,7 +603,8 @@ class SandDriftView(context: Context) : View(context) {
                 // Accumulate even tiny per-frame advances. The previous threshold
                 // discarded slow movement frame-by-frame, so most later waves never
                 // delivered enough work to reshape an already-disturbed patch.
-                val incomingMovement = (yEdge - previous).coerceAtLeast(0f)
+                val movement = yEdge - previous
+                val incomingMovement = movement.coerceAtLeast(0f)
                 if (incomingMovement > .0001f) {
                     shorelineAdvanceAccum[x] = (
                         shorelineAdvanceAccum[x] + incomingMovement
@@ -605,6 +624,10 @@ class SandDriftView(context: Context) : View(context) {
                             }
                         }
                     }
+                } else if (movement < -0.0001f) {
+                    shorelineRetreatAccum[x] = (
+                        shorelineRetreatAccum[x] - movement
+                    ).coerceAtMost(8f)
                 }
             }
 
@@ -745,8 +768,8 @@ class SandDriftView(context: Context) : View(context) {
             lastShorelineWetUpdateMs = now
 
             if (shorelineWetHasMoisture) {
-                // 5s exponential time constant: about 95% dry-color recovery by 15s.
-                val dryFactor = kotlin.math.exp(-dryDt / 5.0f)
+                // Slow moisture memory: wet sand visibly darkens, then dries gradually.
+                val dryFactor = kotlin.math.exp(-dryDt / 22.0f)
                 var anyWet = false
 
                 for (i in shorelineWet.indices) {
@@ -780,19 +803,57 @@ class SandDriftView(context: Context) : View(context) {
             shorelineWetDirty = false
         }
 
-        // Schedule localized wave-driven terrain smoothing (~5-6 updates/sec).
-        if (
-            now - lastShorelineTerrainUpdateMs >= 180L
-        ) {
-            val simDt = if (lastShorelineTerrainUpdateMs == 0L) {
-                .18f
-            } else {
-                ((now - lastShorelineTerrainUpdateMs) * .001f)
-                    .coerceIn(.12f, .24f)
+        // Keep simulation time and sampled boundary travel in step. A delayed
+        // render callback is split into bounded substeps; unprocessed time and
+        // displacement remain queued for the next callback.
+        val elapsedMs = if (lastShorelineTerrainUpdateMs == 0L) {
+            180L
+        } else {
+            now - lastShorelineTerrainUpdateMs
+        }
+        if (elapsedMs > 750L) {
+            // A long suspension is not a real wave impulse. Rebase the clock and
+            // discard stale queued travel rather than injecting a giant catch-up.
+            lastShorelineTerrainUpdateMs = now
+            shorelineSimulationTimeDebt = 0f
+            shorelineAdvanceAccum.fill(0f)
+            shorelineRetreatAccum.fill(0f)
+            shorelineStepAdvance.fill(0f)
+            shorelineStepRetreat.fill(0f)
+            shorelineFoamAdvance.fill(0f)
+        } else if (elapsedMs >= 180L) {
+            lastShorelineTerrainUpdateMs = now
+            val pendingTime = shorelineSimulationTimeDebt + elapsedMs * .001f
+            val processedTime = min(pendingTime, .44f)
+            val substeps = kotlin.math.ceil(processedTime / .22f)
+                .toInt().coerceIn(1, 2)
+            val simStep = processedTime / substeps
+            val consumedFraction = (processedTime / pendingTime).coerceIn(0f, 1f)
+            val perStepFraction = consumedFraction / substeps
+
+            for (stepIndex in 0 until substeps) {
+                for (x in 0 until gridW) {
+                    shorelineStepAdvance[x] = shorelineAdvanceAccum[x] * perStepFraction
+                    shorelineStepRetreat[x] = shorelineRetreatAccum[x] * perStepFraction
+                    shorelineFoamAdvance[x] = if (stepIndex == 0) {
+                        shorelineAdvanceAccum[x] * consumedFraction
+                    } else {
+                        0f
+                    }
+                }
+                updateShorelineSimulation(simStep)
+                updateShorelineFoam(simStep, allowSpawn = stepIndex == 0)
             }
 
-            lastShorelineTerrainUpdateMs = now
-            updateShorelineSimulation(simDt)
+            val remainingFraction = 1f - consumedFraction
+            for (x in 0 until gridW) {
+                shorelineAdvanceAccum[x] *= remainingFraction
+                shorelineRetreatAccum[x] *= remainingFraction
+                shorelineStepAdvance[x] = 0f
+                shorelineStepRetreat[x] = 0f
+                shorelineFoamAdvance[x] = 0f
+            }
+            shorelineSimulationTimeDebt = (pendingTime - processedTime).coerceAtLeast(0f)
         }
 
         // The water sheet is translucent so the underlying sand remains visible.
@@ -832,9 +893,9 @@ class SandDriftView(context: Context) : View(context) {
             android.graphics.LinearGradient(
                 0f, 0f, 0f, height * .58f,
                 intArrayOf(
-                    AndroidColor.argb(27, 91, 164, 165),
-                    AndroidColor.argb(39, 91, 171, 168),
-                    AndroidColor.argb(22, 126, 190, 183)
+                    AndroidColor.argb(36, 76, 158, 163),
+                    AndroidColor.argb(52, 82, 174, 174),
+                    AndroidColor.argb(30, 119, 194, 187)
                 ),
                 floatArrayOf(0f, .68f, 1f), android.graphics.Shader.TileMode.CLAMP
             )
@@ -1160,13 +1221,16 @@ class SandDriftView(context: Context) : View(context) {
             // Do not clip it against the newly moving shoreline edge.
             val x = particle.x.toInt().coerceIn(0, gridW - 1)
 
-            val fadeProgress = (
-                (particle.age - particle.fadeStartAge) /
-                    (particle.lifetime - particle.fadeStartAge).coerceAtLeast(0.01f)
-            ).coerceIn(0f, 1f)
+            val fadeProgress = if (particle.stranded) {
+                (particle.strandedAge / 1.8f).coerceIn(0f, 1f)
+            } else {
+                ((particle.age - (particle.lifetime - 1.25f)) / 1.25f)
+                    .coerceIn(0f, 1f)
+            }
             val easedFade = fadeProgress * fadeProgress * (3f - 2f * fadeProgress)
             val life = 1f - easedFade
-            val alpha = (190f * life).toInt().coerceIn(0, 190)
+            val alpha = ((if (particle.stranded) 148f else 190f) * life)
+                .toInt().coerceIn(0, 190)
 
             if (alpha < 3) continue
 
@@ -1222,9 +1286,8 @@ class SandDriftView(context: Context) : View(context) {
             val edge = shorelineCurrentEdge[x]
             if (edge <= 0f) continue
 
-            val movement = shorelineEdgeDelta[x]
-            val advancing = movement.coerceAtLeast(0f)
-            val retreating = (-movement).coerceAtLeast(0f)
+            val advancing = shorelineStepAdvance[x]
+            val retreating = shorelineStepRetreat[x]
 
             val source = (advancing * 0.085f).coerceIn(0f, 0.055f)
 
@@ -1308,10 +1371,11 @@ class SandDriftView(context: Context) : View(context) {
                 waterFlowX[i] *= drag
                 waterFlowY[i] *= drag
 
-                if (shorelineEdgeDelta[x] > 0.01f) {
-                    waterFlowY[i] += shorelineEdgeDelta[x] * 0.16f * wetFactor
-                } else if (shorelineEdgeDelta[x] < -0.01f) {
-                    waterFlowY[i] += shorelineEdgeDelta[x] * 0.10f * wetFactor
+                val boundaryImpulse =
+                    shorelineStepAdvance[x] * 0.16f - shorelineStepRetreat[x] * 0.10f
+                if (abs(boundaryImpulse) > 0.0001f) {
+                    waterFlowY[i] = (waterFlowY[i] + boundaryImpulse * wetFactor)
+                        .coerceIn(-1.2f, 1.2f)
                 }
             }
         }
@@ -1627,10 +1691,6 @@ sedimentDelta[donor] -= carried
                     .coerceIn(-0.82f, 0.66f)
         }
 
-        // Foam reads the accumulated advancing-wave movement before it is cleared.
-        updateShorelineFoam(step)
-
-        shorelineAdvanceAccum.fill(0f)
         needsRender = true
     }
 
@@ -1647,77 +1707,52 @@ sedimentDelta[donor] -= carried
         return ((rawPhase % 1f) + 1f) % 1f
     }
 
-    private fun updateShorelineFoam(dt: Float) {
+    // Foam is advected by the same shallow-water velocity field
+    // that drives the existing water and sediment transport. No launch-to-target path.
+    private fun updateShorelineFoam(dt: Float, allowSpawn: Boolean) {
+        val step = dt.coerceIn(0.04f, 0.22f)
         val elapsedSeconds =
-            (SystemClock.uptimeMillis() - shorelineStartMs) * .001f
+            (SystemClock.uptimeMillis() - shorelineStartMs) * 0.001f
 
+        // Generate irregular foam only at a genuine advancing breaker/turning crest.
         for (x in 3 until gridW - 3 step 3) {
             val phase = shorelineFoamPhaseAt(x, elapsedSeconds)
-            val advance = shorelineAdvanceAccum[x]
+            val advance = shorelineFoamAdvance[x]
+            if (phase < 0.08f) shorelineFoamCycleSpawned[x] = false
 
-            // Re-arm only after the next genuine wave cycle has begun.
-            if (phase < .08f) {
-                shorelineFoamCycleSpawned[x] = false
-            }
-
-            // Foam is emitted near the end of the advancing phase,
-            // before the wave changes direction.
-            val inFoamWindow = phase >= .275f && phase <= .365f
-            val stillAdvancing = shorelineEdgeDelta[x] > .001f
-
-            if (
-                !shorelineFoamCycleSpawned[x] &&
-                    inFoamWindow &&
-                    stillAdvancing &&
-                    advance >= .035f
+            val inBreakerWindow = phase >= 0.275f && phase <= 0.365f
+            if (allowSpawn && !shorelineFoamCycleSpawned[x] &&
+                inBreakerWindow && advance >= 0.035f
             ) {
                 shorelineFoamCycleSpawned[x] = true
-
-                val spawnCount =
-                    (advance * 6.0f).toInt().coerceIn(5, 12)
-
+                val spawnCount = (advance * 6.0f).toInt().coerceIn(5, 12)
                 repeat(spawnCount) {
                     if (shorelineFoam.size >= 850) return@repeat
-
-                    // Uneven, wider foam clusters instead of a narrow bead-like line.
-                    // Wider, irregular foam footprint around the genuine breaking shoreline.
-                    val spreadX = (nextFoamRandom() - 0.5f) * 14.0f
-                    val spreadY = nextFoamRandom() * nextFoamRandom() * 11.0f
-                    val direction = nextFoamRandom() - 0.5f
-
+                    val spreadX = (nextFoamRandom() - 0.5f) * 14f
                     val spawnX = (x + spreadX).coerceIn(1f, (gridW - 2).toFloat())
                     val spawnY = (
-                        shorelineCurrentEdge[x] +
-                            0.5f +
-                            nextFoamRandom() * 2.5f +
-                        spreadY * 0.12f
+                        shorelineCurrentEdge[x] - 1.5f + nextFoamRandom() * 5f
                     ).coerceIn(1f, (gridH - 2).toFloat())
-
-                    val travelDist = 5f + nextFoamRandom() * 20f
-                    val driftAngle = nextFoamRandom() * kotlin.math.PI * 2f
-                    val targetX = (spawnX + kotlin.math.cos(driftAngle).toFloat() * travelDist).coerceIn(1f, (gridW - 2).toFloat())
-                    val targetY = (spawnY + kotlin.math.sin(driftAngle).toFloat() * travelDist).coerceIn(1f, (gridH - 2).toFloat())
-                    val launchDuration = 0.40f + nextFoamRandom() * 0.25f
-                    val restingTime = 1.4f + nextFoamRandom() * 1.8f
-                    val fadeTime = 0.85f + nextFoamRandom() * 1.0f
-                    val fadeStartAge = launchDuration + restingTime
-                    val totalLifetime = fadeStartAge + fadeTime
-
+                    val gx = spawnX.toInt().coerceIn(1, gridW - 2)
+                    val gy = spawnY.toInt().coerceIn(1, gridH - 2)
+                    val index = gy * gridW + gx
+                    val alongshore = (nextFoamRandom() - 0.5f) * 1.8f
+                    val vx = waterFlowX[index] * 11f + alongshore
+                    // Positive screen-Y is landward swash; negative is seaward backwash.
+                    // Boundary momentum is already included in waterFlowY.
+                    val vy = waterFlowY[index] * 13f
                     shorelineFoam.add(
                         ShoreFoamParticle(
                             x = spawnX,
                             y = spawnY,
+                            vx = vx,
+                            vy = vy,
                             age = 0f,
-                            lifetime = totalLifetime,
+                            lifetime = 7.5f,
                             radius = 0.72f + nextFoamRandom() * 1.85f,
                             seed = foamRandom,
-                            launchStartX = spawnX,
-                            launchStartY = spawnY,
-                            targetX = targetX,
-                            targetY = targetY,
-                            launchDuration = launchDuration,
-                            fadeStartAge = fadeStartAge,
-                            stranded = false
+                            stranded = false,
+                            strandedAge = 0f
                         )
                     )
                 }
@@ -1725,57 +1760,87 @@ sedimentDelta[donor] -= carried
         }
 
         val iterator = shorelineFoam.iterator()
-
         while (iterator.hasNext()) {
             val particle = iterator.next()
-            particle.age += dt
-
+            particle.age += step
             if (particle.age >= particle.lifetime) {
                 iterator.remove()
                 continue
             }
 
-            val x = particle.x.toInt().coerceIn(1, gridW - 2)
-            val y = particle.y.toInt().coerceIn(1, gridH - 2)
-            val i = y * gridW + x
+            val gx = particle.x.toInt().coerceIn(1, gridW - 2)
+            val gy = particle.y.toInt().coerceIn(1, gridH - 2)
+            val index = gy * gridW + gx
+            val depth = waterDepth[index]
+            val wet = max(shorelineWet[index], (depth * 5f).coerceIn(0f, 1f))
+            val flowX = waterFlowX[index]
+            val flowY = waterFlowY[index]
+            val flowSpeed = sqrt(flowX * flowX + flowY * flowY)
 
-            val eased = if (particle.age < particle.launchDuration) {
-                val progress = (particle.age / particle.launchDuration).coerceIn(0f, 1f)
-                progress * progress * (3f - 2f * progress)
+            if (particle.stranded) {
+                // A later returning wave may pick stranded foam back up.
+                if (depth > 0.0012f && flowSpeed > 0.055f) {
+                    particle.stranded = false
+                    particle.strandedAge = 0f
+                    particle.age = 0f
+                    particle.vx = flowX * 9f
+                    particle.vy = flowY * 11f
+                } else {
+                    particle.strandedAge += step
+                    particle.vx *= kotlin.math.exp(-step * 3.0f)
+                    particle.vy *= kotlin.math.exp(-step * 3.0f)
+                    if (particle.strandedAge >= 1.8f) {
+                        iterator.remove()
+                        continue
+                    }
+                }
+            } else if (depth < 0.0012f && flowSpeed < 0.035f && wet < 0.999f) {
+                // Foam that reaches exposed, low-energy sand strands in place briefly.
+                particle.stranded = true
+                particle.strandedAge = 0f
+                particle.vx = 0f
+                particle.vy = 0f
             } else {
-                1f
+                // Relax toward the local water velocity instead of following a synthetic arc.
+                val response = (step * 2.6f).coerceIn(0.08f, 0.52f)
+                val targetVx = flowX * 11f
+                val targetVy = flowY * 13f
+                particle.vx += (targetVx - particle.vx) * response
+                particle.vy += (targetVy - particle.vy) * response
+                val flutter = kotlin.math.sin(particle.age * 2.7f + particle.seed * 0.001f)
+                particle.vx += flutter * 0.10f * step
+                particle.vx *= kotlin.math.exp(-step * 0.16f)
+                particle.vy *= kotlin.math.exp(-step * 0.12f)
             }
 
-            // Bioluminescent wake follows moving foam
-            if (particle.age < particle.launchDuration) {
-                val wakeEased = (particle.age / particle.launchDuration).coerceIn(0f, 1f)
-                val wakeEnergy = 0.40f * (1f - wakeEased * 0.25f)
+            particle.x = (particle.x + particle.vx * step)
+                .coerceIn(1f, (gridW - 2).toFloat())
+            particle.y = (particle.y + particle.vy * step)
+                .coerceIn(1f, (gridH - 2).toFloat())
+
+            // Night wake is deposited at the advected foam position, not at
+            // a synthetic launch path. The existing short-lived impact field
+            // handles its fade, so glow remains subtle and localized.
+            if (bioluminescentNightEnabled && !particle.stranded && flowSpeed > 0.015f) {
+                val wakeEnergy = (0.055f + flowSpeed * 0.22f).coerceIn(0.055f, 0.30f)
                 val wx = particle.x.toInt().coerceIn(1, gridW - 2)
                 val wy = particle.y.toInt().coerceIn(1, gridH - 2)
                 for (ddy in -1..1) {
                     for (ddx in -1..1) {
-                        val w = when {
+                        val weight = when {
                             ddx == 0 && ddy == 0 -> 1.0f
-                            ddx == 0 || ddy == 0 -> 0.48f
-                            else -> 0.25f
+                            ddx == 0 || ddy == 0 -> 0.42f
+                            else -> 0.20f
                         }
-                        val wxIdx = wx + ddx
-                        val wyIdx = wy + ddy
-                        if (wxIdx in 1 until gridW - 1 && wyIdx in 1 until gridH - 1) {
-                            val wi = wyIdx * gridW + wxIdx
-                            bioImpact[wi] = max(bioImpact[wi], wakeEnergy * w)
+                        val ix = wx + ddx
+                        val iy = wy + ddy
+                        if (ix in 1 until gridW - 1 && iy in 1 until gridH - 1) {
+                            val wi = iy * gridW + ix
+                            bioImpact[wi] = max(bioImpact[wi], wakeEnergy * weight)
                         }
                     }
                 }
             }
-
-            particle.x = particle.launchStartX +
-                (particle.targetX - particle.launchStartX) * eased
-            particle.y = particle.launchStartY +
-                (particle.targetY - particle.launchStartY) * eased
-
-            particle.x = particle.x.coerceIn(1f, (gridW - 2).toFloat())
-            particle.y = particle.y.coerceIn(1f, (gridH - 2).toFloat())
         }
     }
 
@@ -1891,10 +1956,13 @@ sedimentDelta[donor] -= carried
                 var g = baseG * light * ao * edgeShade
                 var b = baseB * light * ao * edgeShade
                 when (grainTone[i].toInt()) {
-                    1 -> { // pale quartz grains: scattered, restrained highlights
+                    1 -> { // darker tan mineral grains
+                        r -= 18f; g -= 15f; b -= 10f
+                    }
+                    2 -> { // pale quartz grains: scattered, restrained highlights
                         r += 22f; g += 23f; b += 25f
                     }
-                    2 -> { // dark mineral grains: subtle charcoal flecks
+                    3 -> { // sparse black mineral flecks
                         r -= 19f; g -= 20f; b -= 19f
                     }
                 }
