@@ -585,7 +585,7 @@ class SandDriftView(context: Context) : View(context) {
 
         // One slow, screen-scale wave cycle. The visible breaker and shoreline
         // run-up share this cadence so the beach reads as one coherent event.
-        val rawPhase = t / 14.8f +
+        val rawPhase = t / 13.8f +
             nx * .025f +
             .018f * sin(nx * (Math.PI.toFloat() * 2f * 1.4f) + t * .13f)
 
@@ -593,7 +593,7 @@ class SandDriftView(context: Context) : View(context) {
 
         // Water advances relatively quickly, then retreats more slowly.
         // Sharpened transition curve: steeper in the middle, flat at turning points,
-        // synchronized to the 14.8-second breaker cadence.
+        // synchronized to the 13.8-second breaker cadence.
         val runUp = if (phase < .34f) {
             val u = phase / .34f
             // 6th-order smootherstep: flat at endpoints, steeper in the middle
@@ -1370,7 +1370,7 @@ class SandDriftView(context: Context) : View(context) {
 
         val scaleX = width.toFloat() / (gridW - 1)
         val scaleY = height.toFloat() / gridH
-        val phase = ((elapsed / 14.8f) % 1f).coerceIn(0f, 1f)
+        val phase = ((elapsed / 13.8f) % 1f).coerceIn(0f, 1f)
         val swellTravel = 0.5f - 0.5f * kotlin.math.cos(phase * 6.283185f)
         val centerY = gridH * (0.052f + swellTravel * 0.018f)
 
@@ -1415,7 +1415,7 @@ class SandDriftView(context: Context) : View(context) {
 
         val scaleX = width.toFloat() / (gridW - 1)
         val scaleY = height.toFloat() / gridH
-        val period = 14.8f
+        val period = 13.8f
         val cycle = kotlin.math.floor(elapsed / period).toInt()
         val age = elapsed - cycle * period
         val approachDuration = 8.6f + breakerHash(cycle, 401) * 0.8f
@@ -2001,7 +2001,7 @@ sedimentDelta[donor] -= carried
     private fun shorelineFoamPhaseAt(x: Int, nowSeconds: Float): Float {
         val nx = x.toFloat() / (gridW - 1)
 
-        val rawPhase = nowSeconds / 14.8f +
+        val rawPhase = nowSeconds / 13.8f +
             nx * .025f +
             .018f * sin(
                 nx * (Math.PI.toFloat() * 2f * 1.4f) +

@@ -490,15 +490,20 @@ private fun StillwaterApp(audio: AsmrAudioEngine, prefs: android.content.SharedP
                             Text("BUBBLE SIZE", color = Gold, fontSize = 11.sp, letterSpacing = 2.sp, fontWeight = FontWeight.SemiBold)
                             Text("Choose the feel of your bubble garden", color = Mist.copy(alpha = .82f), fontSize = 11.sp)
                             Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
-                                BubbleSizeChoice("Pearl", "Full, familiar bubbles", bubbleSize == BubbleSize.PEARL, false, Modifier.weight(1f)) {
+                                BubbleSizeChoice("Pearl", "Full, familiar bubbles", bubbleSize == BubbleSize.PEARL, BubbleSize.PEARL, Modifier.weight(1f)) {
                                     audio.playUiClick()
                                     bubbleSize = BubbleSize.PEARL
                                     prefs.edit().putInt("bubble_size", BubbleSize.PEARL.ordinal).apply()
                                 }
-                                BubbleSizeChoice("Petite", "Smaller, finer bubbles", bubbleSize == BubbleSize.PETITE, true, Modifier.weight(1f)) {
+                                BubbleSizeChoice("Petite", "Smaller, finer bubbles", bubbleSize == BubbleSize.PETITE, BubbleSize.PETITE, Modifier.weight(1f)) {
                                     audio.playUiClick()
                                     bubbleSize = BubbleSize.PETITE
                                     prefs.edit().putInt("bubble_size", BubbleSize.PETITE.ordinal).apply()
+                                }
+                                BubbleSizeChoice("Beach Ball", "Large, beach-ball bubbles", bubbleSize == BubbleSize.BEACH_BALL, BubbleSize.BEACH_BALL, Modifier.weight(1f)) {
+                                    audio.playUiClick()
+                                    bubbleSize = BubbleSize.BEACH_BALL
+                                    prefs.edit().putInt("bubble_size", BubbleSize.BEACH_BALL.ordinal).apply()
                                 }
                             }
                         }
@@ -957,8 +962,8 @@ private fun SoundPad(title: String, subtitle: String, selected: Boolean, tint: C
 }
 
 @Composable
-private fun BubbleSizeChoice(title: String, subtitle: String, selected: Boolean, petite: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
-    val tint = if (petite) Teal else Gold
+private fun BubbleSizeChoice(title: String, subtitle: String, selected: Boolean, bubbleSize: BubbleSize, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    val tint = when (bubbleSize) { BubbleSize.PETITE -> Teal; BubbleSize.PEARL -> Gold; BubbleSize.BEACH_BALL -> Lavender }
     Column(modifier.clip(RoundedCornerShape(18.dp))
         .background(if (selected) tint.copy(alpha = .16f) else Color(0x18000000))
         .border(1.dp, if (selected) tint.copy(alpha = .72f) else Color(0x22FFFFFF), RoundedCornerShape(18.dp))
@@ -968,7 +973,7 @@ private fun BubbleSizeChoice(title: String, subtitle: String, selected: Boolean,
         Box(Modifier.height(38.dp).fillMaxWidth(), contentAlignment = Alignment.Center) {
             Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
                 repeat(3) {
-                    val diameter = if (petite) 10.dp else 15.dp
+                    val diameter = when (bubbleSize) { BubbleSize.PETITE -> 10.dp; BubbleSize.PEARL -> 15.dp; BubbleSize.BEACH_BALL -> 22.dp }
                     Box(Modifier.size(diameter).clip(CircleShape)
                         .background(Brush.radialGradient(listOf(Color(0x66FFFFFF), tint.copy(alpha = .34f), tint.copy(alpha = .12f))))
                         .border(1.dp, tint.copy(alpha = .72f), CircleShape))

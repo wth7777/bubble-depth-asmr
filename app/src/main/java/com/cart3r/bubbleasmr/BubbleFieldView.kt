@@ -26,7 +26,7 @@ import kotlin.math.sin
 import kotlin.math.sqrt
 
 enum class BubbleColorMode { OPAL, RAINBOW_DRIFT, DARK_TOUCH_GLOW, NEON }
-enum class BubbleSize(val radiusFactor: Float) { PEARL(0.43f), PETITE(0.34f) }
+enum class BubbleSize(val radiusFactor: Float) { PEARL(0.43f), PETITE(0.34f), BEACH_BALL(0.58f) }
 
 
 /** Explicit motor test so device vibration can be separated from speaker bass. */
