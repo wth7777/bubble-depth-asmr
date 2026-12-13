@@ -180,6 +180,11 @@ class SandDriftView(context: Context) : View(context) {
     // the proven v2.5 shoreline foam transport or terrain timing.
     private val nearshoreWavePath = android.graphics.Path()
     private val nearshoreWaveHighlightPath = android.graphics.Path()
+    // Per-event contact memory: once a secondary-breaker foam patch reaches exposed
+    // sand, its Y position is latched so later shoreline retreat cannot pull it along.
+    private val breakerFoamContactY = Array(3) { FloatArray(gridW) { Float.NaN } }
+    private val breakerFoamBaseEdge = Array(3) { FloatArray(gridW) { Float.NaN } }
+    private val breakerFoamContactSlot = IntArray(3) { Int.MIN_VALUE }
     private val nearshoreWaveWashPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
         strokeCap = Paint.Cap.ROUND
@@ -362,6 +367,9 @@ class SandDriftView(context: Context) : View(context) {
         shorelineStepRetreat.fill(0f)
         shorelineFoamAdvance.fill(0f)
         shorelineSimulationTimeDebt = 0f
+        breakerFoamContactY.forEach { it.fill(Float.NaN) }
+        breakerFoamBaseEdge.forEach { it.fill(Float.NaN) }
+        breakerFoamContactSlot.fill(Int.MIN_VALUE)
         lastShorelineTerrainUpdateMs = 0L
         shorelineFoamCycleSpawned.fill(false)
         shorelineWetDirty = false
@@ -682,29 +690,8 @@ class SandDriftView(context: Context) : View(context) {
                 }
             }
 
-            if (bioluminescentNightEnabled && previous.isFinite()) {
-                val incoming = (yEdge - previous).coerceAtLeast(0f)
-                val phase = shorelineFoamPhaseAt(x, elapsed)
-                // Strong excitation is confined to the genuine breaking/turning crest.
-                // The retreat limit never creates a second impact or foam event.
-                if (phase in 0.275f..0.365f && incoming > 0.012f) {
-                    val impact = (incoming * 10.0f).coerceIn(0.22f, 1.0f)
-                    // Deposit the crash excitation just ahead of the breaking edge.
-                    // Screen Y increases toward the exposed beach.
-                    val center = (yEdge + 2f).toInt().coerceIn(2, gridH - 15)
-                    for (offset in 0..12) {
-                        val gy = center + offset
-                        val band = when {
-                            offset in 0..3 -> 1f
-                            offset in 4..8 -> 0.72f
-                            else -> 0.40f
-                        }
-                        val irregular = 0.68f + 0.32f * nextBioRandom()
-                        val idx = gy * gridW + x
-                        bioImpact[idx] = max(bioImpact[idx], impact * band * irregular)
-                    }
-                }
-            }
+            // Plankton excitation is no longer deposited by the gentle shoreline
+            // wash. The offshore secondary breaker/foam event is the primary source.
             if (previous.isFinite() && yEdge < previous - .12f) {
                 // The wave is retreating. Leave a damp band behind.
                 val from = max(0, yEdge.toInt())
@@ -729,28 +716,8 @@ class SandDriftView(context: Context) : View(context) {
                         shorelineWetHasMoisture = true
                     }
 
-                    if (bioluminescentNightEnabled) {
-                        // Sparse individual organisms, not a continuous glowing carpet.
-                        val hash = ((idx * 1103515245 + 12345) ushr 16) and 0x7fff
-                        if (hash % 100 < 11) {
-                            val glow = (0.18f + bandShape * 0.20f) *
-                                (0.58f + ((hash ushr 5) and 255) / 610f)
-                            bioTrail[idx] = max(bioTrail[idx], glow.coerceAtMost(0.40f))
-                        }
-                    }
                 }
-                // A few faint plankton sit just beyond the furthest wash limit.
-                // This is only a sparse sparkle deposit; it never emits foam/impact.
-                if (bioluminescentNightEnabled && yEdge < gridH * 0.36f &&
-                    shorelineEdgeDelta[x] < -0.01f) {
-                    val outlierHash = ((x * 2654435761L).toInt() ushr 8) and 0x7fff
-                    if (outlierHash % 31 == 0) {
-                        val outY = (yEdge.toInt() + 3 + outlierHash % 7)
-                            .coerceIn(1, gridH - 2)
-                        val outIndex = outY * gridW + x
-                        bioTrail[outIndex] = max(bioTrail[outIndex], 0.105f)
-                    }
-                }
+                // No retreat-edge plankton deposits: shoreline glow stays minimal.
             }
 
             shorelinePreviousEdge[x] = yEdge
@@ -1409,6 +1376,12 @@ class SandDriftView(context: Context) : View(context) {
         }
 
         for (slot in firstSlot..lastSlot) {
+            val contactBucket = ((slot % breakerFoamContactY.size) + breakerFoamContactY.size) % breakerFoamContactY.size
+            if (breakerFoamContactSlot[contactBucket] != slot) {
+                breakerFoamContactY[contactBucket].fill(Float.NaN)
+                breakerFoamBaseEdge[contactBucket].fill(Float.NaN)
+                breakerFoamContactSlot[contactBucket] = slot
+            }
             val chance = breakerHash(slot, 101)
             if (chance < 0.20f) continue // occasional quiet gaps between breakers
 
@@ -1494,15 +1467,42 @@ class SandDriftView(context: Context) : View(context) {
                     val localOffset = breakOffset +
                         0.009f * sin(nx * 13f + slot * 0.71f) +
                         (breakerHash(x / 7, slot + 1201) - 0.5f) * 0.012f
-                    val breakY = edge[x] - gridH * localOffset
+                    // Capture the event's shoreline reference once. The foam keeps
+                    // its world position if the beach later retracts beneath it.
+                    if (!breakerFoamBaseEdge[contactBucket][x].isFinite()) {
+                        breakerFoamBaseEdge[contactBucket][x] = edge[x]
+                    }
+                    val eventEdge = breakerFoamBaseEdge[contactBucket][x]
+                    val breakY = eventEdge - gridH * localOffset
                     val localRunout = foamRunout * (0.48f + along * 0.92f) * travel
                     val patchNoise = breakerHash(x / 3, slot + 1901)
-                    val patchY = breakY + localRunout +
+                    val movingPatchY = breakY + localRunout +
                         (patchNoise - 0.5f) * (2.5f + 4.5f * travel)
+                    // Screen Y increases toward sand. Latch the patch on first contact
+                    // with the exposed beach; do not let the changing edge keep advecting it.
+                    val latchedY = breakerFoamContactY[contactBucket][x]
+                    val patchY = if (latchedY.isFinite()) {
+                        latchedY
+                    } else if (movingPatchY >= edge[x] - 0.35f) {
+                        val contactY = max(movingPatchY, edge[x] + 0.25f)
+                        breakerFoamContactY[contactBucket][x] = contactY
+                        contactY
+                    } else {
+                        movingPatchY
+                    }
                     val px = x * scaleX
                     val py = patchY * scaleY
                     val alpha = (fade * (58f + patchNoise * 92f)).toInt().coerceIn(0, 145)
                     if (alpha < 5) continue
+
+                    // Concentrate the night-time living glow around the actual offshore
+                    // break and its foam, not the old shoreline wash/retreat line.
+                    if (bioluminescentNightEnabled && x % 8 == 5) {
+                        exciteBioAt(x.toFloat(), (breakY + 1.5f).coerceIn(1f, gridH - 2f),
+                            (0.42f + strength * 0.18f).coerceIn(0.42f, 0.62f), 3.1f, bioImpact)
+                        exciteBioAt(x.toFloat(), patchY.coerceIn(1f, gridH - 2f),
+                            0.34f, 2.6f, bioImpact)
+                    }
 
                     nearshoreWaveFoamPaint.alpha = alpha
                     val dashLength = (3.0f + patchNoise * 6.0f) * scaleX
