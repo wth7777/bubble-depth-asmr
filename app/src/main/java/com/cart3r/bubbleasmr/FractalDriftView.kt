@@ -1329,10 +1329,14 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
                 zoom=mix(zoom,0.37*variantScale,retreat);
                 zoom=clamp(zoom,0.32,0.72);
                 float turn=smoothstep(0.57,0.83,lrPhaseLeg);
-                float cameraYaw=mix(0.0,1.05,turn)+uCamera.x*0.16;
+                // Choose a stable left/right departure direction once per realm. The
+                // seeded sign mirrors both yaw and lateral pan, so the fade-out no
+                // longer always rolls toward the viewer's right.
+                float cameraRollDirection = worldHash(float(cycle)*53.17+realmSeed*17.3) < 0.5 ? -1.0 : 1.0;
+                float cameraYaw=mix(0.0,cameraRollDirection*1.05,turn)+uCamera.x*0.16;
                 vec2 cameraDrift=vec2(sin(lrPhaseLeg*6.28318+realmSeed*6.0),cos(lrPhaseLeg*6.28318+realmSeed*4.0))*0.12;
                 cameraDrift+=vec2(uCamera.z,uCamera.w)*0.055;
-                vec2 turnPan=mix(vec2(-0.12,0.02),vec2(0.30,-0.08),turn);
+                vec2 turnPan=mix(vec2(-0.12,0.02),vec2(cameraRollDirection*0.30,-0.08),turn);
                 vec2 plane=rot2(lrScreenUv, cameraYaw);
                 plane=(plane+cameraDrift+turnPan)/zoom;
                 plane.y+=uCamera.y*0.13;

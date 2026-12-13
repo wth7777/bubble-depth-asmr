@@ -47,8 +47,26 @@ class AsmrAudioEngine(context: Context) {
         .setUsage(AudioAttributes.USAGE_MEDIA)
         .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
         .build()
-    @Volatile
-    private var healingVolumeLevels = FloatArray(13) { 0.72f }
+    @Volatile private var healingVolumeLevels = FloatArray(13) { 0.72f }
+
+    // Three continuously generated, independently gated colored-noise beds.
+    // Index order is Brown, Pink, White; the renderer fades each bed in/out.
+    @Volatile private var coloredNoiseEnabled = BooleanArray(3)
+    @Volatile private var coloredNoiseVolumes = FloatArray(3) { 0.42f }
+
+    fun setColoredNoiseEnabled(index: Int, enabled: Boolean) {
+        if (index !in 0..2) return
+        val next = coloredNoiseEnabled.copyOf()
+        next[index] = enabled
+        coloredNoiseEnabled = next
+    }
+
+    fun setColoredNoiseVolume(index: Int, value: Float) {
+        if (index !in 0..2) return
+        val next = coloredNoiseVolumes.copyOf()
+        next[index] = value.coerceIn(0f, 1f)
+        coloredNoiseVolumes = next
+    }
 
     @Volatile
     var healingEnabledMask: Int = 0
@@ -412,6 +430,15 @@ class AsmrAudioEngine(context: Context) {
         var sugarLow = 0.0
         var whisperLow = 0.0
 
+        // Stable per-render-thread PRNG/filter state. Brown is integrated white noise
+        // with a very slow leak to prevent DC drift; pink uses a 3-pole 1/f filter.
+        var colorNoiseState = 0x6D2B79F5
+        var brownAccumulator = 0.0
+        var pinkB0 = 0.0
+        var pinkB1 = 0.0
+        var pinkB2 = 0.0
+        val colorNoiseGates = DoubleArray(3)
+
         while (running) {
             for (i in 0 until frames) {
                 val master = ambientVolume.coerceIn(0f, 1f).toDouble()
@@ -420,6 +447,31 @@ class AsmrAudioEngine(context: Context) {
                 var right = 0.0
                 var healingLeft = 0.0
                 var healingRight = 0.0
+
+                // Procedural colored noise: Brown (1/f²), Pink (1/f), White (flat).
+                // Low-level, mono-centered beds provide steady sound masking without
+                // harsh transients; independent gates make every pad fade smoothly.
+                val noiseEnabled = coloredNoiseEnabled
+                val noiseVolumes = coloredNoiseVolumes
+                colorNoiseState = colorNoiseState * 1664525 + 1013904223
+                val whiteNoise = (((colorNoiseState ushr 8) and 0x00FFFFFF).toDouble() / 8388607.5) - 1.0
+                brownAccumulator = (brownAccumulator + whiteNoise * 0.018) * 0.99975
+                val brown = (brownAccumulator * 0.12).coerceIn(-1.0, 1.0)
+                pinkB0 = 0.99765 * pinkB0 + whiteNoise * 0.0990460
+                pinkB1 = 0.96300 * pinkB1 + whiteNoise * 0.2965164
+                pinkB2 = 0.57000 * pinkB2 + whiteNoise * 1.0526913
+                val pink = ((pinkB0 + pinkB1 + pinkB2 + whiteNoise * 0.1848) * 0.18).coerceIn(-1.0, 1.0)
+                val white = whiteNoise * 0.30
+                val noiseSamples = doubleArrayOf(brown, pink, white)
+                for (noiseIndex in 0..2) {
+                    val target = if (noiseEnabled[noiseIndex]) 1.0 else 0.0
+                    colorNoiseGates[noiseIndex] += (target - colorNoiseGates[noiseIndex]) *
+                        if (target > colorNoiseGates[noiseIndex]) 0.00018 else 0.000075
+                    val sample = noiseSamples[noiseIndex] * 0.085 * colorNoiseGates[noiseIndex] *
+                        master * noiseVolumes[noiseIndex].coerceIn(0f, 1f)
+                    left += sample
+                    right += sample
+                }
 
                 // 13 independent healing frequency channels with independent gates, phases and volumes.
                 val activeHealingMask = healingEnabledMask

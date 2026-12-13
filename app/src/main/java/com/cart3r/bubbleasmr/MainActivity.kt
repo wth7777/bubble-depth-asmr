@@ -320,6 +320,10 @@ private fun StillwaterApp(audio: AsmrAudioEngine, prefs: android.content.SharedP
     }
     val oggVolumes = remember { mutableStateListOf(*(0..6).map { prefs.getFloat("atmosphere_volume_$it", 0.72f) }.toTypedArray()) }
     val oggEnabled = remember { mutableStateListOf(*(0..6).map { prefs.getBoolean("atmosphere_enabled_$it", false) }.toTypedArray()) }
+    val coloredNoiseNames = listOf("Brown Noise", "Pink Noise", "White Noise")
+    val coloredNoiseSubtitles = listOf("Deep, exhaust-fan-like rumble", "Soft, balanced broadband wash", "Even, airy broadband hiss")
+    val coloredNoiseVolumes = remember { mutableStateListOf(*(0..2).map { prefs.getFloat("luminous_noise_volume_$it", 0.42f) }.toTypedArray()) }
+    val coloredNoiseEnabled = remember { mutableStateListOf(*(0..2).map { prefs.getBoolean("luminous_noise_enabled_$it", false) }.toTypedArray()) }
     LaunchedEffect(Unit) {
         healingVolumes.forEachIndexed { index, level -> audio.setHealingVolume(index, level) }
         for (index in 0..12) {
@@ -332,6 +336,8 @@ private fun StillwaterApp(audio: AsmrAudioEngine, prefs: android.content.SharedP
         }
         oggVolumes.forEachIndexed { index, level -> audio.setOggVolume(index, level) }
         oggEnabled.forEachIndexed { index, enabled -> audio.setOggEnabled(index, enabled) }
+        coloredNoiseVolumes.forEachIndexed { index, level -> audio.setColoredNoiseVolume(index, level) }
+        coloredNoiseEnabled.forEachIndexed { index, enabled -> audio.setColoredNoiseEnabled(index, enabled) }
         // Persist Luminous Realms sensitivity and palette across sessions.
         audioSensitivity = prefs.getFloat("luminous_audio_sensitivity", 1.0f)
         mood = prefs.getInt("luminous_mood", 0).coerceIn(0, 5)
@@ -871,6 +877,33 @@ private fun StillwaterApp(audio: AsmrAudioEngine, prefs: android.content.SharedP
                                 }
                             }
                         }
+                    }
+                    GlassPanel {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text("COLORED NOISE", color = Gold, fontSize = 11.sp, letterSpacing = 2.sp, fontWeight = FontWeight.SemiBold)
+                            Spacer(Modifier.weight(1f))
+                            Text("PROCEDURAL", color = Teal, fontSize = 9.sp, letterSpacing = 1.sp)
+                        }
+                        Text("Steady sound textures for optional masking and relaxation. Choose the tone you personally find comfortable.", color = Mist.copy(alpha = .82f), fontSize = 11.sp)
+                        val noiseTints = listOf(Color(0xFFB58A68), Color(0xFFD2A6B8), Color(0xFF9BC7D8))
+                        for (index in coloredNoiseNames.indices) {
+                            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                SoundPad(coloredNoiseNames[index].uppercase(), coloredNoiseSubtitles[index], coloredNoiseEnabled[index],
+                                    noiseTints[index], Modifier.fillMaxWidth().height(70.dp)) {
+                                    audio.playUiClick()
+                                    val next = !coloredNoiseEnabled[index]
+                                    coloredNoiseEnabled[index] = next
+                                    audio.setColoredNoiseEnabled(index, next)
+                                    prefs.edit().putBoolean("luminous_noise_enabled_$index", next).apply()
+                                }
+                                VolumeControl("${coloredNoiseNames[index]} volume", coloredNoiseVolumes[index], onPreview = audio::previewSlider) { level ->
+                                    coloredNoiseVolumes[index] = level
+                                    audio.setColoredNoiseVolume(index, level)
+                                    prefs.edit().putFloat("luminous_noise_volume_$index", level).apply()
+                                }
+                            }
+                        }
+                        Text("Noise colors are sound spectra, not healing frequencies or medical treatments. Keep playback comfortably quiet.", color = Mist.copy(alpha = .68f), fontSize = 10.sp)
                     }
                     GlassPanel {
                         Row(verticalAlignment = Alignment.CenterVertically) {
