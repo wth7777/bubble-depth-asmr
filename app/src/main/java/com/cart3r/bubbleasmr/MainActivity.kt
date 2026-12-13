@@ -297,6 +297,10 @@ private fun StillwaterApp(audio: AsmrAudioEngine, prefs: android.content.SharedP
             prefs.getFloat("sand_wave_volume", 0.36f)
         )
     }
+    // Visual swell strength is separate from the Ocean Waves sound-volume slider.
+    var sandWaveMotion by remember {
+        mutableStateOf(prefs.getFloat("sand_wave_motion", 0.62f).coerceIn(0f, 1f))
+    }
     // Sensitivity and palette selections for Luminous Realms fractal drift.
     // Continuous gain: 0.12x..6.00x; 1.0f preserves the original response.
     var audioSensitivity by remember { mutableStateOf(prefs.getFloat("luminous_audio_sensitivity", 1.0f)) }
@@ -379,6 +383,7 @@ private fun StillwaterApp(audio: AsmrAudioEngine, prefs: android.content.SharedP
                         sandView = view
                         view.setSandSoundVolume(sandSiftVolume * ambientVolume.coerceIn(0f, 1f))
                         view.setShorelineEnabled(shorelineEnabled)
+                        view.setShorelineWaveMotion(sandWaveMotion)
                         view.setBioluminescentNightEnabled(
                             bioluminescentNightEnabled
                         )
@@ -390,6 +395,7 @@ private fun StillwaterApp(audio: AsmrAudioEngine, prefs: android.content.SharedP
                         if (sandView !== view) sandView = view
                         view.setSandSoundVolume(sandSiftVolume * ambientVolume.coerceIn(0f, 1f))
                         view.setShorelineEnabled(shorelineEnabled)
+                        view.setShorelineWaveMotion(sandWaveMotion)
                         view.setBioluminescentNightEnabled(
                             bioluminescentNightEnabled
                         )
@@ -706,6 +712,30 @@ private fun StillwaterApp(audio: AsmrAudioEngine, prefs: android.content.SharedP
                                 }
                             }
                             Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text("WATER MOVEMENT", color = Gold, fontSize = 11.sp, letterSpacing = 2.sp, fontWeight = FontWeight.SemiBold)
+                                Spacer(Modifier.weight(1f))
+                                Text("VISUAL", color = Teal, fontSize = 9.sp, letterSpacing = 1.sp)
+                            }
+                            Text(
+                                "Small incoming swells break into a little foam before reaching the sand. Lower settings are calmer; higher settings make the crests easier to see.",
+                                color = Mist.copy(alpha = 0.78f),
+                                fontSize = 11.sp
+                            )
+                            VolumeControl(
+                                "Gentle wave motion",
+                                sandWaveMotion,
+                                onPreview = { _, _ -> }
+                            ) {
+                                sandWaveMotion = it
+                                sandView?.setShorelineWaveMotion(it)
+                                prefs.edit().putFloat("sand_wave_motion", it).apply()
+                            }
+                            Text(
+                                "The next two sliders adjust sound volume only.",
+                                color = Mist.copy(alpha = 0.68f),
+                                fontSize = 10.sp
+                            )
+                            Row(verticalAlignment = Alignment.CenterVertically) {
                                 Text("SAND SOUND CONTROLS", color = Gold, fontSize = 11.sp, letterSpacing = 2.sp, fontWeight = FontWeight.SemiBold)
                                 Spacer(Modifier.weight(1f))
                                 Text("LIVE MIX", color = Teal, fontSize = 9.sp, letterSpacing = 1.sp)
@@ -718,13 +748,13 @@ private fun StillwaterApp(audio: AsmrAudioEngine, prefs: android.content.SharedP
                                 )
                                 prefs.edit().putFloat("ambient", it).apply()
                             }
-                            VolumeControl("Sand sift", sandSiftVolume, onPreview = audio::previewSlider) {
+                            VolumeControl("Sand sift sound", sandSiftVolume, onPreview = audio::previewSlider) {
                                 sandSiftVolume = it
                                 sandView?.setSandSoundVolume(sandSiftVolume * ambientVolume.coerceIn(0f, 1f))
                                 prefs.edit().putFloat("sand_sift_volume", it).apply()
                             }
                             VolumeControl(
-                                "Ocean waves",
+                                "Ocean waves sound",
                                 sandWaveVolume,
                                 onPreview = audio::previewSlider
                             ) {

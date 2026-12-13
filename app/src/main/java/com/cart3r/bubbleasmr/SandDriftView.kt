@@ -129,6 +129,8 @@ class SandDriftView(context: Context) : View(context) {
     // Shoreline moisture is independent of hand-digging seepage and slowly dries after retreat.
     private val shorelineWet = FloatArray(gridW * gridH)
     private var shorelineEnabled = false
+    // Visual nearshore wave strength; independent from the Ocean Waves audio volume.
+    private var shorelineWaveMotion = 0.62f
     private var shorelineStartMs = SystemClock.uptimeMillis()
     private val shorelinePreviousEdge = FloatArray(gridW) { Float.NaN }
     private val shorelineCurrentEdge = FloatArray(gridW)
@@ -165,6 +167,26 @@ class SandDriftView(context: Context) : View(context) {
 
     private val foamPath = android.graphics.Path()
     private val foamDetailPath = android.graphics.Path()
+    // Reused paths and paints for the small offshore wave fronts. These are deliberately
+    // separate from shoreline foam particles so the pre-shore breakers never disturb
+    // the proven v2.5 shoreline foam transport or terrain timing.
+    private val nearshoreWavePath = android.graphics.Path()
+    private val nearshoreWaveHighlightPath = android.graphics.Path()
+    private val nearshoreWaveWashPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeCap = Paint.Cap.ROUND
+        strokeJoin = Paint.Join.ROUND
+    }
+    private val nearshoreWaveHighlightPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeCap = Paint.Cap.ROUND
+        strokeJoin = Paint.Join.ROUND
+    }
+    private val nearshoreWaveFoamPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeCap = Paint.Cap.ROUND
+        strokeJoin = Paint.Join.ROUND
+    }
 
     private val foamFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.FILL
@@ -364,6 +386,14 @@ class SandDriftView(context: Context) : View(context) {
         }
 
         needsRender = true
+        invalidate()
+    }
+
+    /** Controls only the visible, gentle wave fronts; audio volume remains independent. */
+    fun setShorelineWaveMotion(value: Float) {
+        val next = value.coerceIn(0f, 1f)
+        if (abs(next - shorelineWaveMotion) < 0.005f) return
+        shorelineWaveMotion = next
         invalidate()
     }
 
@@ -924,6 +954,8 @@ class SandDriftView(context: Context) : View(context) {
             )
         }
 
+        drawGentleNearshoreWaves(canvas, edge, elapsed, density)
+
         // No continuous shoreline stroke: the edge is defined by the translucent
         // water sheet and separated foam bubbles, avoiding the artificial traveling line.
         drawShorelineFoam(canvas, edge, elapsed, density)
@@ -1199,6 +1231,136 @@ class SandDriftView(context: Context) : View(context) {
             bioPaint.color = AndroidColor.argb((a * 210f).toInt(), 104, 246, 255)
             canvas.drawCircle(px, py, radius, bioPaint)
         }
+    }
+
+    /**
+     * A single soft swell rolls through the shallow water, then breaks into sparse foam
+     * fragments before it reaches the established shoreline. It is a visual surface layer:
+     * it does not alter the v2.5 shoreline edge, water-flow arrays, sediment, or foam particles.
+     */
+    private fun drawGentleNearshoreWaves(
+        canvas: Canvas,
+        edge: FloatArray,
+        elapsed: Float,
+        density: Float
+    ) {
+        val motion = shorelineWaveMotion.coerceIn(0f, 1f)
+        if (motion < 0.015f || width <= 0 || height <= 0) return
+
+        val scaleX = width.toFloat() / (gridW - 1)
+        val scaleY = height.toFloat() / gridH
+
+        // One modest wave group every 8.6 seconds, visible for 5.7 seconds.
+        // The remaining interval is intentionally calm; no constant whitewater.
+        val period = 8.6f
+        val visibleDuration = 5.7f
+        val cycle = kotlin.math.floor((elapsed + 1.7f) / period).toInt()
+        val age = (elapsed + 1.7f) - cycle * period
+        if (age < 0f || age > visibleDuration) return
+
+        val progress = (age / visibleDuration).coerceIn(0f, 1f)
+        val easedProgress = progress * progress * (3f - 2f * progress)
+
+        // The crest travels from roughly 23% of the water region offshore to within
+        // 4% of the shoreline, then dissipates before touching the beach.
+        val offshoreDistance = gridH * (0.232f - 0.192f * easedProgress)
+        val phaseBreak = ((progress - 0.68f) / 0.25f).coerceIn(0f, 1f)
+        val breakIn = phaseBreak * phaseBreak * (3f - 2f * phaseBreak)
+        val fadeOut = (1f - ((progress - 0.91f) / 0.08f).coerceIn(0f, 1f))
+        val breaker = (breakIn * fadeOut).coerceIn(0f, 1f)
+
+        nearshoreWavePath.reset()
+        nearshoreWaveHighlightPath.reset()
+
+        var first = true
+        for (x in 4 until gridW - 4 step 3) {
+            val nx = x.toFloat() / (gridW - 1)
+            // Slight alongshore phase variation and two low-amplitude bends keep the
+            // crest organic without making the water look choppy or storm-driven.
+            val localProgress = (progress +
+                0.035f * sin(nx * 6.283185f + elapsed * 0.19f) +
+                0.018f * sin(nx * 15.7f - elapsed * 0.11f)).coerceIn(0f, 1f)
+            val localEase = localProgress * localProgress * (3f - 2f * localProgress)
+            val localDistance = gridH * (0.232f - 0.192f * localEase)
+            val ripple = sin(nx * 18f + elapsed * 1.25f) * 1.15f +
+                sin(nx * 34f - elapsed * 0.82f) * 0.55f
+            val crestY = (edge[x] - localDistance + ripple) * scaleY
+            val px = x * scaleX
+
+            if (first) {
+                nearshoreWavePath.moveTo(px, crestY + 1.2f * density)
+                nearshoreWaveHighlightPath.moveTo(px, crestY - 1.0f * density)
+                first = false
+            } else {
+                nearshoreWavePath.lineTo(px, crestY + 1.2f * density)
+                nearshoreWaveHighlightPath.lineTo(px, crestY - 1.0f * density)
+            }
+        }
+
+        if (first) return
+
+        // A soft teal ridge gives the moving swell shape without painting a solid band.
+        nearshoreWaveWashPaint.color = if (bioluminescentNightEnabled) {
+            AndroidColor.rgb(67, 181, 190)
+        } else {
+            AndroidColor.rgb(100, 190, 190)
+        }
+        nearshoreWaveWashPaint.alpha = (14f + 28f * motion).toInt().coerceIn(0, 42)
+        nearshoreWaveWashPaint.strokeWidth = (1.8f + 2.0f * motion) * density
+        canvas.drawPath(nearshoreWavePath, nearshoreWaveWashPaint)
+
+        nearshoreWaveHighlightPaint.color = if (bioluminescentNightEnabled) {
+            AndroidColor.rgb(132, 235, 228)
+        } else {
+            AndroidColor.WHITE
+        }
+        nearshoreWaveHighlightPaint.alpha = (9f + 18f * motion).toInt().coerceIn(0, 27)
+        nearshoreWaveHighlightPaint.strokeWidth = (0.55f + 0.45f * motion) * density
+        canvas.drawPath(nearshoreWaveHighlightPath, nearshoreWaveHighlightPaint)
+
+        // Foam appears only during the final part of the approach. Short deterministic
+        // dashes form broken clusters, not a continuous stripe or a second shoreline.
+        if (breaker > 0.015f) {
+            nearshoreWaveFoamPaint.color = if (bioluminescentNightEnabled) {
+                AndroidColor.rgb(174, 255, 246)
+            } else {
+                AndroidColor.WHITE
+            }
+            nearshoreWaveFoamPaint.strokeWidth = (0.75f + 0.55f * motion) * density
+            val foamCycle = kotlin.math.floor(elapsed / period).toInt()
+            for (x in 8 until gridW - 8 step 12) {
+                val nx = x.toFloat() / (gridW - 1)
+                val localProgress = (progress +
+                    0.035f * sin(nx * 6.283185f + elapsed * 0.19f) +
+                    0.018f * sin(nx * 15.7f - elapsed * 0.11f)).coerceIn(0f, 1f)
+                val localBreakIn = ((localProgress - 0.68f) / 0.25f).coerceIn(0f, 1f)
+                val localFade = (1f - ((localProgress - 0.91f) / 0.08f).coerceIn(0f, 1f))
+                val localBreaker = localBreakIn * localBreakIn * (3f - 2f * localBreakIn) * localFade
+                if (localBreaker <= 0.015f) continue
+
+                val hash = sin(x * 12.9898f + foamCycle * 78.233f) * 43758.5453f
+                val noise = hash - kotlin.math.floor(hash)
+                if (noise < 0.43f) continue
+
+                val localEase = localProgress * localProgress * (3f - 2f * localProgress)
+                val localDistance = gridH * (0.232f - 0.192f * localEase)
+                val ripple = sin(nx * 18f + elapsed * 1.25f) * 1.15f +
+                    sin(nx * 34f - elapsed * 0.82f) * 0.55f
+                val px = x * scaleX
+                val py = (edge[x] - localDistance + ripple) * scaleY
+                val alpha = (localBreaker * motion * (38f + noise * 52f))
+                    .toInt().coerceIn(0, 56)
+                if (alpha < 3) continue
+                nearshoreWaveFoamPaint.alpha = alpha
+                val dash = (1.4f + noise * 2.8f) * scaleX
+                val drift = sin(x * 0.17f + elapsed * 0.9f) * 0.7f * density
+                canvas.drawLine(px, py, px + dash, py + drift, nearshoreWaveFoamPaint)
+            }
+            nearshoreWaveFoamPaint.alpha = 255
+        }
+
+        nearshoreWaveWashPaint.alpha = 255
+        nearshoreWaveHighlightPaint.alpha = 255
     }
 
     private fun drawShorelineFoam(
