@@ -47,6 +47,15 @@ class SandDriftView(context: Context) : View(context) {
         val radius: Float,
         val brightness: Float
     )
+    private data class ShorelineFoamResidue(
+        val x: Float,
+        val y: Float,
+        var age: Float,
+        val lifetime: Float,
+        val radius: Float,
+        val opacity: Float,
+        val seed: Int
+    )
 
     // SHORELINE_FLOW_V2_3: water-advected foam + balanced mineral grains + bio wake
     private val shorelineFoam = ArrayList<ShoreFoamParticle>(900)
@@ -172,6 +181,10 @@ class SandDriftView(context: Context) : View(context) {
     private val shorelineFoamAdvance = FloatArray(gridW)
     private var shorelineSimulationTimeDebt = 0f
     private val shorelineFoamCycleSpawned = BooleanArray(gridW)
+    // Foam left on exposed sand is a short-lived residue, not a moving water layer.
+    private val shorelineFoamResidue = ArrayList<ShorelineFoamResidue>(1800)
+    private val shorelineFoamResidueLastDepositMs = LongArray(gridW)
+    private var lastShorelineFoamResidueUpdateMs = 0L
 
     private val foamPath = android.graphics.Path()
     private val foamDetailPath = android.graphics.Path()
@@ -572,6 +585,15 @@ class SandDriftView(context: Context) : View(context) {
         canvas.restoreToCount(saveCount)
     }
 
+    private fun shorelineRawPhaseAt(x: Int, nowSeconds: Float): Float {
+        val nx = x.toFloat() / (gridW - 1)
+        // Keep the whole wave front moving off the top together. A small spatial
+        // phase variation preserves a natural edge without allowing the sides to
+        // vanish well before the center.
+        return nowSeconds / 7.48f + nx * .006f +
+            .004f * sin(nx * (Math.PI.toFloat() * 2f * 1.4f) + nowSeconds * .13f)
+    }
+
     /**
      * A shallow, translucent wash with a time-warped, non-periodic-feeling surge.
      * Several incommensurate oscillations create pauses, quicker returns and varied run-up.
@@ -580,11 +602,10 @@ class SandDriftView(context: Context) : View(context) {
     private fun shorelineEdgeAt(x: Int, nowSeconds: Float): Float {
         val nx = x.toFloat() / (gridW - 1)
         val t = nowSeconds
-        val rawPhase = t / 6.8f +
-            nx * .025f +
-            .018f * sin(nx * (Math.PI.toFloat() * 2f * 1.4f) + t * .13f)
+        val rawPhase = shorelineRawPhaseAt(x, t)
         val phase = ((rawPhase % 1f) + 1f) % 1f
-        val cycle = kotlin.math.floor(rawPhase).toInt()
+        // Break strength belongs to the whole wave, never individual screen columns.
+        val cycle = kotlin.math.floor(t / 7.48f).toInt()
 
         // A minority of waves have enough energy to pull completely out of view.
         // Those are the only waves that return with a broken, foamy leading edge.
@@ -611,8 +632,8 @@ class SandDriftView(context: Context) : View(context) {
         // Strong waves achieve it from a deeper, off-screen retreat; weak waves
         // remain visible and therefore do not generate a breaking foam edge.
         val runUpDistance = .36f - retreatBase
-        val normalizedEdge = retreatBase + centerBowl * .012f +
-            runUp * runUpDistance * group + shortWave * .72f + irregular * .72f
+        val normalizedEdge = retreatBase + centerBowl * .006f +
+            runUp * runUpDistance * group + shortWave * .48f + irregular * .48f
 
         return (normalizedEdge * gridH).coerceIn(-gridH * .075f, gridH * .395f)
     }
@@ -662,6 +683,54 @@ class SandDriftView(context: Context) : View(context) {
                     shorelineRetreatAccum[x] = (
                         shorelineRetreatAccum[x] - movement
                     ).coerceAtMost(8f)
+
+                    val rawPhase = shorelineRawPhaseAt(x, elapsed)
+                    val phase = ((rawPhase % 1f) + 1f) % 1f
+                    val cycle = kotlin.math.floor(elapsed / 7.48f).toInt()
+                    val isFoamyCycle = breakerHash(cycle, 0x5A17) > 0.58f
+                    // On a strong wave's backwash, leave foam on the newly exposed
+                    // sand band. It remains at this location while the water moves on.
+                    if (isFoamyCycle && phase > 0.32f && x % 4 == 0 &&
+                        now - shorelineFoamResidueLastDepositMs[x] >= 100L) {
+                        val exposedBand = (previous - yEdge).coerceAtLeast(0f)
+                        if (exposedBand > 0.35f) {
+                            shorelineFoamResidueLastDepositMs[x] = now
+                            val tick = (now / 100L).toInt()
+                            val h = breakerHash(x + tick * 13, cycle + 0x7A31)
+                            val yMix = 0.18f + breakerHash(x * 3, tick + cycle * 17) * 0.76f
+                            val markY = yEdge + exposedBand * yMix
+                            val markX = (x + (breakerHash(x + tick, cycle + 0x7A32) - 0.5f) * 2.4f)
+                                .coerceIn(1f, (gridW - 2).toFloat())
+                            shorelineFoamResidue.add(
+                                ShorelineFoamResidue(
+                                    x = markX,
+                                    y = markY,
+                                    age = 0f,
+                                    lifetime = 1.0f + h * 1.0f,
+                                    radius = 0.55f + h * 1.15f,
+                                    opacity = 0.34f + h * 0.42f,
+                                    seed = (h * 1000000f).toInt()
+                                )
+                            )
+                            // Occasional paired micro-bubble creates a broken, natural patch.
+                            if (h > 0.72f) {
+                                shorelineFoamResidue.add(
+                                    ShorelineFoamResidue(
+                                        x = (markX + (h - 0.5f) * 2.1f).coerceIn(1f, (gridW - 2).toFloat()),
+                                        y = markY + (h - 0.5f) * 1.8f,
+                                        age = 0f,
+                                        lifetime = 1.0f + breakerHash(x, tick + 0x7A33),
+                                        radius = 0.42f + h * 0.62f,
+                                        opacity = 0.28f + h * 0.34f,
+                                        seed = tick xor x
+                                    )
+                                )
+                            }
+                            while (shorelineFoamResidue.size > 1400) {
+                                shorelineFoamResidue.removeAt(0)
+                            }
+                        }
+                    }
                 }
             }
 
@@ -1324,85 +1393,101 @@ class SandDriftView(context: Context) : View(context) {
             AndroidColor.WHITE
         }
 
-        // The same 6.8-second shoreline cycle is used by shorelineEdgeAt().
-        // A strong-break cycle has a negative retreat baseline; a weak cycle does not.
-        // Foam appears only on the return and then dissipates through the retreat.
-        for (x in 2 until gridW - 2 step 3) {
-            val nx = x.toFloat() / (gridW - 1)
-            val rawPhase = elapsed / 6.8f + nx * .025f +
-                .018f * sin(nx * (Math.PI.toFloat() * 2f * 1.4f) + elapsed * .13f)
-            val phase = ((rawPhase % 1f) + 1f) % 1f
-            val cycle = kotlin.math.floor(rawPhase).toInt()
-            if (breakerHash(cycle, 0x5A17) <= 0.58f) continue
+        // The moving foam lip belongs to the advancing face only. It is enabled
+        // exclusively for cycles whose full retreat passes beyond the top edge.
+        val cycle = kotlin.math.floor(elapsed / 7.48f).toInt()
+        val isFoamyCycle = breakerHash(cycle, 0x5A17) > 0.58f
+        if (isFoamyCycle) {
+            for (x in 2 until gridW - 2 step 3) {
+                val rawPhase = shorelineRawPhaseAt(x, elapsed)
+                val phase = ((rawPhase % 1f) + 1f) % 1f
+                if (phase > 0.32f) continue
 
-            val edgeY = edge[x]
-            // A soft arrival ramp and a longer retreat fade keep foam attached to
-            // the swash instead of popping on/off or forming a second wave line.
-            val arrival = (phase / .055f).coerceIn(0f, 1f)
-            val retreatFade = if (phase <= .32f) 1f else {
-                val u = ((phase - .32f) / .68f).coerceIn(0f, 1f)
-                val smooth = u * u * (3f - 2f * u)
-                1f - smooth * .88f
-            }
-            val cycleFade = arrival * retreatFade
-            if (cycleFade < .025f) continue
+                val edgeY = edge[x]
+                val arrival = (phase / .055f).coerceIn(0f, 1f)
+                if (arrival < 0.025f) continue
 
-            val px = x * scaleX
-            val py = edgeY * scaleY
-            val edgeShape = breakerHash(x / 3, cycle + 0x1709)
-            val edgeRadius = (1.15f + edgeShape * 2.35f) * density
-            val edgeAlpha = (cycleFade * (92f + edgeShape * 92f)).toInt().coerceIn(0, 184)
+                val px = x * scaleX
+                val py = edgeY * scaleY
+                val edgeShape = breakerHash(x / 3, cycle + 0x1709)
+                val edgeRadius = (1.15f + edgeShape * 2.35f) * density
+                val edgeAlpha = (arrival * (92f + edgeShape * 92f)).toInt().coerceIn(0, 184)
 
-            // Dense, broken white swash right at the leading edge. Small gaps and
-            // overlapping bubbles create the scalloped, irregular foam lip in the ref.
-            if (edgeShape > .12f) {
-                foamFillPaint.alpha = edgeAlpha
-                canvas.drawCircle(px, py, edgeRadius, foamFillPaint)
-                if (edgeShape > .48f) {
+                // Concentrated, irregular leading foam edge.
+                if (edgeShape > 0.12f) {
+                    foamFillPaint.alpha = edgeAlpha
+                    canvas.drawCircle(px, py, edgeRadius, foamFillPaint)
+                    if (edgeShape > 0.48f) {
+                        canvas.drawCircle(
+                            px + (breakerHash(x, cycle + 0x2211) - 0.5f) * 3.4f * density,
+                            py + (breakerHash(x, cycle + 0x3311) - 0.5f) * 1.8f * density,
+                            edgeRadius * 0.62f,
+                            foamFillPaint
+                        )
+                    }
+                }
+
+                // Speckles and broken patches trail behind the lip on the water side.
+                for (patchIndex in 0..3) {
+                    val patchHash = breakerHash(x / 2 + patchIndex * 97, cycle + 0x4100)
+                    val patchGate = when (patchIndex) {
+                        0 -> 0.48f
+                        1 -> 0.67f
+                        2 -> 0.76f
+                        else -> 0.84f
+                    }
+                    if (patchHash < patchGate) continue
+
+                    val depthFraction = when (patchIndex) {
+                        0 -> 0.010f + patchHash * 0.012f
+                        1 -> 0.025f + patchHash * 0.020f
+                        2 -> 0.045f + patchHash * 0.024f
+                        else -> 0.067f + patchHash * 0.025f
+                    }
+                    val patchY = (edgeY - gridH * depthFraction) * scaleY
+                    val radiusFactor = if (patchHash > 0.91f) 1.75f else 0.62f + patchHash * 0.70f
+                    val radius = (0.55f + patchHash * 1.25f) * density * radiusFactor
+                    val alpha = (arrival * (24f + patchHash * 105f)).toInt().coerceIn(0, 126)
+                    if (alpha < 5) continue
+                    foamFillPaint.alpha = alpha
                     canvas.drawCircle(
-                        px + (breakerHash(x, cycle + 0x2211) - .5f) * 3.4f * density,
-                        py + (breakerHash(x, cycle + 0x3311) - .5f) * 1.8f * density,
-                        edgeRadius * .62f,
-                        foamFillPaint
+                        px + (breakerHash(x, cycle + patchIndex * 0x513) - 0.5f) * 2.2f * density,
+                        patchY, radius, foamFillPaint
                     )
+                    if (patchHash > 0.78f) {
+                        canvas.drawCircle(px + radius * 1.05f, patchY + radius * 0.28f,
+                            radius * 0.48f, foamFillPaint)
+                    }
                 }
             }
+        }
 
-            // Loose foam flecks and broken patches trail behind the leading edge,
-            // on the water side. Their spacing and opacity vary across the shoreline.
-            for (patchIndex in 0..3) {
-                val patchHash = breakerHash(x / 2 + patchIndex * 97, cycle + 0x4100)
-                val patchGate = when (patchIndex) {
-                    0 -> .48f
-                    1 -> .67f
-                    2 -> .76f
-                    else -> .84f
-                }
-                if (patchHash < patchGate) continue
+        // Stranded foam is anchored to the sand where the backwash exposed it.
+        // Each patch has its own deterministic 1–2 second lifetime and fades smoothly.
+        val now = SystemClock.uptimeMillis()
+        if (lastShorelineFoamResidueUpdateMs != 0L) {
+            val dt = ((now - lastShorelineFoamResidueUpdateMs) * 0.001f).coerceAtLeast(0f)
+            for (i in shorelineFoamResidue.size - 1 downTo 0) {
+                val mark = shorelineFoamResidue[i]
+                mark.age += dt
+                if (mark.age >= mark.lifetime) shorelineFoamResidue.removeAt(i)
+            }
+        }
+        lastShorelineFoamResidueUpdateMs = now
 
-                val depthFraction = when (patchIndex) {
-                    0 -> .010f + patchHash * .012f
-                    1 -> .025f + patchHash * .020f
-                    2 -> .045f + patchHash * .024f
-                    else -> .067f + patchHash * .025f
-                }
-                val patchY = (edgeY - gridH * depthFraction) * scaleY
-                // Keep some larger irregular patches among fine speckles.
-                val radiusFactor = if (patchHash > .91f) 1.75f else 0.62f + patchHash * .70f
-                val radius = (0.55f + patchHash * 1.25f) * density * radiusFactor
-                val alpha = (cycleFade * (24f + patchHash * 105f)).toInt().coerceIn(0, 126)
-                if (alpha < 5) continue
-                foamFillPaint.alpha = alpha
-                canvas.drawCircle(
-                    px + (breakerHash(x, cycle + patchIndex * 0x513) - .5f) * 2.2f * density,
-                    patchY,
-                    radius,
-                    foamFillPaint
-                )
-                if (patchHash > .78f) {
-                    canvas.drawCircle(px + radius * 1.05f, patchY + radius * .28f,
-                        radius * .48f, foamFillPaint)
-                }
+        for (mark in shorelineFoamResidue) {
+            val remaining = (1f - mark.age / mark.lifetime).coerceIn(0f, 1f)
+            val fade = remaining * remaining * (3f - 2f * remaining)
+            val alpha = (mark.opacity * fade * 174f).toInt().coerceIn(0, 150)
+            if (alpha < 3) continue
+            foamFillPaint.alpha = alpha
+            val px = mark.x * scaleX
+            val py = mark.y * scaleY
+            val radius = mark.radius * density
+            canvas.drawCircle(px, py, radius, foamFillPaint)
+            if ((mark.seed and 3) == 0) {
+                canvas.drawCircle(px + radius * 0.92f, py - radius * 0.22f,
+                    radius * 0.46f, foamFillPaint)
             }
         }
 
@@ -1834,7 +1919,7 @@ sedimentDelta[donor] -= carried
     private fun shorelineFoamPhaseAt(x: Int, nowSeconds: Float): Float {
         val nx = x.toFloat() / (gridW - 1)
 
-        val rawPhase = nowSeconds / 10.8f +
+        val rawPhase = nowSeconds / 7.48f +
             nx * .025f +
             .018f * sin(
                 nx * (Math.PI.toFloat() * 2f * 1.4f) +
