@@ -1287,12 +1287,15 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
                 float beat=clamp(uBeat,0.0,1.0);
                 vec4 sp0=uSpectrum[0],sp1=uSpectrum[1],sp2=uSpectrum[2];
                 vec4 sp3=uSpectrum[3],sp4=uSpectrum[4],sp5=uSpectrum[5];
-                float subBass=(sp0.x+sp0.y+sp0.z+sp0.w)*0.25;
-                float bassBody=(sp1.x+sp1.y+sp1.z+sp1.w)*0.25;
-                float lowMid=(sp2.x+sp2.y+sp2.z+sp2.w)*0.25;
-                float midBody=(sp3.x+sp3.y+sp3.z+sp3.w)*0.25;
-                float upperMid=(sp4.x+sp4.y+sp4.z+sp4.w)*0.25;
-                float airDetail=(sp5.x+sp5.y+sp5.z+sp5.w)*0.25;
+                // Keep all 24 logarithmic bands distinct. Each four-band family has a
+                // coherent role, while the individual values shape its timbre.
+                float band01=sp0.x, band02=sp0.y, band03=sp0.z, band04=sp0.w;
+                float band05=sp1.x, band06=sp1.y, band07=sp1.z, band08=sp1.w;
+                float band09=sp2.x, band10=sp2.y, band11=sp2.z, band12=sp2.w;
+                float band13=sp3.x, band14=sp3.y, band15=sp3.z, band16=sp3.w;
+                float band17=sp4.x, band18=sp4.y, band19=sp4.z, band20=sp4.w;
+                float band21=sp5.x, band22=sp5.y, band23=sp5.z, band24=sp5.w;
+                float airDetail=band21*0.34+band22*0.29+band23*0.22+band24*0.15;
                 float spectralBeat=clamp(uSpectrumMotion.x,0.0,1.0);
                 float spectralFlux=clamp(uSpectrumMotion.y,0.0,1.0);
                 float spectralCentroid=clamp(uSpectrumMotion.z,0.0,1.0);
@@ -1340,18 +1343,36 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
                 vec2 plane=rot2(lrScreenUv, cameraYaw);
                 plane=(plane+cameraDrift+turnPan)/zoom;
                 plane.y+=uCamera.y*0.13;
-                // Spectral choreography: sub-bass breathes the whole form; bass attacks
-                // pulse its silhouette; mids flex branches; upper bands animate filaments.
+                // Six linked spectral systems: deep bass breathes the form; bass/low-mid flexes
+                // branches; mids fold the surface; upper-mid shapes ridges; treble shimmers
+                // edges; highest treble adds fine luminous detail.
                 float spectralRadius=length(plane);
-                float bassBreath=subBass*0.030+bassBody*0.022;
-                plane*=1.0-bassBreath;
-                plane.x+=sin(plane.y*(2.4+lowMid*2.1)+phase+t*0.31)*lowMid*0.052;
-                plane.y+=cos(plane.x*(2.0+midBody*2.8)-phase-t*0.27)*midBody*0.046;
-                plane=rot2(plane,(midBody*0.17+upperMid*0.11)*sin(phase+spectralRadius*1.7+t*0.18));
+                float bassBreath=band01*0.012+band02*0.009+band03*0.007+band04*0.005;
+                float bassPulse=0.78+0.22*sin(t*0.72+phase+spectralRadius*0.24);
+                plane*=1.0-clamp(bassBreath*bassPulse,0.0,0.045);
+                // Bass/low-mid bands flex broad branches with different phase weights.
+                float branchX=band05*0.010+band06*0.013+band07*0.010+band08*0.007;
+                float branchY=band05*0.006+band06*0.009+band07*0.012+band08*0.010;
+                plane.x+=sin(plane.y*(2.2+band06*1.1+band07*1.0)+phase+t*0.31)*branchX;
+                plane.y+=cos(plane.x*(2.0+band07*1.4+band08*1.2)-phase-t*0.27)*branchY;
+                // Midrange bands drive a connected traveling fold through the main surface.
+                float foldDrive=band09*0.010+band10*0.013+band11*0.012+band12*0.009;
+                float foldRate=2.0+band09*0.8+band10*1.1+band11*1.3+band12*1.6;
+                plane.x+=sin(plane.y*foldRate+phase+t*0.22)*foldDrive;
+                plane.y+=cos(plane.x*(foldRate*0.83)-phase-t*0.19)*
+                    (band09*0.007+band10*0.010+band11*0.012+band12*0.011);
+                float ridgeFlow=band13*0.006+band14*0.008+band15*0.010+band16*0.012;
+                plane=rot2(plane,(band13*0.035+band14*0.045+band15*0.055+band16*0.065)*
+                    sin(phase+spectralRadius*1.7+t*0.18));
                 float attackWave=sin(spectralRadius*(8.0+spectralCentroid*12.0)-t*3.2+phase);
                 plane+=normalize(plane+vec2(0.0001))*attackWave*spectralFlux*0.035;
-                plane+=vec2(sin(plane.y*27.0+phase+t*0.22),cos(plane.x*31.0-phase-t*0.19))*
-                    (upperMid*0.010+airDetail*0.018);
+                plane+=vec2(sin(plane.y*(24.0+band14*4.0)+phase+t*0.22),
+                    cos(plane.x*(27.0+band16*5.0)-phase-t*0.19))*ridgeFlow;
+                // Treble bands shimmer the edge; upper treble adds only fine detail.
+                float edgeShimmer=band17*0.004+band18*0.006+band19*0.008+band20*0.010;
+                float sparkDetail=band21*0.002+band22*0.003+band23*0.004+band24*0.005;
+                plane+=vec2(sin(plane.y*43.0+phase+t*0.31),cos(plane.x*47.0-phase-t*0.28))*
+                    (edgeShimmer*0.22+sparkDetail*0.12);
 
                 // Realm-specific framing and organic camera drift; no unbounded zoom.
                 plane=rot2(plane,(realmVariant-0.5)*0.30);
@@ -1532,12 +1553,16 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
                 col+=lrEdgeColor*highs*(0.055+filaments*0.13);
                 col+=lrEdgeColor*beat*(0.012+orbitRidge*0.026);
 
-                float spectralRidge=exp(-abs(sin(atan(plane.y,plane.x)*(9.0+upperMid*5.0)+
-                    fractalSample.y*37.0+phase+t*0.20))*(14.0+airDetail*9.0));
+                float ridgeFrequency=9.0+band13*0.8+band14*1.1+band15*1.4+band16*1.7;
+                float ridgeSharpness=14.0+band17*1.0+band18*1.5+band19*2.0+band20*2.5;
+                float spectralRidge=exp(-abs(sin(atan(plane.y,plane.x)*ridgeFrequency+
+                    fractalSample.y*37.0+phase+t*0.20))*(ridgeSharpness+airDetail*3.0));
                 float transientHalo=exp(-abs(length(plane)-(0.22+fract(t*0.16)*0.36))*18.0)*spectralFlux;
-                col+=lrEdgeColor*spectralRidge*(upperMid*0.045+airDetail*0.075);
+                float trebleGlow=band17*0.010+band18*0.013+band19*0.016+band20*0.019;
+                float fineSpark=band21*0.004+band22*0.006+band23*0.008+band24*0.010;
+                col+=lrEdgeColor*spectralRidge*(trebleGlow+fineSpark*0.18);
                 col+=palette(phase+spectralCentroid,float(species)+3.0,float(family)+2.0)*
-                    (transientHalo*0.12+spectralBeat*orbitRidge*0.055);
+                    (transientHalo*0.12+spectralBeat*orbitRidge*0.055+fineSpark*orbitRidge*0.012);
                 // Distance/turn atmosphere: soften the realm during departure, then
                 // let the next randomized realm reveal at a comfortable wide scale.
                 float lrRealmReveal=smoothstep(0.0,0.11,lrPhaseLeg);

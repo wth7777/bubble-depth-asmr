@@ -9,6 +9,8 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.util.Log
+import com.cart3r.bubbleasmr.audio.LuminousSpectrumBus
+import com.cart3r.bubbleasmr.audio.LuminousVisualizerSpectrumAnalyzer
 import java.lang.ref.WeakReference
 import java.util.Collections
 import java.util.WeakHashMap
@@ -31,6 +33,7 @@ internal object FractalMediaPlayerAnalyzer {
         val visualizer: Visualizer,
         val player: WeakReference<MediaPlayer>,
         val label: String,
+        val spectrumAnalyzer: LuminousVisualizerSpectrumAnalyzer,
         @Volatile var callbacks: Long = 0L,
         @Volatile var lastReportMs: Long = 0L,
         @Volatile var lastCallbackMs: Long = 0L,
@@ -79,9 +82,11 @@ internal object FractalMediaPlayerAnalyzer {
         try {
             visualizer = Visualizer(sessionId)
             val range = Visualizer.getCaptureSizeRange()
-            visualizer.captureSize = minOf(range[1], maxOf(range[0], 1024))
+            // Prefer a larger FFT for useful low-frequency resolution; clamp to the
+            // device's advertised Visualizer range rather than assuming support.
+            visualizer.captureSize = minOf(range[1], maxOf(range[0], 4096))
             runCatching { visualizer.setScalingMode(Visualizer.SCALING_MODE_NORMALIZED) }
-            val state = SessionState(visualizer, WeakReference(player), label)
+            val state = SessionState(visualizer, WeakReference(player), label, LuminousVisualizerSpectrumAnalyzer())
 
             visualizer.setDataCaptureListener(object : Visualizer.OnDataCaptureListener {
                 override fun onWaveFormDataCapture(v: Visualizer?, waveform: ByteArray?, samplingRate: Int) = Unit
@@ -95,6 +100,13 @@ internal object FractalMediaPlayerAnalyzer {
                     current.callbacks++
                     current.lastCallbackMs = now
                     current.bands = if (playing) analyzeFft(fft, samplingRate) else Bands.ZERO
+                    if (playing) {
+                        val sampleRateHz = if (samplingRate > 100_000) samplingRate / 1000f else samplingRate.toFloat()
+                        val spectrum = current.spectrumAnalyzer.analyze(fft, sampleRateHz)
+                        LuminousSpectrumBus.publishInternal("fractal:media:$sessionId", spectrum)
+                    } else {
+                        LuminousSpectrumBus.removeInternal("fractal:media:$sessionId")
+                    }
                     synchronized(lock) { publishAggregateLocked(now) }
                     if (now - current.lastReportMs >= REPORT_INTERVAL_MS) {
                         current.lastReportMs = now
@@ -138,6 +150,7 @@ internal object FractalMediaPlayerAnalyzer {
         pending.remove(player)
         val sessionId = runCatching { player.audioSessionId }.getOrDefault(0)
         val state = sessions.remove(sessionId)
+        LuminousSpectrumBus.removeInternal("fractal:media:$sessionId")
         synchronized(lock) { publishAggregateLocked(SystemClock.elapsedRealtime()) }
         if (state != null) {
             runCatching { state.visualizer.enabled = false }

@@ -490,17 +490,17 @@ private fun StillwaterApp(audio: AsmrAudioEngine, prefs: android.content.SharedP
                             Text("BUBBLE SIZE", color = Gold, fontSize = 11.sp, letterSpacing = 2.sp, fontWeight = FontWeight.SemiBold)
                             Text("Choose the feel of your bubble garden", color = Mist.copy(alpha = .82f), fontSize = 11.sp)
                             Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
-                                BubbleSizeChoice("Pearl", "Full, familiar bubbles", bubbleSize == BubbleSize.PEARL, BubbleSize.PEARL, Modifier.weight(1f)) {
-                                    audio.playUiClick()
-                                    bubbleSize = BubbleSize.PEARL
-                                    prefs.edit().putInt("bubble_size", BubbleSize.PEARL.ordinal).apply()
-                                }
                                 BubbleSizeChoice("Petite", "Smaller, finer bubbles", bubbleSize == BubbleSize.PETITE, BubbleSize.PETITE, Modifier.weight(1f)) {
                                     audio.playUiClick()
                                     bubbleSize = BubbleSize.PETITE
                                     prefs.edit().putInt("bubble_size", BubbleSize.PETITE.ordinal).apply()
                                 }
-                                BubbleSizeChoice("Beach Ball", "Large, beach-ball bubbles", bubbleSize == BubbleSize.BEACH_BALL, BubbleSize.BEACH_BALL, Modifier.weight(1f)) {
+                                BubbleSizeChoice("Pearl", "Full, familiar bubbles", bubbleSize == BubbleSize.PEARL, BubbleSize.PEARL, Modifier.weight(1f)) {
+                                    audio.playUiClick()
+                                    bubbleSize = BubbleSize.PEARL
+                                    prefs.edit().putInt("bubble_size", BubbleSize.PEARL.ordinal).apply()
+                                }
+                                BubbleSizeChoice("Jumbo", "Largest, roomy bubbles", bubbleSize == BubbleSize.BEACH_BALL, BubbleSize.BEACH_BALL, Modifier.weight(1f)) {
                                     audio.playUiClick()
                                     bubbleSize = BubbleSize.BEACH_BALL
                                     prefs.edit().putInt("bubble_size", BubbleSize.BEACH_BALL.ordinal).apply()

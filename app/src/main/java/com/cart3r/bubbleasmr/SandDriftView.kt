@@ -685,7 +685,7 @@ class SandDriftView(context: Context) : View(context) {
             // Plankton excitation is no longer deposited by the gentle shoreline
             // wash. The offshore secondary breaker/foam event is the primary source.
             // Retreat does not re-apply moisture every frame. Cells were wetted
-            // on water contact above; once exposed, their own four-second dry-down
+            // on water contact above; once exposed, their own twelve-second dry-down
             // begins immediately. A later water contact resets them to fully wet.
 
             shorelinePreviousEdge[x] = yEdge
@@ -756,8 +756,8 @@ class SandDriftView(context: Context) : View(context) {
             if (shorelineWetHasMoisture) {
                 // Wet cells stay fully wet while the water covers them. The
                 // instant a cell is exposed, its moisture falls linearly to dry
-                // color over four seconds. Re-contact restores it to 1.0 above,
-                // restarting the complete four-second recovery.
+                // color over twelve seconds. Re-contact restores it to 1.0 above,
+                // restarting the complete twelve-second recovery.
                 var anyWet = false
                 for (i in shorelineWet.indices) {
                     val before = shorelineWet[i]
@@ -765,7 +765,7 @@ class SandDriftView(context: Context) : View(context) {
                         val gx = i % gridW
                         val gy = i / gridW
                         val stillSubmerged = gy.toFloat() <= shorelineCurrentEdge[gx]
-                        val after = if (stillSubmerged) 1f else (before - dryDt * .25f).coerceAtLeast(0f)
+                        val after = if (stillSubmerged) 1f else (before - dryDt / 12f).coerceAtLeast(0f)
                         if (after > .003f) {
                             shorelineWet[i] = after
                             anyWet = true

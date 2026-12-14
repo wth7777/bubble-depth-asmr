@@ -159,7 +159,7 @@ class FractalPlaybackCaptureService : Service() {
                     Log.w("FractalDrift", "Playback capture read failed", t)
                     -1
                 }
-                if (count > 0) {
+                if (count > 0 && running.get()) {
                     FractalAudioBus.publishPcm(buffer, count, rate)
                 } else if (count < 0) {
                     Log.w("FractalDrift", "Playback capture stopped with AudioRecord error $count")
@@ -194,7 +194,8 @@ class FractalPlaybackCaptureService : Service() {
     }
 
     private fun stopCaptureResources(stopProjection: Boolean) {
-        FractalAudioBus.setExternalCaptureActive(false)
+        // Stop the producer before changing source arbitration. Otherwise one final
+        // blocking read could publish after OFF and reassert external-source priority.
         running.set(false)
         val activeRecorder = recorder
         recorder = null
@@ -202,8 +203,13 @@ class FractalPlaybackCaptureService : Service() {
             runCatching { activeRecorder.stop() }
             runCatching { activeRecorder.release() }
         }
-        worker?.interrupt()
+        val activeWorker = worker
+        activeWorker?.interrupt()
+        if (activeWorker != null && activeWorker !== Thread.currentThread()) {
+            runCatching { activeWorker.join(350) }
+        }
         worker = null
+        FractalAudioBus.setExternalCaptureActive(false)
         val activeProjection = projection
         projection = null
         if (activeProjection != null) {

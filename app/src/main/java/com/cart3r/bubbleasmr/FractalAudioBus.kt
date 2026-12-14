@@ -2,6 +2,7 @@ package com.cart3r.bubbleasmr
 
 import com.cart3r.bubbleasmr.audio.PcmBandAnalyzer
 import com.cart3r.bubbleasmr.audio.LuminousAudioFrame
+import com.cart3r.bubbleasmr.audio.LuminousSpectrumBus
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
@@ -37,6 +38,8 @@ object FractalAudioBus {
 
     // PCM analyzers for procedural and healing audio (per-stream)
     private val pcmAnalyzers = ConcurrentHashMap<String, PcmBandAnalyzer>()
+    @Volatile private var externalSpectrumAnalyzer: PcmBandAnalyzer? = null
+    @Volatile private var externalSpectrumSampleRate: Int = 0
 
     data class Snapshot(val bass: Float, val mids: Float, val highs: Float, val overall: Float)
 
@@ -46,6 +49,11 @@ object FractalAudioBus {
      */
     fun setExternalCaptureActive(value: Boolean) {
         externalCaptureActive = value
+        LuminousSpectrumBus.setExternalActive(value)
+        if (!value) {
+            externalSpectrumAnalyzer = null
+            externalSpectrumSampleRate = 0
+        }
         if (value) {
             outputMixBass = 0f
             outputMixMids = 0f
@@ -67,6 +75,10 @@ object FractalAudioBus {
             internalBass = 0f; internalMids = 0f; internalHighs = 0f
             outputMixBass = 0f; outputMixMids = 0f; outputMixHighs = 0f
             externalBass = 0f; externalMids = 0f; externalHighs = 0f
+            pcmAnalyzers.keys.forEach { key -> LuminousSpectrumBus.removeInternal("fractal:$key") }
+            externalSpectrumAnalyzer = null
+            externalSpectrumSampleRate = 0
+            LuminousSpectrumBus.setExternalActive(false)
             // Intentionally preserve the independent MediaPlayer bands.
         }
     }
@@ -93,10 +105,12 @@ object FractalAudioBus {
      */
     fun publishHealingPcm16(soundId: String, pcm: ByteArray, sampleRate: Int, channels: Int) {
         if (!enabled || pcm.isEmpty() || soundId.isBlank()) return
-        val analyzer = pcmAnalyzers.getOrPut("healing:$soundId") {
-            PcmBandAnalyzer(sampleRate, channels) { frame ->
-                publishInternalPcmFrame(frame)
-            }
+        val key = "healing:$soundId"
+        val analyzer = pcmAnalyzers.getOrPut(key) {
+            PcmBandAnalyzer(
+                sampleRate, channels,
+                onSpectrumFrame = { LuminousSpectrumBus.publishInternal("fractal:$key", it) }
+            ) { frame -> publishInternalPcmFrame(frame) }
         }
         analyzer.acceptPcm16(pcm)
     }
@@ -105,22 +119,28 @@ object FractalAudioBus {
     fun stopHealingSound(soundId: String) {
         val key = "healing:$soundId"
         pcmAnalyzers.remove(key)
-        // The bus will naturally decay the contribution via its smoothing
+        LuminousSpectrumBus.removeInternal("fractal:$key")
+        // The legacy three-band bus naturally decays its contribution via smoothing.
     }
 
     /** Call when the healing sound board is stopped or its owner is released. */
     fun stopAllHealingSounds() {
         val keys = pcmAnalyzers.keys.filter { it.startsWith("healing:") }
-        keys.forEach { key -> pcmAnalyzers.remove(key) }
+        keys.forEach { key ->
+            pcmAnalyzers.remove(key)
+            LuminousSpectrumBus.removeInternal("fractal:$key")
+        }
     }
 
     /** Feed the exact PCM16 samples already written to the app's procedural AudioTrack. */
     fun publishProceduralPcm16(streamId: String, pcm: ByteArray, sampleRate: Int, channels: Int) {
         if (!enabled || pcm.isEmpty()) return
-        val analyzer = pcmAnalyzers.getOrPut("procedural:$streamId") {
-            PcmBandAnalyzer(sampleRate, channels) { frame ->
-                publishInternalPcmFrame(frame)
-            }
+        val key = "procedural:$streamId"
+        val analyzer = pcmAnalyzers.getOrPut(key) {
+            PcmBandAnalyzer(
+                sampleRate, channels,
+                onSpectrumFrame = { LuminousSpectrumBus.publishInternal("fractal:$key", it) }
+            ) { frame -> publishInternalPcmFrame(frame) }
         }
         analyzer.acceptPcm16(pcm)
     }
@@ -182,6 +202,22 @@ object FractalAudioBus {
         if (!enabled || count <= 0 || sampleRate <= 0) return
         // Reassert selection after app lifecycle pauses/resumes while capture remains active.
         externalCaptureActive = true
+        LuminousSpectrumBus.setExternalActive(true)
+        var spectrumAnalyzer = externalSpectrumAnalyzer
+        if (spectrumAnalyzer == null || externalSpectrumSampleRate != sampleRate) {
+            synchronized(this) {
+                spectrumAnalyzer = externalSpectrumAnalyzer
+                if (spectrumAnalyzer == null || externalSpectrumSampleRate != sampleRate) {
+                    spectrumAnalyzer = PcmBandAnalyzer(
+                        sampleRate, 1,
+                        onSpectrumFrame = LuminousSpectrumBus::publishExternal
+                    ) { /* legacy three-band capture below remains authoritative */ }
+                    externalSpectrumAnalyzer = spectrumAnalyzer
+                    externalSpectrumSampleRate = sampleRate
+                }
+            }
+        }
+        spectrumAnalyzer?.acceptShorts(samples, count)
         val bands = FractalPcmAnalyzer.analyze(samples, count, sampleRate)
         externalBass = smooth(externalBass, bands.bass, 0.42f)
         externalMids = smooth(externalMids, bands.mids, 0.30f)

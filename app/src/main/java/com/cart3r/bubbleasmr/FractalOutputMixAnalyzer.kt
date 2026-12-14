@@ -8,6 +8,8 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
+import com.cart3r.bubbleasmr.audio.LuminousSpectrumBus
+import com.cart3r.bubbleasmr.audio.LuminousVisualizerSpectrumAnalyzer
 import kotlin.math.hypot
 import kotlin.math.sqrt
 import kotlin.math.log10
@@ -20,7 +22,8 @@ import kotlin.math.log10
 internal object FractalOutputMixAnalyzer {
     private const val TAG = "FractalOutputMix"
     private const val CAPTURE_RATE_MILLI_HZ = 20_000
-    private const val REQUESTED_CAPTURE_SIZE = 1024
+    private const val REQUESTED_CAPTURE_SIZE = 4096
+    private val spectrumAnalyzer = LuminousVisualizerSpectrumAnalyzer()
     private val lock = Any()
     private val handler = Handler(Looper.getMainLooper())
     @Volatile private var enabled = false
@@ -56,6 +59,7 @@ internal object FractalOutputMixAnalyzer {
                 runCatching { old?.release() }
             }
             FractalAudioBus.clearOutputMix()
+            LuminousSpectrumBus.removeInternal("fractal:output_mix")
         } else {
             ensureAttached()
         }
@@ -92,6 +96,10 @@ internal object FractalOutputMixAnalyzer {
                             val sampleRateHz = if (samplingRate > 100_000) samplingRate / 1000f else samplingRate.toFloat()
                             val bands = analyzeFft(fft, sampleRateHz)
                             FractalAudioBus.publishOutputMix(bands.first, bands.second, bands.third)
+                            LuminousSpectrumBus.publishInternal(
+                                "fractal:output_mix",
+                                spectrumAnalyzer.analyze(fft, sampleRateHz)
+                            )
                             val now = System.nanoTime()
                             if (now - lastLogNs > 5_000_000_000L) {
                                 lastLogNs = now
