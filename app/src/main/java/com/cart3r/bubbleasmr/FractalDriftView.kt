@@ -14,7 +14,6 @@ import android.opengl.EGL14
 import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
-import android.view.Surface
 import android.view.ViewGroup
 import javax.microedition.khronos.egl.EGL10
 import javax.microedition.khronos.egl.EGLConfig
@@ -97,11 +96,10 @@ class FractalDriftView(
     private val thermalPowerManager = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
     private val thermalExecutor = java.util.concurrent.Executor { command -> mainHandler.post(command) }
     private val thermalListener = PowerManager.OnThermalStatusChangedListener { status ->
+        // Thermal adaptation is performed inside the renderer through uThermalLevel.
+        // Secondary detail and neural connection budgets are reduced without relying
+        // on unsupported GLSurfaceView display-cadence APIs.
         renderer?.thermalStatus = status
-        if (Build.VERSION.SDK_INT >= 30) {
-            val targetFps = if (status >= PowerManager.THERMAL_STATUS_SEVERE) 30f else 60f
-            glView?.setFrameRate(targetFps, Surface.FRAME_RATE_COMPATIBILITY_DEFAULT)
-        }
         Log.i("FractalDrift", "THERMAL_STATUS status=$status")
     }
 
@@ -121,9 +119,6 @@ class FractalDriftView(
                 gl.setEGLConfigChooser(Es3ConfigChooser())
                 gl.preserveEGLContextOnPause = false
                 gl.setRenderer(scene)
-                if (Build.VERSION.SDK_INT >= 30) {
-                    gl.setFrameRate(60f, Surface.FRAME_RATE_COMPATIBILITY_DEFAULT)
-                }
                 gl.renderMode = GLSurfaceView.RENDERMODE_CONTINUOUSLY
                 renderer = scene
                 glView = gl
@@ -161,10 +156,6 @@ class FractalDriftView(
         if (Build.VERSION.SDK_INT >= 29) {
             thermalPowerManager?.let { power ->
                 renderer?.thermalStatus = power.currentThermalStatus
-                if (Build.VERSION.SDK_INT >= 30) {
-                    val targetFps = if (power.currentThermalStatus >= PowerManager.THERMAL_STATUS_SEVERE) 30f else 60f
-                    glView?.setFrameRate(targetFps, Surface.FRAME_RATE_COMPATIBILITY_DEFAULT)
-                }
                 runCatching { power.addThermalStatusListener(thermalExecutor, thermalListener) }
                     .onFailure { Log.w("FractalDrift", "Thermal listener registration failed", it) }
             }
