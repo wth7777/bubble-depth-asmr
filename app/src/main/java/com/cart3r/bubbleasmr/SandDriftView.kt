@@ -173,8 +173,8 @@ class SandDriftView(context: Context) : View(context) {
     private val shorelineFoamAdvance = FloatArray(gridW)
     private var shorelineSimulationTimeDebt = 0f
     private val shorelineFoamCycleSpawned = BooleanArray(gridW)
-    // Per-column spawn clock prevents dense particle creation while retaining a continuous foam lip.
-    private val shorelineFoamLastSpawnMs = LongArray(gridW)
+    // Each screen column may emit foam only once during a given incoming wave cycle.
+    private val shorelineFoamLastSpawnCycle = IntArray(gridW) { Int.MIN_VALUE }
 
     private val foamPath = android.graphics.Path()
     private val foamDetailPath = android.graphics.Path()
@@ -319,7 +319,7 @@ class SandDriftView(context: Context) : View(context) {
         shorelineTerrainDelta.fill(0f)
         shorelineTerrainStrength.fill(0f)
         shorelineFoam.clear()
-        shorelineFoamLastSpawnMs.fill(0L)
+        shorelineFoamLastSpawnCycle.fill(Int.MIN_VALUE)
         foamRandom = 0x61C88647
         lastFoamUpdateMs = 0L
 
@@ -385,7 +385,7 @@ class SandDriftView(context: Context) : View(context) {
             shorelineWetHasMoisture = false
             shorelineAdvanceAccum.fill(0f)
             shorelineFoam.clear()
-            shorelineFoamLastSpawnMs.fill(0L)
+            shorelineFoamLastSpawnCycle.fill(Int.MIN_VALUE)
             foamRandom = 0x61C88647
             lastFoamUpdateMs = 0L
             waterDepth.fill(0f)
@@ -579,10 +579,21 @@ class SandDriftView(context: Context) : View(context) {
 
     private fun shorelineRawPhaseAt(x: Int, nowSeconds: Float): Float {
         val nx = x.toFloat() / (gridW - 1)
-        // Keep the front coherent: only a tiny phase spread is allowed, so the
-        // sides cannot vanish visibly before the center.
-        return nowSeconds / 7.48f + .002f + (nx - 0.5f) * .0015f +
-            .0008f * sin(nx * (Math.PI.toFloat() * 2f * 1.4f) + nowSeconds * .13f)
+        // A little more phase drift lets sections of the front arrive independently,
+        // while remaining one connected swash rather than separate breakers.
+        return nowSeconds / 7.48f + .002f + (nx - 0.5f) * .0032f +
+            .0011f * sin(nx * (Math.PI.toFloat() * 2f * 1.35f) + nowSeconds * .11f)
+    }
+
+    /** Smooth deterministic value-noise along the beach; allocation-free per frame. */
+    private fun shorelineSpatialNoise(nx: Float, nowSeconds: Float, scale: Float, salt: Int): Float {
+        val p = nx * scale + nowSeconds * .010f
+        val cell = kotlin.math.floor(p).toInt()
+        val t = p - cell.toFloat()
+        val smooth = t * t * (3f - 2f * t)
+        val a = breakerHash(cell, salt)
+        val b = breakerHash(cell + 1, salt)
+        return ((a + (b - a) * smooth) - .5f) * 2f
     }
 
     /**
@@ -619,16 +630,16 @@ class SandDriftView(context: Context) : View(context) {
             peak + (endBase - peak) * runUp
         }
 
-        // Small spatial contouring gives the shoreline a natural curve without
-        // changing the shared offscreen/onscreen state of the entire wave.
-        val centerOffset = nx - .5f
-        val centerBowl = kotlin.math.exp(
-            (-(centerOffset * centerOffset) / .075f).toDouble()
-        ).toFloat()
-        val contour = centerBowl * .0045f +
-            sin(nx * 17f + nowSeconds * .17f) * .0018f +
-            sin(nx * 31f - nowSeconds * .12f) * .0012f
-        return (normalizedEdge + contour).coerceIn(-.075f, .395f) * gridH
+        // Broad, smoothly interpolated spatial variation creates real run-up
+        // differences across the width: some sections reach farther up the sand,
+        // others fall short. A finer layer breaks the contour without making it jagged.
+        // Both layers drift slowly so the shoreline does not repeat as a fixed silhouette.
+        val broadContour = shorelineSpatialNoise(nx, nowSeconds, 5.4f, 0x3A71) * .023f
+        val fineContour = shorelineSpatialNoise(nx, nowSeconds * 1.17f, 12.6f, 0x6C29) * .0065f
+        val ripple = sin(nx * 19f + nowSeconds * .16f) * .0025f +
+            sin(nx * 33f - nowSeconds * .10f) * .0018f
+        val contour = broadContour + fineContour + ripple
+        return (normalizedEdge + contour).coerceIn(-.078f, .405f) * gridH
     }
 
     private fun drawShoreline(canvas: Canvas) {
@@ -1375,10 +1386,12 @@ class SandDriftView(context: Context) : View(context) {
             val phase = rawPhase - cycle.toFloat()
             val previousWaveBroke = breakerHash(cycle - 1, 0x5A17) > 0.58f
             if (!previousWaveBroke || phase >= .32f || shorelineEdgeDelta[x] <= 0.00001f) continue
-            if (now - shorelineFoamLastSpawnMs[x] < 420L) continue
-            shorelineFoamLastSpawnMs[x] = now
+            // Emit only once per column for this wave. The previous 420 ms timer
+            // emitted five or six successive rows during the 32% approach window.
+            if (shorelineFoamLastSpawnCycle[x] == cycle) continue
+            shorelineFoamLastSpawnCycle[x] = cycle
 
-            val tick = (now / 420L).toInt()
+            val tick = cycle
             val h = breakerHash(x + tick * 13, cycle + 0x7A31)
             val edgeY = edge[x]
             val jitterX = (breakerHash(x, tick + 0x7A32) - 0.5f) * 1.2f
