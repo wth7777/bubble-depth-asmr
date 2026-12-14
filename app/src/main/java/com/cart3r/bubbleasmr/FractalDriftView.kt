@@ -13,6 +13,8 @@ import android.opengl.GLES30
 import android.opengl.EGL14
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
+import android.view.Surface
 import android.view.ViewGroup
 import javax.microedition.khronos.egl.EGL10
 import javax.microedition.khronos.egl.EGLConfig
@@ -92,6 +94,16 @@ class FractalDriftView(
     private var disposed = false
     private var hostResumed = false
     private var audioPermissionRequested = false
+    private val thermalPowerManager = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
+    private val thermalExecutor = java.util.concurrent.Executor { command -> mainHandler.post(command) }
+    private val thermalListener = PowerManager.OnThermalStatusChangedListener { status ->
+        renderer?.thermalStatus = status
+        if (Build.VERSION.SDK_INT >= 30) {
+            val targetFps = if (status >= PowerManager.THERMAL_STATUS_SEVERE) 30f else 60f
+            glView?.setFrameRate(targetFps, Surface.FRAME_RATE_COMPATIBILITY_DEFAULT)
+        }
+        Log.i("FractalDrift", "THERMAL_STATUS status=$status")
+    }
 
     init {
         setBackgroundColor(Color.rgb(7, 13, 31))
@@ -109,6 +121,9 @@ class FractalDriftView(
                 gl.setEGLConfigChooser(Es3ConfigChooser())
                 gl.preserveEGLContextOnPause = false
                 gl.setRenderer(scene)
+                if (Build.VERSION.SDK_INT >= 30) {
+                    gl.setFrameRate(60f, Surface.FRAME_RATE_COMPATIBILITY_DEFAULT)
+                }
                 gl.renderMode = GLSurfaceView.RENDERMODE_CONTINUOUSLY
                 renderer = scene
                 glView = gl
@@ -143,6 +158,17 @@ class FractalDriftView(
         requestPlaybackAnalysisPermission()
         FractalOutputMixAnalyzer.configure(context)
         FractalAudioBus.setEnabled(glView != null)
+        if (Build.VERSION.SDK_INT >= 29) {
+            thermalPowerManager?.let { power ->
+                renderer?.thermalStatus = power.currentThermalStatus
+                if (Build.VERSION.SDK_INT >= 30) {
+                    val targetFps = if (power.currentThermalStatus >= PowerManager.THERMAL_STATUS_SEVERE) 30f else 60f
+                    glView?.setFrameRate(targetFps, Surface.FRAME_RATE_COMPATIBILITY_DEFAULT)
+                }
+                runCatching { power.addThermalStatusListener(thermalExecutor, thermalListener) }
+                    .onFailure { Log.w("FractalDrift", "Thermal listener registration failed", it) }
+            }
+        }
         runCatching { glView?.onResume() }.onFailure { Log.w("FractalDrift", "GL resume failed", it) }
     }
 
@@ -168,6 +194,10 @@ class FractalDriftView(
     fun onHostPause() {
         if (!hostResumed) return
         hostResumed = false
+        if (Build.VERSION.SDK_INT >= 29) {
+            runCatching { thermalPowerManager?.removeThermalStatusListener(thermalListener) }
+                .onFailure { Log.w("FractalDrift", "Thermal listener removal failed", it) }
+        }
         FractalAudioBus.setEnabled(false)
         runCatching { glView?.onPause() }.onFailure { Log.w("FractalDrift", "GL pause failed", it) }
     }
@@ -418,6 +448,7 @@ private class FractalRenderer(
     @Volatile var audioReactive = true
     @Volatile var audioSensitivity = 1.0f // 1.00x preserves the original response
     @Volatile var colorScheme = 0
+    @Volatile var thermalStatus = PowerManager.THERMAL_STATUS_NONE
     @Volatile var mood = sessionSeed.initialMood
     private var familyOrder = sessionSeed.familyOrder.copyOf()
     private var familyOrderMood = sessionSeed.initialMood
@@ -619,6 +650,7 @@ private class FractalRenderer(
         uniform1f("uOpeningSpecies", sessionSeed.openingSpecies.toFloat())
         uniform1f("uOpeningFamily", sessionSeed.openingFamily.toFloat())
         uniform1f("uActiveFamily", activeFamilyId.toFloat())
+        uniform1f("uThermalLevel", thermalStatus.toFloat())
         uniform1f("uMood",mood.toFloat())
         uniform4f(
             "uCamera",
@@ -637,7 +669,7 @@ private class FractalRenderer(
         val packed=FloatArray(40)
         for (i in 0 until 10) packed[i*4+2] = -1f
         synchronized(seeds) {
-            seeds.take(10).forEachIndexed { i,s -> packed[i*4]=s.x; packed[i*4+1]=s.y; packed[i*4+2]=t-s.born; packed[i*4+3]=s.kind }
+            seeds.asReversed().take(10).forEachIndexed { i,s -> packed[i*4]=s.x; packed[i*4+1]=s.y; packed[i*4+2]=t-s.born; packed[i*4+3]=s.kind }
         }
         val creation = synchronized(seeds) {
             seeds.lastOrNull { it.kind == 2f }
@@ -885,6 +917,7 @@ private class FractalRenderer(
             uniform float uOpeningSpecies;
             uniform float uOpeningFamily;
             uniform float uActiveFamily;
+            uniform float uThermalLevel;
             uniform float uMood;
             uniform float uPalette;
             uniform vec4 uSeeds[10];
@@ -1270,8 +1303,120 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
                 return vec2(iteration/14.0,trap);
             }
 
+            // Eight genuinely different kaleidoscope families. Each returns
+            // independent line, facet and ring energy using fixed-cost 2D fields.
+            vec3 kaleidoFamilyFields(vec2 p,int style,float t,float bass,float mid,float treble,float air){
+                float r=max(length(p),0.0001);
+                float a=atan(p.y,p.x);
+                float line=0.0,facet=0.0,ring=0.0;
+                float petal=abs(sin(a*(6.0+float(style%5)*2.0)+sin(r*3.0-t*0.10)*1.4));
+                if(style==0){ // crystalline mandala
+                    line=exp(-abs(sin(a*12.0+r*2.8+sin(a*6.0)*0.5))*24.0);
+                    facet=exp(-abs(sin(a*24.0-r*5.0))*18.0);
+                    ring=exp(-abs(sin(r*8.0+cos(a*6.0)-t*0.12))*17.0);
+                }else if(style==1){ // recursive mirror lattice
+                    line=exp(-abs(sin(p.x*5.0+sin(p.y*3.0+t*0.08))*sin(p.y*5.5-p.x*2.0))*25.0);
+                    facet=exp(-abs(sin(abs(p.x)*8.0+abs(p.y)*7.0))*20.0);
+                    ring=exp(-abs(sin((abs(p.x)+abs(p.y))*7.0-t*0.12))*18.0);
+                }else if(style==2){ // floral radial symmetry
+                    line=exp(-abs(petal-r*1.7)*19.0);
+                    facet=exp(-abs(sin(a*18.0+sin(a*6.0)*2.0))*20.0);
+                    ring=exp(-abs(r-(0.20+0.11*cos(a*8.0+t*0.08)))*22.0);
+                }else if(style==3){ // deep geometric tunnel
+                    float depth=fract(t*0.12+r*0.24+bass*0.04);
+                    line=exp(-abs(sin(a*9.0+r*(18.0+mid*5.0)-t*0.34))*22.0);
+                    facet=exp(-abs(sin(a*18.0+r*7.0))*18.0);
+                    ring=exp(-abs(r-(0.16+depth*0.84))*28.0);
+                }else if(style==4){ // liquid glass ribbons
+                    line=exp(-abs(sin(p.x*4.0+sin(p.y*3.0+t*0.12)*2.0))*20.0);
+                    facet=exp(-abs(sin(p.y*5.0+sin(p.x*2.5-t*0.09)*1.8))*17.0);
+                    ring=exp(-abs(sin(r*7.0+sin(a*4.0+t*0.1)))*18.0);
+                }else if(style==5){ // prismatic shard geometry
+                    float tri=abs(mod(a*3.0+PI,2.0*PI/3.0)-PI/3.0);
+                    line=exp(-abs(sin(tri*18.0+r*8.0-t*0.16))*23.0);
+                    facet=exp(-abs(sin(a*6.0+r*11.0))*20.0);
+                    ring=exp(-abs(r-(0.22+0.10*sin(a*6.0+t*0.08)))*24.0);
+                }else if(style==6){ // logarithmic radial spiral
+                    float spiral=a*7.0-log(r+0.12)*8.0+t*0.16;
+                    line=exp(-abs(sin(spiral))*23.0);
+                    facet=exp(-abs(sin(spiral*0.5+r*5.0))*17.0);
+                    ring=exp(-abs(sin(log(r+0.14)*10.0+a*2.0))*19.0);
+                }else{ // infinity corridor / lemniscate
+                    float lem=abs(p.x*p.x-p.y*p.y)-0.24;
+                    line=exp(-abs(lem)*20.0);
+                    facet=exp(-abs(sin((p.x+p.y)*8.0)*sin((p.x-p.y)*8.0))*22.0);
+                    ring=exp(-abs(sin((p.x*p.x+p.y*p.y)*13.0-t*0.12))*18.0);
+                }
+                float detailScale=uThermalLevel>=3.0?0.72:(uThermalLevel>=2.0?0.88:1.0);
+                return clamp(vec3(line,facet,ring)*vec3(1.0,detailScale,detailScale),0.0,1.5);
+            }
+
+            // Eight bounded neural-network topologies. The same eight-edge budget
+            // is reused; only the deterministic node layout changes per family.
+            vec2 neuralNode(int index,int style,float t,float bass){
+                float i=float(index);
+                float a=i*2.399963+t*0.028;
+                float r=0.20+0.58*fract(i*0.137+t*(0.025+bass*0.008));
+                vec2 p=vec2(cos(a),sin(a))*r;
+                if(style==0){ // dendritic branching tree
+                    float branch=floor(i*0.5);
+                    a=branch*1.5707963+(mod(i,2.0)-0.5)*0.72+t*0.018;
+                    p=vec2(cos(a),sin(a))*(0.18+0.19*floor(i*0.5));
+                }else if(style==1){ // cellular hex web
+                    float gx=mod(i,4.0)-1.5, gy=floor(i/4.0)-0.5;
+                    p=vec2(gx*0.29+0.14*mod(floor(i),2.0),gy*0.48+0.06*sin(i+t*0.04));
+                }else if(style==2){ // spiral ganglion
+                    p=vec2(cos(a),sin(a))*(0.10+i*0.095);
+                }else if(style==3){ // bilateral neural bridge
+                    p=vec2((mod(i,2.0)*2.0-1.0)*(0.22+floor(i/2.0)*0.11),sin(i*1.7+t*0.03)*0.48);
+                }else if(style==4){ // radial starburst
+                    a=i*0.785398+t*0.02;
+                    p=vec2(cos(a),sin(a))*(0.22+0.12*mod(i,3.0));
+                }else if(style==5){ // clustered synapses
+                    float cluster=floor(i/2.0);
+                    a=cluster*2.094+t*0.025+mod(i,2.0)*PI;
+                    p=vec2(cos(a),sin(a))*(0.28+0.08*mod(i,2.0))+vec2(sin(cluster*3.0),cos(cluster*2.0))*0.12;
+                }else if(style==6){ // flowing neural river
+                    p=vec2(-0.78+i*0.22,0.42*sin(i*0.95+t*0.08)+0.12*cos(i*2.1-t*0.05));
+                }else{ // crystalline lattice
+                    p=vec2((mod(i,4.0)-1.5)*0.34,(floor(i/4.0)-0.5)*0.68);
+                    p=rot2(p,0.18*sin(t*0.06+i*0.2));
+                }
+                return p+vec2(0.035*sin(i*1.7+t*0.05),0.035*cos(i*1.3+t*0.045));
+            }
+
+            vec3 tropicalPrism(float x){
+                float hue=fract(x*0.31+0.04);
+                vec3 c=hsv2rgb(vec3(hue,0.96,0.98));
+                return pow(max(c,vec3(0.0)),vec3(0.78))*1.18;
+            }
+
+            float realmTouchFractal(vec2 p,float seed,float phase){
+                vec2 z=p*0.72;
+                vec2 c=vec2(0.19*sin(seed*19.0+phase),0.22*cos(seed*13.0-phase));
+                float trap=3.0;
+                float escaped=0.0;
+                for(int j=0;j<6;j++){
+                    if(mod(seed*10.0,2.0)>1.0) z=abs(z);
+                    float x=z.x*z.x-z.y*z.y;
+                    float y=2.0*z.x*z.y;
+                    z=vec2(x,y)+c;
+                    float r2=dot(z,z);
+                    trap=min(trap,abs(r2-0.72));
+                    if(r2>9.0){escaped=1.0;break;}
+                }
+                return clamp(exp(-trap*15.0)*(0.78+escaped*0.22),0.0,1.0);
+            }
+
             void main(){
                 float t=uTime;
+                float journeyTime=mod(t,75.0);
+                float fractalWeight=max(1.0-smoothstep(21.0,25.0,journeyTime),
+                    smoothstep(71.0,75.0,journeyTime));
+                float kaleidoWeight=smoothstep(21.0,25.0,journeyTime)*
+                    (1.0-smoothstep(46.0,50.0,journeyTime));
+                float neuralWeight=smoothstep(46.0,50.0,journeyTime)*
+                    (1.0-smoothstep(71.0,75.0,journeyTime));
                 float leg=25.0;
                 float cycleF=floor(t/leg);
                 int cycle=int(cycleF);
@@ -1412,14 +1557,17 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
                     vec2 kaleidoPlane=vec2(cos(foldedAngle),sin(foldedAngle))*length(plane);
                     plane=mix(plane,kaleidoPlane,0.94);
                 }
-                vec3 fractalSample=fractalField(plane,family,phase+mids*0.16+highs*0.055);
-                float orbitRidge=exp(-fractalSample.y*(8.0+highs*8.0));
-                float escapeEdge=1.0-smoothstep(0.04,0.19,fractalSample.x);
-                float interior=fractalSample.z;
+                vec3 fractalSample=vec3(0.5,0.0,0.0);
+                if(fractalWeight>0.001){
+                    fractalSample=fractalField(plane,family,phase+mids*0.16+highs*0.055);
+                }
+                float orbitRidge=fractalWeight>0.001 ? exp(-fractalSample.y*(8.0+highs*8.0)) : 0.0;
+                float escapeEdge=fractalWeight>0.001 ? 1.0-smoothstep(0.04,0.19,fractalSample.x) : 0.0;
+                float interior=fractalWeight>0.001 ? fractalSample.z : 0.0;
                 float filamentSymmetry=mix(6.0,9.0,realmVariant);
-                float filaments=exp(-abs(sin(atan(plane.y,plane.x)*filamentSymmetry+fractalSample.x*44.0+phase))*18.0);
+                float filaments=fractalWeight>0.001 ? exp(-abs(sin(atan(plane.y,plane.x)*filamentSymmetry+fractalSample.x*44.0+phase))*18.0) : 0.0;
                 float surfaceMask=max(interior*0.72,escapeEdge*0.88);
-                float contourGradient=clamp((abs(dFdx(orbitRidge))+abs(dFdy(orbitRidge)))*3.0,0.0,1.0);
+                float contourGradient=fractalWeight>0.001 ? clamp((abs(dFdx(orbitRidge))+abs(dFdy(orbitRidge)))*3.0,0.0,1.0) : 0.0;
 
                 vec3 sky=vec3(0.003,0.006,0.018);
                 vec2 nebulaPoint=lrScreenUv+vec2(0.13*sin(t*0.018),0.1*cos(t*0.014));
@@ -1454,8 +1602,9 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
                 vec3 signatureColor=mix(moodPrimary(phase),moodAccent(phase+1.7),0.16);
                 col+=signatureColor*signature*(0.075+highs*0.10+mids*0.025);
 
-                // Touch events: independent miniature fractal blooms plus localInfluence folds
-                // in the primary plane. They do not steer or reset the camera.
+                // Original touch-fractal renderer is needed only in the original fractal realm.
+                // The kaleidoscope and neural realms receive their own lower-cost touch fractals below.
+                if(fractalWeight>0.001){
                 for(int i=0;i<10;i++){
                     vec4 s=uSeeds[i];
                     if(s.z<0.0||s.z>15.0)continue;
@@ -1546,18 +1695,14 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
                     }
                 }
 
-                // LUMINOUS THREE-REALM JOURNEY V1.
-                // One continuous camera and the existing 24-band spectrum drive all scenes.
+                }
+                // LUMINOUS THREE-REALM JOURNEY V2 — 8 kaleidoscope families + 8 neural topologies.
+                // Existing 24-band spectrum and single camera are retained. Thermal status
+                // reduces frame cadence and neural edge count before reducing visual brightness.
                 // Each scene is a bounded 2D procedural environment with camera-space depth cues;
                 // no 3D raymarch, depth buffer, unbounded particle list, or second audio pipeline.
-                float journeyTime=mod(t,75.0);
-                float fractalWeight=max(1.0-smoothstep(21.0,25.0,journeyTime),
-                    smoothstep(71.0,75.0,journeyTime));
-                float kaleidoWeight=smoothstep(21.0,25.0,journeyTime)*
-                    (1.0-smoothstep(46.0,50.0,journeyTime));
-                float neuralWeight=smoothstep(46.0,50.0,journeyTime)*
-                    (1.0-smoothstep(71.0,75.0,journeyTime));
-
+                // Realm weights were calculated before the fractal sampler so the
+                // expensive original fractal field can be skipped in realms 2 and 3.
                 // Realm 2: a camera-facing kaleidoscope corridor. The same camera plane,
                 // yaw, pitch, and forward time flow are retained across the transition.
                 float kBass=band01*0.28+band02*0.25+band03*0.25+band04*0.22;
@@ -1575,23 +1720,56 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
                 float kDepth=fract(t*0.105+kRadius*0.19+kBass*0.045);
                 float kTunnelRadius=0.18+0.82*kDepth;
                 float kRadial=abs(kRadius-kTunnelRadius);
-                float kRays=abs(sin(kFold*(kSectors*0.5)+kRadius*(15.0+kLowMid*5.0)-t*0.34));
-                float kFacet=abs(sin(kFold*(kSectors+2.0)+kRadius*8.0+sin(t*0.13)*0.7));
-                float kLines=exp(-kRays*(19.0+kTreble*9.0));
-                float kEdges=exp(-kFacet*(13.0+kAir*7.0));
-                float kRings=exp(-kRadial*(24.0+kMid*9.0));
+                float kSequence=clamp((journeyTime-25.0)/25.0,0.0,0.9999)*4.0;
+                int kOffset=int(mod(floor(t/75.0),2.0))*4;
+                int kFamily=(int(floor(kSequence))+kOffset)%8;
+                int kNextFamily=(kFamily+1)%8;
+                float kFamilyMorph=smoothstep(0.80,1.0,fract(kSequence));
+                vec3 kFields=vec3(0.0);
+                if(kaleidoWeight>0.001){
+                    vec3 kFieldsA=kaleidoFamilyFields(kaleidoCamera,kFamily,t,kBass,kMid,kTreble,kAir);
+                    vec3 kFieldsB=kaleidoFamilyFields(kaleidoCamera,kNextFamily,t,kBass,kMid,kTreble,kAir);
+                    kFields=mix(kFieldsA,kFieldsB,kFamilyMorph);
+                }
+                float kLines=kFields.x;
+                float kEdges=kFields.y;
+                float kRings=kFields.z;
+                float kRadial=abs(kRadius-(0.18+0.82*fract(t*0.105+kRadius*0.19+kBass*0.045)));
                 float kCenter=exp(-kRadius*(1.5+kBass*0.4));
                 vec2 kTouchCenter=vec2((uTouch.x-0.5)*aspect.x,0.5-uTouch.y);
                 float kTouch=exp(-dot(lrScreenUv-kTouchCenter,lrScreenUv-kTouchCenter)*13.0)*
                     clamp(uTouchStrength,0.0,1.0);
                 float kTouchRipple=exp(-abs(kRadius-(0.22+fract(t*0.24)*0.55))*25.0)*kTouch;
-                vec3 kColorA=palette(kFold*1.8+kDepth*0.55+phase*0.07,float(species)+1.0,float(family)+2.0);
-                vec3 kColorB=moodAccent(kRadius*1.3+phase+t*0.025);
+                float tropicalMix=0.48+0.30*sin(t*0.025+phase);
+                vec3 kColorA=mix(palette(kFold*1.8+kDepth*0.55+phase*0.07,float(species)+1.0,float(family)+2.0),
+                    tropicalPrism(kFold*1.8+kDepth*0.55+phase*0.07+float(kFamily)*0.13),tropicalMix);
+                vec3 kColorB=mix(moodAccent(kRadius*1.3+phase+t*0.025),
+                    tropicalPrism(kRadius*1.3+phase+t*0.025+float(kFamily)*0.19+0.31),tropicalMix*0.82);
                 vec3 kaleidoColor=vec3(0.002,0.004,0.014);
                 kaleidoColor+=kColorA*(kLines*(0.25+kTreble*0.42)+kEdges*(0.11+kAir*0.18));
                 kaleidoColor+=kColorB*(kRings*(0.16+kMid*0.22)+kTouchRipple*0.18);
                 kaleidoColor+=kColorA*kCenter*(0.08+kBass*0.12);
                 kaleidoColor*=1.0+kBass*0.07;
+
+                // Two most recent touches create independent miniature orbit-fractal blooms
+                // in both new realms. Six fixed iterations keep this interaction bounded.
+                vec3 realmTouchColor=vec3(0.0);
+                if(kaleidoWeight+neuralWeight>0.001){
+                    for(int ti=0;ti<2;ti++){
+                        vec4 touchSeed=uSeeds[ti];
+                        if(touchSeed.z>=0.0 && touchSeed.z<7.5){
+                            vec2 touchCenter=(vec2(touchSeed.x,1.0-touchSeed.y)-0.5)*aspect;
+                            vec2 touchDelta=lrScreenUv-touchCenter;
+                            float touchAge=touchSeed.z;
+                            float touchFade=1.0-smoothstep(5.0,7.5,touchAge);
+                            float touchField=realmTouchFractal(touchDelta*5.2,touchSeed.w,phase+touchAge*0.18);
+                            float touchHalo=exp(-abs(length(touchDelta)-(0.10+touchAge*0.055))*24.0);
+                            vec3 touchHue=tropicalPrism(phase+touchSeed.w*0.31+touchAge*0.08);
+                            realmTouchColor+=touchHue*(touchField*0.42+touchHalo*0.12)*touchFade;
+                        }
+                    }
+                }
+                kaleidoColor+=realmTouchColor*(0.68+0.32*kLines);
 
                 // Realm 3: a small fixed network of projected nodes and filaments.
                 // The eight-edge loop is deliberately bounded and reuses the live camera.
@@ -1601,6 +1779,11 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
                 float nGlow=band13*0.22+band14*0.24+band15*0.26+band16*0.28;
                 float nPulse=band17*0.22+band18*0.24+band19*0.26+band20*0.28;
                 float nSpark=airDetail;
+                float nSequence=clamp((journeyTime-50.0)/25.0,0.0,0.9999)*4.0;
+                int nOffset=int(mod(floor(t/75.0),2.0))*4;
+                int nFamily=(int(floor(nSequence))+nOffset)%8;
+                int nNextFamily=(nFamily+1)%8;
+                float nFamilyMorph=smoothstep(0.80,1.0,fract(nSequence));
                 vec2 neuralUv=rot2(plane*0.72,cameraYaw*0.18);
                 neuralUv+=vec2(uCamera.x*0.12,uCamera.y*0.08);
                 neuralUv.x+=sin(t*0.12+neuralUv.y*1.7)*0.035;
@@ -1608,16 +1791,12 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
                 float networkLines=0.0;
                 float networkNodes=0.0;
                 float networkEnergy=0.0;
+                if(neuralWeight>0.001){
                 for(int ni=0;ni<8;ni++){
+                    if(float(ni)>=(uThermalLevel>=3.0?4.0:(uThermalLevel>=2.0?6.0:8.0))) break;
                     float fi=float(ni);
-                    float za=fract(fi*0.137+t*(0.055+nBass*0.018));
-                    float zb=fract((fi+1.0)*0.137+t*(0.055+nBass*0.018));
-                    float aa=fi*2.39996+t*0.035+sin(t*0.09+fi)*0.12;
-                    float ab=(fi+1.0)*2.39996+t*0.035+sin(t*0.09+fi+1.0)*0.12;
-                    float ra=(0.12+za*0.72)*(1.0+nBass*0.07);
-                    float rb=(0.12+zb*0.72)*(1.0+nBass*0.07);
-                    vec2 na=vec2(cos(aa),sin(aa))*ra+vec2(sin(fi*1.7+t*0.06),cos(fi*1.3+t*0.05))*0.10;
-                    vec2 nb=vec2(cos(ab),sin(ab))*rb+vec2(sin((fi+1.0)*1.7+t*0.06),cos((fi+1.0)*1.3+t*0.05))*0.10;
+                    vec2 na=mix(neuralNode(ni,nFamily,t,nBass),neuralNode(ni,nNextFamily,t,nBass),nFamilyMorph);
+                    vec2 nb=mix(neuralNode((ni+1)%8,nFamily,t,nBass),neuralNode((ni+1)%8,nNextFamily,t,nBass),nFamilyMorph);
                     na+=vec2(uCamera.x*0.07,uCamera.y*0.055);
                     nb+=vec2(uCamera.x*0.07,uCamera.y*0.055);
                     float d=segmentDistance(neuralUv,na,nb);
@@ -1630,16 +1809,21 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
                     networkNodes+=ga+gb;
                     networkEnergy+=line*travelling;
                 }
+                }
                 vec2 neuralTouch=vec2((uTouch.x-0.5)*aspect.x,0.5-uTouch.y);
                 float neuralTouchGlow=exp(-dot(lrScreenUv-neuralTouch,lrScreenUv-neuralTouch)*18.0)*
                     clamp(uTouchStrength,0.0,1.0);
                 float neuralTouchWave=exp(-abs(length(lrScreenUv-neuralTouch)-fract(t*0.28)*0.65)*24.0)*neuralTouchGlow;
-                vec3 neuralA=palette(phase*0.13+networkEnergy*0.18,float(species)+2.0,float(family)+3.0);
-                vec3 neuralB=moodAccent(phase+t*0.035+nSpark*0.25);
+                float neuralTropical=0.34+0.26*sin(t*0.021+phase+float(nFamily));
+                vec3 neuralA=mix(palette(phase*0.13+networkEnergy*0.18,float(species)+2.0,float(family)+3.0),
+                    tropicalPrism(phase*0.13+networkEnergy*0.18+float(nFamily)*0.17),neuralTropical);
+                vec3 neuralB=mix(moodAccent(phase+t*0.035+nSpark*0.25),
+                    tropicalPrism(phase+t*0.035+nSpark*0.25+0.37),neuralTropical*0.75);
                 vec3 neuralColor=vec3(0.002,0.005,0.018);
                 neuralColor+=neuralA*(networkLines*(0.36+nBranch*0.34)+networkNodes*(0.10+nBass*0.12));
                 neuralColor+=neuralB*(networkEnergy*(0.10+nFlow*0.20)+networkNodes*(0.08+nSpark*0.20));
                 neuralColor+=vec3(0.42,0.76,1.0)*(neuralTouchGlow*0.16+neuralTouchWave*0.20);
+                neuralColor+=realmTouchColor*(0.74+0.26*networkNodes);
                 neuralColor*=1.0+nBass*0.06;
 
                 // Crossfade the complete environments, not their cameras. This keeps
