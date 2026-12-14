@@ -138,8 +138,6 @@ class SandDriftView(context: Context) : View(context) {
     // Shoreline moisture is independent of hand-digging seepage and slowly dries after retreat.
     private val shorelineWet = FloatArray(gridW * gridH)
     private var shorelineEnabled = false
-    // Visual nearshore wave strength; independent from the Ocean Waves audio volume.
-    private var shorelineWaveMotion = 0.62f
     private var shorelineStartMs = SystemClock.uptimeMillis()
     private val shorelinePreviousEdge = FloatArray(gridW) { Float.NaN }
     private val shorelineCurrentEdge = FloatArray(gridW)
@@ -409,14 +407,6 @@ class SandDriftView(context: Context) : View(context) {
         bioTouchPoints.clear()
         lastBioTouchExcitation.clear()
         bioTouchPointer.fill(-1)
-        invalidate()
-    }
-
-    /** Controls only the visible, gentle wave fronts; audio volume remains independent. */
-    fun setShorelineWaveMotion(value: Float) {
-        val next = value.coerceIn(0f, 1f)
-        if (abs(next - shorelineWaveMotion) < 0.005f) return
-        shorelineWaveMotion = next
         invalidate()
     }
 
@@ -908,11 +898,11 @@ class SandDriftView(context: Context) : View(context) {
             android.graphics.LinearGradient(
                 0f, 0f, 0f, height * .58f,
                 intArrayOf(
-                    AndroidColor.argb(36, 66, 177, 164),
-                    AndroidColor.argb(52, 76, 190, 174),
-                    AndroidColor.argb(30, 112, 205, 185)
+                    AndroidColor.argb(30, 66, 157, 150),
+                    AndroidColor.argb(22, 76, 170, 158),
+                    AndroidColor.argb(0, 112, 185, 170)
                 ),
-                floatArrayOf(0f, .68f, 1f), android.graphics.Shader.TileMode.CLAMP
+                floatArrayOf(0f, .58f, 1f), android.graphics.Shader.TileMode.CLAMP
             )
         }
 
@@ -1382,7 +1372,7 @@ class SandDriftView(context: Context) : View(context) {
                     // retreats past a particle, it stays at that exact sand point.
                     val previousEdge = currentEdge - movement
                     if (particle.y <= previousEdge + 1.0f) {
-                        particle.y += movement * 0.92f
+                        particle.y += movement
                     }
                 }
                 if (particle.y > currentEdge + 0.15f) {
@@ -1416,7 +1406,7 @@ class SandDriftView(context: Context) : View(context) {
             shorelineFoam.add(
                 ShoreFoamParticle(
                     x = (x + jitterX).coerceIn(1f, (gridW - 2).toFloat()),
-                    y = edgeY - 0.15f,
+                    y = edgeY + 0.05f,
                     vx = 0f, vy = 0f, age = 0f,
                     lifetime = 4.4f + h * 2.0f,
                     radius = 0.9f + h * 1.8f,

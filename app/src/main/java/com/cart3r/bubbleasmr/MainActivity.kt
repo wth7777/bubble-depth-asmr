@@ -285,20 +285,18 @@ private fun StillwaterApp(audio: AsmrAudioEngine, prefs: android.content.SharedP
     var expandedDrift by remember { mutableStateOf<String?>(null) }
     var expandedSound by remember { mutableStateOf(false) }
     var sandView by remember { mutableStateOf<SandDriftView?>(null) }
-    // Separate daytime scene preference: default to open dry sand; shoreline is opt-in.
-    var sandShorelineEnabled by remember {
-        mutableStateOf(prefs.getBoolean("sand_daytime_shoreline_enabled", false))
-    }
     var fractalDriftView by remember { mutableStateOf<FractalDriftView?>(null) }
     var sandSiftVolume by remember { mutableStateOf(prefs.getFloat("sand_sift_volume", 0.72f)) }
+    var shorelineEnabled by remember { mutableStateOf(prefs.getBoolean("sand_shoreline_enabled", false)) }
+    var bioluminescentNightEnabled by remember {
+        mutableStateOf(
+            prefs.getBoolean("sand_bioluminescent_night", false)
+        )
+    }
     var sandWaveVolume by remember {
         mutableStateOf(
             prefs.getFloat("sand_wave_volume", 0.36f)
         )
-    }
-    // Visual swell strength is separate from the Ocean Waves sound-volume slider.
-    var sandWaveMotion by remember {
-        mutableStateOf(prefs.getFloat("sand_wave_motion", 0.62f).coerceIn(0f, 1f))
     }
     // Sensitivity and palette selections for Luminous Realms fractal drift.
     // Continuous gain: 0.12x..6.00x; 1.0f preserves the original response.
@@ -323,10 +321,6 @@ private fun StillwaterApp(audio: AsmrAudioEngine, prefs: android.content.SharedP
     val coloredNoiseVolumes = remember { mutableStateListOf(*(0..2).map { prefs.getFloat("luminous_noise_volume_$it", 0.42f) }.toTypedArray()) }
     val coloredNoiseEnabled = remember { mutableStateListOf(*(0..2).map { prefs.getBoolean("luminous_noise_enabled_$it", false) }.toTypedArray()) }
     LaunchedEffect(Unit) {
-        prefs.edit()
-            .putBoolean("sand_daytime_shoreline_enabled", sandShorelineEnabled)
-            .putBoolean("sand_bioluminescent_night", false)
-            .apply()
         healingVolumes.forEachIndexed { index, level -> audio.setHealingVolume(index, level) }
         for (index in 0..12) {
             val enabled = (healingEnabledMask and (1 shl index)) != 0
@@ -393,8 +387,10 @@ private fun StillwaterApp(audio: AsmrAudioEngine, prefs: android.content.SharedP
                     factory = { context -> SandDriftView(context).also { view ->
                         sandView = view
                         view.setSandSoundVolume(sandSiftVolume * ambientVolume.coerceIn(0f, 1f))
-                        view.setShorelineEnabled(sandShorelineEnabled)
-                        view.setShorelineWaveMotion(sandWaveMotion)
+                        view.setShorelineEnabled(shorelineEnabled)
+                        view.setBioluminescentNightEnabled(
+                            bioluminescentNightEnabled
+                        )
                         view.setWaveAmbienceVolume(
                             sandWaveVolume * ambientVolume.coerceIn(0f, 1f)
                         )
@@ -402,8 +398,10 @@ private fun StillwaterApp(audio: AsmrAudioEngine, prefs: android.content.SharedP
                     update = { view ->
                         if (sandView !== view) sandView = view
                         view.setSandSoundVolume(sandSiftVolume * ambientVolume.coerceIn(0f, 1f))
-                        view.setShorelineEnabled(sandShorelineEnabled)
-                        view.setShorelineWaveMotion(sandWaveMotion)
+                        view.setShorelineEnabled(shorelineEnabled)
+                        view.setBioluminescentNightEnabled(
+                            bioluminescentNightEnabled
+                        )
                         view.setWaveAmbienceVolume(
                             sandWaveVolume * ambientVolume.coerceIn(0f, 1f)
                         )
@@ -490,20 +488,15 @@ private fun StillwaterApp(audio: AsmrAudioEngine, prefs: android.content.SharedP
                             Text("BUBBLE SIZE", color = Gold, fontSize = 11.sp, letterSpacing = 2.sp, fontWeight = FontWeight.SemiBold)
                             Text("Choose the feel of your bubble garden", color = Mist.copy(alpha = .82f), fontSize = 11.sp)
                             Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
-                                BubbleSizeChoice("Petite", "Smaller, finer bubbles", bubbleSize == BubbleSize.PETITE, BubbleSize.PETITE, Modifier.weight(1f)) {
-                                    audio.playUiClick()
-                                    bubbleSize = BubbleSize.PETITE
-                                    prefs.edit().putInt("bubble_size", BubbleSize.PETITE.ordinal).apply()
-                                }
-                                BubbleSizeChoice("Pearl", "Full, familiar bubbles", bubbleSize == BubbleSize.PEARL, BubbleSize.PEARL, Modifier.weight(1f)) {
+                                BubbleSizeChoice("Pearl", "Full, familiar bubbles", bubbleSize == BubbleSize.PEARL, false, Modifier.weight(1f)) {
                                     audio.playUiClick()
                                     bubbleSize = BubbleSize.PEARL
                                     prefs.edit().putInt("bubble_size", BubbleSize.PEARL.ordinal).apply()
                                 }
-                                BubbleSizeChoice("Jumbo", "Largest, roomy bubbles", bubbleSize == BubbleSize.BEACH_BALL, BubbleSize.BEACH_BALL, Modifier.weight(1f)) {
+                                BubbleSizeChoice("Petite", "Smaller, finer bubbles", bubbleSize == BubbleSize.PETITE, true, Modifier.weight(1f)) {
                                     audio.playUiClick()
-                                    bubbleSize = BubbleSize.BEACH_BALL
-                                    prefs.edit().putInt("bubble_size", BubbleSize.BEACH_BALL.ordinal).apply()
+                                    bubbleSize = BubbleSize.PETITE
+                                    prefs.edit().putInt("bubble_size", BubbleSize.PETITE.ordinal).apply()
                                 }
                             }
                         }
@@ -587,58 +580,139 @@ private fun StillwaterApp(audio: AsmrAudioEngine, prefs: android.content.SharedP
                                     fontWeight = FontWeight.SemiBold
                                 )
                                 Text(
-                                    "Choose open sand or add the gentle daytime shoreline.",
+                                    "Keep the original dry beach, or bring in a gentle shoreline",
                                     color = Mist.copy(alpha = .82f),
                                     fontSize = 11.sp
                                 )
-                                ColorModeChoice(
-                                    "Regular Sand",
-                                    "Open sand for digging and sculpting; no shoreline or ocean.",
-                                    !sandShorelineEnabled,
-                                    Gold
+                                Row(
+                                    Modifier.fillMaxWidth()
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .background(if (!shorelineEnabled) Teal.copy(alpha = .13f) else Color(0x16000000))
+                                        .border(
+                                            1.dp,
+                                            if (!shorelineEnabled) Teal.copy(alpha = .55f) else Color(0x22FFFFFF),
+                                            RoundedCornerShape(14.dp)
+                                        )
+                                        .clickable {
+                                            audio.playUiClick()
+                                            shorelineEnabled = false
+                                            bioluminescentNightEnabled = false
+                                            prefs.edit()
+                                                .putBoolean("sand_shoreline_enabled", false)
+                                                .putBoolean("sand_bioluminescent_night", false)
+                                                .apply()
+                                            sandView?.setShorelineEnabled(false)
+                                            sandView?.setBioluminescentNightEnabled(false)
+                                        }
+                                        .padding(12.dp),
+                                    verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    audio.playUiClick()
-                                    sandShorelineEnabled = false
-                                    prefs.edit().putBoolean("sand_daytime_shoreline_enabled", false).apply()
-                                    sandView?.setShorelineEnabled(false)
+                                    Column(Modifier.weight(1f)) {
+                                        Text("Dry Sand", color = Pearl, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                                        Text(
+                                            "The original untouched beach experience",
+                                            color = Mist.copy(alpha = .78f),
+                                            fontSize = 11.sp
+                                        )
+                                    }
+                                    if (!shorelineEnabled) {
+                                        Text("SELECTED", color = Teal, fontSize = 9.sp, letterSpacing = 1.sp)
+                                    }
                                 }
-                                ColorModeChoice(
-                                    "Gentle Shoreline",
-                                    "Adds translucent turquoise water, small waves, and foam.",
-                                    sandShorelineEnabled,
-                                    Teal
+                                Row(
+                                    Modifier.fillMaxWidth()
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .background(if (shorelineEnabled) Teal.copy(alpha = .13f) else Color(0x16000000))
+                                        .border(
+                                            1.dp,
+                                            if (shorelineEnabled) Teal.copy(alpha = .55f) else Color(0x22FFFFFF),
+                                            RoundedCornerShape(14.dp)
+                                        )
+                                        .clickable {
+                                            audio.playUiClick()
+                                            shorelineEnabled = true
+                                            bioluminescentNightEnabled = false
+                                            prefs.edit()
+                                                .putBoolean("sand_shoreline_enabled", true)
+                                                .putBoolean("sand_bioluminescent_night", false)
+                                                .apply()
+                                            sandView?.setShorelineEnabled(true)
+                                            sandView?.setBioluminescentNightEnabled(false)
+                                        }
+                                        .padding(12.dp),
+                                    verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    audio.playUiClick()
-                                    sandShorelineEnabled = true
-                                    prefs.edit().putBoolean("sand_daytime_shoreline_enabled", true).apply()
-                                    sandView?.setShorelineEnabled(true)
+                                    Column(Modifier.weight(1f)) {
+                                        Text("Gentle Shoreline", color = Pearl, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                                        Text(
+                                            "Irregular waves, wet sand and soft foam",
+                                            color = Mist.copy(alpha = .78f),
+                                            fontSize = 11.sp
+                                        )
+                                    }
+                                    if (shorelineEnabled) {
+                                        Text("SELECTED", color = Teal, fontSize = 9.sp, letterSpacing = 1.sp)
+                                    }
                                 }
-                            }
-                            if (sandShorelineEnabled) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text("WATER MOVEMENT", color = Gold, fontSize = 11.sp, letterSpacing = 2.sp, fontWeight = FontWeight.SemiBold)
-                                Spacer(Modifier.weight(1f))
-                                Text("VISUAL", color = Teal, fontSize = 9.sp, letterSpacing = 1.sp)
-                            }
-                            Text(
-                                "Small incoming swells break into a little foam before reaching the sand. Lower settings are calmer; higher settings make the crests easier to see.",
-                                color = Mist.copy(alpha = 0.78f),
-                                fontSize = 11.sp
-                            )
-                            VolumeControl(
-                                "Gentle wave motion",
-                                sandWaveMotion,
-                                onPreview = { _, _ -> }
-                            ) {
-                                sandWaveMotion = it
-                                sandView?.setShorelineWaveMotion(it)
-                                prefs.edit().putFloat("sand_wave_motion", it).apply()
-                            }
-                            Text(
-                                "The next two sliders adjust sound volume only.",
-                                color = Mist.copy(alpha = 0.68f),
-                                fontSize = 10.sp
-                            )
+
+                                Row(
+                                    Modifier.fillMaxWidth()
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .background(
+                                            if (bioluminescentNightEnabled)
+                                                Color(0xFF16404A)
+                                            else
+                                                Color(0x16000000)
+                                        )
+                                        .border(
+                                            1.dp,
+                                            if (bioluminescentNightEnabled)
+                                                Color(0xFF55DCCF).copy(alpha = 0.65f)
+                                            else
+                                                Color(0x22FFFFFF),
+                                            RoundedCornerShape(14.dp)
+                                        )
+                                        .clickable {
+                                            audio.playUiClick()
+
+                                            shorelineEnabled = true
+                                            bioluminescentNightEnabled = true
+
+                                            prefs.edit()
+                                                .putBoolean("sand_shoreline_enabled", true)
+                                                .putBoolean("sand_bioluminescent_night", true)
+                                                .apply()
+
+                                            sandView?.setShorelineEnabled(true)
+                                            sandView?.setBioluminescentNightEnabled(true)
+                                        }
+                                        .padding(12.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(Modifier.weight(1f)) {
+                                        Text(
+                                            "Bioluminescent Night",
+                                            color = Pearl,
+                                            fontSize = 14.sp,
+                                            fontWeight = FontWeight.Medium
+                                        )
+
+                                        Text(
+                                            "Glowing plankton, luminous waves and midnight-blue water",
+                                            color = Mist.copy(alpha = 0.78f),
+                                            fontSize = 11.sp
+                                        )
+                                    }
+
+                                    if (bioluminescentNightEnabled) {
+                                        Text(
+                                            "SELECTED",
+                                            color = Color(0xFF70E7DC),
+                                            fontSize = 9.sp,
+                                            letterSpacing = 1.sp
+                                        )
+                                    }
+                                }
                             }
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Text("SAND SOUND CONTROLS", color = Gold, fontSize = 11.sp, letterSpacing = 2.sp, fontWeight = FontWeight.SemiBold)
@@ -658,18 +732,20 @@ private fun StillwaterApp(audio: AsmrAudioEngine, prefs: android.content.SharedP
                                 sandView?.setSandSoundVolume(sandSiftVolume * ambientVolume.coerceIn(0f, 1f))
                                 prefs.edit().putFloat("sand_sift_volume", it).apply()
                             }
-                            if (sandShorelineEnabled) {
-                                VolumeControl(
-                                    "Ocean waves sound",
-                                    sandWaveVolume,
-                                    onPreview = audio::previewSlider
-                                ) {
-                                    sandWaveVolume = it
-                                    sandView?.setWaveAmbienceVolume(
-                                        it * ambientVolume.coerceIn(0f, 1f)
-                                    )
-                                    prefs.edit().putFloat("sand_wave_volume", it).apply()
-                                }
+                            VolumeControl(
+                                "Ocean waves sound",
+                                sandWaveVolume,
+                                onPreview = audio::previewSlider
+                            ) {
+                                sandWaveVolume = it
+
+                                sandView?.setWaveAmbienceVolume(
+                                    it * ambientVolume.coerceIn(0f, 1f)
+                                )
+
+                                prefs.edit()
+                                    .putFloat("sand_wave_volume", it)
+                                    .apply()
                             }
                         }
                     }
@@ -962,8 +1038,8 @@ private fun SoundPad(title: String, subtitle: String, selected: Boolean, tint: C
 }
 
 @Composable
-private fun BubbleSizeChoice(title: String, subtitle: String, selected: Boolean, bubbleSize: BubbleSize, modifier: Modifier = Modifier, onClick: () -> Unit) {
-    val tint = when (bubbleSize) { BubbleSize.PETITE -> Teal; BubbleSize.PEARL -> Gold; BubbleSize.BEACH_BALL -> Lavender }
+private fun BubbleSizeChoice(title: String, subtitle: String, selected: Boolean, petite: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    val tint = if (petite) Teal else Gold
     Column(modifier.clip(RoundedCornerShape(18.dp))
         .background(if (selected) tint.copy(alpha = .16f) else Color(0x18000000))
         .border(1.dp, if (selected) tint.copy(alpha = .72f) else Color(0x22FFFFFF), RoundedCornerShape(18.dp))
@@ -973,7 +1049,7 @@ private fun BubbleSizeChoice(title: String, subtitle: String, selected: Boolean,
         Box(Modifier.height(38.dp).fillMaxWidth(), contentAlignment = Alignment.Center) {
             Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
                 repeat(3) {
-                    val diameter = when (bubbleSize) { BubbleSize.PETITE -> 10.dp; BubbleSize.PEARL -> 15.dp; BubbleSize.BEACH_BALL -> 22.dp }
+                    val diameter = if (petite) 10.dp else 15.dp
                     Box(Modifier.size(diameter).clip(CircleShape)
                         .background(Brush.radialGradient(listOf(Color(0x66FFFFFF), tint.copy(alpha = .34f), tint.copy(alpha = .12f))))
                         .border(1.dp, tint.copy(alpha = .72f), CircleShape))
