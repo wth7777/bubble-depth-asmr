@@ -579,15 +579,20 @@ class SandDriftView(context: Context) : View(context) {
 
     private fun shorelineRawPhaseAt(x: Int, nowSeconds: Float): Float {
         val nx = x.toFloat() / (gridW - 1)
-        // A little more phase drift lets sections of the front arrive independently,
-        // while remaining one connected swash rather than separate breakers.
-        return nowSeconds / 7.48f + .002f + (nx - 0.5f) * .0032f +
-            .0011f * sin(nx * (Math.PI.toFloat() * 2f * 1.35f) + nowSeconds * .11f)
+        // Restored from the earlier project source: a slower 9.2-second swash
+        // with a meaningful phase gradient and a traveling secondary oscillation.
+        // This lets different shoreline sections lead and lag naturally while
+        // keeping the front connected as one wave rather than separate breakers.
+        return nowSeconds / 9.2f +
+            nx * .025f +
+            .018f * sin(nx * (Math.PI.toFloat() * 2f * 1.4f) + nowSeconds * .13f)
     }
 
     /** Smooth deterministic value-noise along the beach; allocation-free per frame. */
     private fun shorelineSpatialNoise(nx: Float, nowSeconds: Float, scale: Float, salt: Int): Float {
-        val p = nx * scale + nowSeconds * .010f
+        // The former .010f drift barely changed over several wave cycles and
+        // made the contour look frozen. Restore a visibly evolving, slow current.
+        val p = nx * scale + nowSeconds * .065f
         val cell = kotlin.math.floor(p).toInt()
         val t = p - cell.toFloat()
         val smooth = t * t * (3f - 2f * t)
@@ -597,9 +602,9 @@ class SandDriftView(context: Context) : View(context) {
     }
 
     /**
-     * A shallow, translucent wash with a time-warped, non-periodic-feeling surge.
-     * Several incommensurate oscillations create pauses, quicker returns and varied run-up.
-     * The center of the frame reaches farther up the beach than either side.
+     * Restored moving shoreline generator based on the earlier complete-project
+     * source, while retaining the newer full-offscreen retreat and continuous
+     * cycle handoff. The spatial contour itself evolves, not just its position.
      */
     private fun shorelineEdgeAt(x: Int, nowSeconds: Float): Float {
         val nx = x.toFloat() / (gridW - 1)
@@ -607,39 +612,50 @@ class SandDriftView(context: Context) : View(context) {
         val cycle = kotlin.math.floor(rawPhase).toInt()
         val phase = rawPhase - cycle.toFloat()
 
-        // A wave's starting position is the exact ending position of the previous
-        // wave. This removes the old cycle-boundary teleport (visible water ->
-        // suddenly offscreen) while still allowing strong waves to retreat fully.
-        // Foam on this incoming wave is inherited from the previous wave's full retreat.
+        // Keep the newer wave-to-wave break decision and exact cycle continuity.
+        // A strong wave can retreat fully beyond the top of the display; a weak
+        // one returns from its visible offshore baseline without a false breaker.
         val previousWaveBroke = breakerHash(cycle - 1, 0x5A17) > 0.58f
         val thisWaveBreaks = breakerHash(cycle, 0x5A17) > 0.58f
         val startBase = if (previousWaveBroke) -0.052f else 0.075f
         val endBase = if (thisWaveBreaks) -0.052f else 0.075f
 
-        val runUp = if (phase < .32f) {
-            val u = phase / .32f
+        // Original beach swell grouping: small, slow differences in wave strength.
+        val group = .92f + .08f *
+            (.5f + .5f * sin(nowSeconds * .24f + nx * 2.8f))
+
+        val runUp = if (phase < .34f) {
+            val u = phase / .34f
             u * u * u * (u * (u * 6f - 15f) + 10f)
         } else {
-            val u = (phase - .32f) / .68f
+            val u = (phase - .34f) / .66f
             u * u * u * (u * (u * 6f - 15f) + 10f)
         }
-        val peak = .36f
-        val normalizedEdge = if (phase < .32f) {
+        val peak = .36f * group
+        val waveEdge = if (phase < .34f) {
             startBase + (peak - startBase) * runUp
         } else {
             peak + (endBase - peak) * runUp
         }
 
-        // Broad, smoothly interpolated spatial variation creates real run-up
-        // differences across the width: some sections reach farther up the sand,
-        // others fall short. A finer layer breaks the contour without making it jagged.
-        // Both layers drift slowly so the shoreline does not repeat as a fixed silhouette.
-        val broadContour = shorelineSpatialNoise(nx, nowSeconds, 5.4f, 0x3A71) * .023f
-        val fineContour = shorelineSpatialNoise(nx, nowSeconds * 1.17f, 12.6f, 0x6C29) * .0065f
-        val ripple = sin(nx * 19f + nowSeconds * .16f) * .0025f +
-            sin(nx * 33f - nowSeconds * .10f) * .0018f
-        val contour = broadContour + fineContour + ripple
-        return (normalizedEdge + contour).coerceIn(-.078f, .405f) * gridH
+        // Restore the original center-bowl tendency, but let the broad and fine
+        // contours drift appreciably with time. This changes which sections run
+        // farther up the sand from one wave to the next instead of repeating a
+        // fixed silhouette. All interpolation remains smooth and allocation-free.
+        val centerOffset = nx - .5f
+        val centerBowl = kotlin.math.exp(
+            (-(centerOffset * centerOffset) / .075f).toDouble()
+        ).toFloat()
+        val shortWave = sin(nowSeconds * 1.15f + nx * 4.7f) * .007f
+        val originalIrregularity =
+            sin(nx * 17f + nowSeconds * .17f) * .005f +
+            sin(nx * 31f - nowSeconds * .12f) * .003f
+        val broadContour = shorelineSpatialNoise(nx, nowSeconds, 5.4f, 0x3A71) * .018f
+        val fineContour = shorelineSpatialNoise(nx, nowSeconds * 1.17f, 12.6f, 0x6C29) * .0048f
+        val contour = centerBowl * .025f + shortWave + originalIrregularity +
+            broadContour + fineContour
+
+        return (waveEdge + contour).coerceIn(-.078f, .405f) * gridH
     }
 
     private fun drawShoreline(canvas: Canvas) {
