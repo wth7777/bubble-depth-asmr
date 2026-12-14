@@ -1581,7 +1581,7 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
                 float kEdges=exp(-kFacet*(13.0+kAir*7.0));
                 float kRings=exp(-kRadial*(24.0+kMid*9.0));
                 float kCenter=exp(-kRadius*(1.5+kBass*0.4));
-                float kTouchCenter=vec2((uTouch.x-0.5)*aspect.x,0.5-uTouch.y);
+                vec2 kTouchCenter=vec2((uTouch.x-0.5)*aspect.x,0.5-uTouch.y);
                 float kTouch=exp(-dot(lrScreenUv-kTouchCenter,lrScreenUv-kTouchCenter)*13.0)*
                     clamp(uTouchStrength,0.0,1.0);
                 float kTouchRipple=exp(-abs(kRadius-(0.22+fract(t*0.24)*0.55))*25.0)*kTouch;
