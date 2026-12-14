@@ -456,7 +456,7 @@ class AsmrAudioEngine(context: Context) {
                 colorNoiseState = colorNoiseState * 1664525 + 1013904223
                 val whiteNoise = (((colorNoiseState ushr 8) and 0x00FFFFFF).toDouble() / 8388607.5) - 1.0
                 brownAccumulator = (brownAccumulator + whiteNoise * 0.018) * 0.99975
-                val brown = (brownAccumulator * 0.48).coerceIn(-1.0, 1.0)
+                val brown = (brownAccumulator * 0.54).coerceIn(-1.0, 1.0)
                 pinkB0 = 0.99765 * pinkB0 + whiteNoise * 0.0990460
                 pinkB1 = 0.96300 * pinkB1 + whiteNoise * 0.2965164
                 pinkB2 = 0.57000 * pinkB2 + whiteNoise * 1.0526913
