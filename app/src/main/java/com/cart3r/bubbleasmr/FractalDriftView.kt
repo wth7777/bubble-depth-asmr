@@ -1546,6 +1546,106 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
                     }
                 }
 
+                // LUMINOUS THREE-REALM JOURNEY V1.
+                // One continuous camera and the existing 24-band spectrum drive all scenes.
+                // Each scene is a bounded 2D procedural environment with camera-space depth cues;
+                // no 3D raymarch, depth buffer, unbounded particle list, or second audio pipeline.
+                float journeyTime=mod(t,75.0);
+                float fractalWeight=max(1.0-smoothstep(21.0,25.0,journeyTime),
+                    smoothstep(71.0,75.0,journeyTime));
+                float kaleidoWeight=smoothstep(21.0,25.0,journeyTime)*
+                    (1.0-smoothstep(46.0,50.0,journeyTime));
+                float neuralWeight=smoothstep(46.0,50.0,journeyTime)*
+                    (1.0-smoothstep(71.0,75.0,journeyTime));
+
+                // Realm 2: a camera-facing kaleidoscope corridor. The same camera plane,
+                // yaw, pitch, and forward time flow are retained across the transition.
+                float kBass=band01*0.28+band02*0.25+band03*0.25+band04*0.22;
+                float kLowMid=band05*0.22+band06*0.27+band07*0.28+band08*0.23;
+                float kMid=band09*0.25+band10*0.25+band11*0.25+band12*0.25;
+                float kTreble=band17*0.25+band18*0.25+band19*0.25+band20*0.25;
+                float kAir=airDetail;
+                vec2 kaleidoCamera=rot2(plane,cameraYaw*0.22+cameraPitch*0.10);
+                kaleidoCamera+=vec2(uCamera.x*0.10,uCamera.y*0.075);
+                float kRadius=length(kaleidoCamera);
+                float kAngle=atan(kaleidoCamera.y,kaleidoCamera.x);
+                float kSectors=8.0+floor(clamp((band09+band10+band11+band12)*1.45,0.0,5.0));
+                float kSector=6.2831853/kSectors;
+                float kFold=abs(mod(kAngle+kSector*0.5,kSector)-kSector*0.5);
+                float kDepth=fract(t*0.105+kRadius*0.19+kBass*0.045);
+                float kTunnelRadius=0.18+0.82*kDepth;
+                float kRadial=abs(kRadius-kTunnelRadius);
+                float kRays=abs(sin(kFold*(kSectors*0.5)+kRadius*(15.0+kLowMid*5.0)-t*0.34));
+                float kFacet=abs(sin(kFold*(kSectors+2.0)+kRadius*8.0+sin(t*0.13)*0.7));
+                float kLines=exp(-kRays*(19.0+kTreble*9.0));
+                float kEdges=exp(-kFacet*(13.0+kAir*7.0));
+                float kRings=exp(-kRadial*(24.0+kMid*9.0));
+                float kCenter=exp(-kRadius*(1.5+kBass*0.4));
+                float kTouchCenter=vec2((uTouch.x-0.5)*aspect.x,0.5-uTouch.y);
+                float kTouch=exp(-dot(lrScreenUv-kTouchCenter,lrScreenUv-kTouchCenter)*13.0)*
+                    clamp(uTouchStrength,0.0,1.0);
+                float kTouchRipple=exp(-abs(kRadius-(0.22+fract(t*0.24)*0.55))*25.0)*kTouch;
+                vec3 kColorA=palette(kFold*1.8+kDepth*0.55+phase*0.07,float(species)+1.0,float(family)+2.0);
+                vec3 kColorB=moodAccent(kRadius*1.3+phase+t*0.025);
+                vec3 kaleidoColor=vec3(0.002,0.004,0.014);
+                kaleidoColor+=kColorA*(kLines*(0.25+kTreble*0.42)+kEdges*(0.11+kAir*0.18));
+                kaleidoColor+=kColorB*(kRings*(0.16+kMid*0.22)+kTouchRipple*0.18);
+                kaleidoColor+=kColorA*kCenter*(0.08+kBass*0.12);
+                kaleidoColor*=1.0+kBass*0.07;
+
+                // Realm 3: a small fixed network of projected nodes and filaments.
+                // The eight-edge loop is deliberately bounded and reuses the live camera.
+                float nBass=band01*0.30+band02*0.28+band03*0.24+band04*0.18;
+                float nBranch=band05*0.24+band06*0.26+band07*0.27+band08*0.23;
+                float nFlow=band09*0.22+band10*0.25+band11*0.27+band12*0.26;
+                float nGlow=band13*0.22+band14*0.24+band15*0.26+band16*0.28;
+                float nPulse=band17*0.22+band18*0.24+band19*0.26+band20*0.28;
+                float nSpark=airDetail;
+                vec2 neuralUv=rot2(plane*0.72,cameraYaw*0.18);
+                neuralUv+=vec2(uCamera.x*0.12,uCamera.y*0.08);
+                neuralUv.x+=sin(t*0.12+neuralUv.y*1.7)*0.035;
+                neuralUv.y+=cos(t*0.10+neuralUv.x*1.5)*0.025;
+                float networkLines=0.0;
+                float networkNodes=0.0;
+                float networkEnergy=0.0;
+                for(int ni=0;ni<8;ni++){
+                    float fi=float(ni);
+                    float za=fract(fi*0.137+t*(0.055+nBass*0.018));
+                    float zb=fract((fi+1.0)*0.137+t*(0.055+nBass*0.018));
+                    float aa=fi*2.39996+t*0.035+sin(t*0.09+fi)*0.12;
+                    float ab=(fi+1.0)*2.39996+t*0.035+sin(t*0.09+fi+1.0)*0.12;
+                    float ra=(0.12+za*0.72)*(1.0+nBass*0.07);
+                    float rb=(0.12+zb*0.72)*(1.0+nBass*0.07);
+                    vec2 na=vec2(cos(aa),sin(aa))*ra+vec2(sin(fi*1.7+t*0.06),cos(fi*1.3+t*0.05))*0.10;
+                    vec2 nb=vec2(cos(ab),sin(ab))*rb+vec2(sin((fi+1.0)*1.7+t*0.06),cos((fi+1.0)*1.3+t*0.05))*0.10;
+                    na+=vec2(uCamera.x*0.07,uCamera.y*0.055);
+                    nb+=vec2(uCamera.x*0.07,uCamera.y*0.055);
+                    float d=segmentDistance(neuralUv,na,nb);
+                    float line=exp(-d*(62.0+nGlow*24.0));
+                    float along=clamp(dot(neuralUv-na,nb-na)/max(dot(nb-na,nb-na),0.0001),0.0,1.0);
+                    float travelling=0.5+0.5*sin((along*2.0- t*(0.42+nFlow*0.18)+fi*0.31)*6.28318);
+                    networkLines+=line*(0.12+nPulse*0.22+travelling*(0.18+nFlow*0.20));
+                    float ga=exp(-dot(neuralUv-na,neuralUv-na)*(95.0+nBass*22.0));
+                    float gb=exp(-dot(neuralUv-nb,neuralUv-nb)*(95.0+nBass*22.0));
+                    networkNodes+=ga+gb;
+                    networkEnergy+=line*travelling;
+                }
+                vec2 neuralTouch=vec2((uTouch.x-0.5)*aspect.x,0.5-uTouch.y);
+                float neuralTouchGlow=exp(-dot(lrScreenUv-neuralTouch,lrScreenUv-neuralTouch)*18.0)*
+                    clamp(uTouchStrength,0.0,1.0);
+                float neuralTouchWave=exp(-abs(length(lrScreenUv-neuralTouch)-fract(t*0.28)*0.65)*24.0)*neuralTouchGlow;
+                vec3 neuralA=palette(phase*0.13+networkEnergy*0.18,float(species)+2.0,float(family)+3.0);
+                vec3 neuralB=moodAccent(phase+t*0.035+nSpark*0.25);
+                vec3 neuralColor=vec3(0.002,0.005,0.018);
+                neuralColor+=neuralA*(networkLines*(0.36+nBranch*0.34)+networkNodes*(0.10+nBass*0.12));
+                neuralColor+=neuralB*(networkEnergy*(0.10+nFlow*0.20)+networkNodes*(0.08+nSpark*0.20));
+                neuralColor+=vec3(0.42,0.76,1.0)*(neuralTouchGlow*0.16+neuralTouchWave*0.20);
+                neuralColor*=1.0+nBass*0.06;
+
+                // Crossfade the complete environments, not their cameras. This keeps
+                // the viewer's heading and travel continuous through all three realms.
+                col=col*fractalWeight+kaleidoColor*kaleidoWeight+neuralColor*neuralWeight;
+
                 // Smooth musical structure response: lrBass bends broad forms, mids twist,
                 // highs illuminate fine orbit filaments. No strobing or beat bounce.
                 col*=1.0+lrBass*0.055+beat*0.020;
