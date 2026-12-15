@@ -52,8 +52,10 @@ class StillwaterPlaybackService : Service(), AudioManager.OnAudioFocusChangeList
     @Volatile private var fadeDurationMs = 0L
 
     /** Static reference for audio engines to self-register. */
-    @Volatile var instance: StillwaterPlaybackService? = null
-        private set
+    companion object {
+        @Volatile var instance: StillwaterPlaybackService? = null
+            private set
+    }
 
     inner class LocalBinder : Binder() {
         fun getService(): StillwaterPlaybackService = this@StillwaterPlaybackService
