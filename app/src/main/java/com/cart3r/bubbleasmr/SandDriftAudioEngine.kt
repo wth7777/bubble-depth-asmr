@@ -8,9 +8,10 @@ import android.util.Log
 import kotlin.math.PI
 import kotlin.math.sin
 import kotlin.random.Random
+import com.cart3r.bubbleasmr.audio.SleepAudioParticipant
 
 /** Lazily starts an audible granular sand bed only while the user is moving a finger. */
-internal class SandDriftAudioEngine {
+internal class SandDriftAudioEngine : SleepAudioParticipant {
     private val sampleRate = 24000
     private val blockFrames = 512
     @Volatile private var volume = 0.82f
@@ -218,7 +219,7 @@ internal class SandDriftAudioEngine {
                             .coerceIn(-0.82, 0.82)
 
                     samples[i] =
-                        (combined * Short.MAX_VALUE)
+                        ((combined * masterGain) * Short.MAX_VALUE)
                             .toInt()
                             .toShort()
                 }
@@ -302,4 +303,41 @@ internal class SandDriftAudioEngine {
             runCatching { oldTrack?.release() }
         }
     }
+
+    override val participantName: String = "SandDriftAudioEngine"
+    @Volatile private var masterGain = 1.0f
+
+    override fun start() {
+        startOrUpdate(0.5f)
+    }
+
+    override fun pause() {
+        fadeOut()
+        runCatching {
+            track?.setVolume(0f)
+            track?.pause()
+        }
+    }
+
+    override fun setMasterGain(gain: Float) {
+        masterGain = gain.coerceIn(0f, 1f)
+    }
+
+    override fun release() {
+        stopImmediately()
+        synchronized(lock) {
+            stopping = true
+            val oldWriter = writer
+            val oldTrack = track
+            track = null
+            writer = null
+            runCatching { oldTrack?.setVolume(0f); oldTrack?.pause(); oldTrack?.flush() }
+            if (oldWriter != null && oldWriter !== Thread.currentThread()) {
+                runCatching { oldWriter.join(180) }
+            }
+            runCatching { oldTrack?.release() }
+        }
+    }
+
+    override fun isActive(): Boolean = track != null && writer?.isAlive == true && targetIntensity > 0f
 }

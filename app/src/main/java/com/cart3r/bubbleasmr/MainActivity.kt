@@ -1,11 +1,13 @@
 package com.cart3r.bubbleasmr
 
 import android.Manifest
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.media.projection.MediaProjectionManager
 import android.os.Build
 import android.os.Bundle
+import android.os.IBinder
 import android.view.View
 import android.view.WindowManager
 import android.widget.Toast
@@ -19,6 +21,10 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.shrinkVertically
 import com.cart3r.bubbleasmr.LuminousRealmControlPanel
+import com.cart3r.bubbleasmr.audio.SleepAudioParticipant
+import com.cart3r.bubbleasmr.audio.SleepTimerController
+import com.cart3r.bubbleasmr.audio.StillwaterAudioSession
+import com.cart3r.bubbleasmr.audio.StillwaterPlaybackService
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -86,6 +92,22 @@ class MainActivity : ComponentActivity() {
     private lateinit var audio: AsmrAudioEngine
     private val prefs by lazy { getSharedPreferences("stillwater_preferences", MODE_PRIVATE) }
     private var activeFractalDriftView: FractalDriftView? = null
+    private var sleepService: StillwaterPlaybackService? = null
+    private var serviceBound = false
+    private val serviceConnection = object : android.content.ServiceConnection {
+        override fun onServiceConnected(name: android.content.ComponentName, binder: android.os.IBinder) {
+            val serviceBinder = binder as StillwaterPlaybackService.LocalBinder
+            sleepService = serviceBinder.getService()
+            serviceBound = true
+            // Register ASMR engine with the sleep service
+            sleepService?.registerParticipant(audio)
+        }
+        override fun onServiceDisconnected(name: android.content.ComponentName) {
+            sleepService?.unregisterParticipant(audio)
+            sleepService = null
+            serviceBound = false
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -95,6 +117,12 @@ class MainActivity : ComponentActivity() {
         migrateLegacyHealingPreferences()
         migrateRestored432Preference()
         audio = AsmrAudioEngine(this)
+        // Register ASMR engine with sleep service (bound lazily; service will pick it up on bind)
+        bindService(
+            Intent(this, StillwaterPlaybackService::class.java),
+            serviceConnection,
+            Context.BIND_AUTO_CREATE
+        )
         audio.ambientVolume = prefs.getFloat("ambient", 0.58f)
         audio.hissVolume = prefs.getFloat("air", 0.20f)
         audio.popVolume = prefs.getFloat("pop", 0.62f)
@@ -270,7 +298,19 @@ class MainActivity : ComponentActivity() {
             View.SYSTEM_UI_FLAG_LAYOUT_STABLE)
     }
     override fun onWindowFocusChanged(hasFocus: Boolean) { super.onWindowFocusChanged(hasFocus); if (hasFocus) hideSystemUi() }
-    override fun onDestroy() { stopExternalMusicCapture(); if (::audio.isInitialized) audio.close(); super.onDestroy() }
+    override fun onDestroy() {
+        stopExternalMusicCapture()
+        // Only release audio if no sleep session is active
+        if (sleepService == null || !sleepService.isPlaying()) {
+            if (::audio.isInitialized) audio.close()
+        }
+        // Unbind from sleep service
+        if (serviceBound) {
+            unbindService(serviceConnection)
+            serviceBound = false
+        }
+        super.onDestroy()
+    }
 }
 
 @Composable

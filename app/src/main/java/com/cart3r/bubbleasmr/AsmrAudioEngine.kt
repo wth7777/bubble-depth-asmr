@@ -15,9 +15,10 @@ import kotlin.math.exp
 import kotlin.math.sin
 import kotlin.math.pow
 import kotlin.math.tanh
+import com.cart3r.bubbleasmr.audio.SleepAudioParticipant
 
 /** Eighteen-layer procedural sound playground with independent gates and stereo binaural output. */
-class AsmrAudioEngine(context: Context) {
+class AsmrAudioEngine(context: Context) : SleepAudioParticipant {
     private val appContext = context.applicationContext
     // All internal OGG MediaPlayers share this private session.
     // One Visualizer can therefore analyze simultaneous ambience layers and
@@ -328,6 +329,8 @@ class AsmrAudioEngine(context: Context) {
 
 
     private val sampleRate = 44_100
+    override val participantName: String = "AsmrAudioEngine"
+    @Volatile private var masterGain = 1.0f
     @Volatile private var running = false
     @Volatile private var holdCount = 0
     @Volatile var holdProgress = 0f
@@ -374,8 +377,15 @@ class AsmrAudioEngine(context: Context) {
     @Volatile private var popStartNs = Long.MIN_VALUE
     @Volatile private var uiClickStartNs = Long.MIN_VALUE
 
-    fun start() {
+    override fun start() {
         if (running) return
+        if (track != null) {
+            // Resume existing track (pause recovery)
+            running = true
+            track?.play()
+            thread = Thread({ renderLoop() }, "Stillwater-ASMR-Audio").apply { priority = Thread.MAX_PRIORITY; start() }
+            return
+        }
         val minBytes = AudioTrack.getMinBufferSize(sampleRate, AudioFormat.CHANNEL_OUT_STEREO, AudioFormat.ENCODING_PCM_FLOAT).coerceAtLeast(4096)
         val audioTrack = AudioTrack.Builder()
             .setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build())
@@ -770,8 +780,8 @@ class AsmrAudioEngine(context: Context) {
                     left += clickNoise * clickEnv; right += clickNoise * clickEnv
                 }
 
-                buffer[i * 2] = tanh(left).toFloat()
-                buffer[i * 2 + 1] = tanh(right).toFloat()
+                buffer[i * 2] = (tanh(left) * masterGain).toFloat()
+                buffer[i * 2 + 1] = (tanh(right) * masterGain).toFloat()
                 healingBuffer[i * 2] = tanh(healingLeft).toFloat()
                 healingBuffer[i * 2 + 1] = tanh(healingRight).toFloat()
                 clock += 1.0 / sampleRate
@@ -807,6 +817,11 @@ class AsmrAudioEngine(context: Context) {
     }
 
     fun close() {
+        release()
+    }
+
+    /** SleepAudioParticipant: release all resources. */
+    override fun release() {
         running = false
         sliderPreviewActive = false
         thread?.join(500)
@@ -821,4 +836,20 @@ class AsmrAudioEngine(context: Context) {
             }
         }
     }
+
+    /** SleepAudioParticipant: pause playback but retain track for resume. */
+    override fun pause() {
+        running = false
+        track?.runCatching { pause() }
+        thread?.join(500)
+        thread = null
+    }
+
+    /** SleepAudioParticipant: set master gain (0.0-1.0). */
+    override fun setMasterGain(gain: Float) {
+        masterGain = gain.coerceIn(0f, 1f)
+    }
+
+    /** SleepAudioParticipant: true if engine is currently producing sound. */
+    override fun isActive(): Boolean = running && track != null
 }

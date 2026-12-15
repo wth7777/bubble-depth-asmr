@@ -2,9 +2,11 @@
     <uses-permission android:name="android.permission.VIBRATE" />
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
-    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
-        <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
-    <application
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
+    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <uses-permission android:name="android.permission.AUDIO_NOISY_SETTINGS" />
+        <application
         android:allowBackup="false"
         android:label="Stillwater Bubble ASMR"
         android:icon="@mipmap/ic_launcher"
@@ -25,5 +27,9 @@
             android:name=".FractalPlaybackCaptureService"
             android:exported="false"
             android:foregroundServiceType="mediaProjection" />
+        <service
+            android:name=".audio.StillwaterPlaybackService"
+            android:exported="false"
+            android:foregroundServiceType="mediaPlayback" />
     </application>
 </manifest>
