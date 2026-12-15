@@ -309,7 +309,7 @@ internal class SandDriftAudioEngine : SleepAudioParticipant {
     @Volatile private var masterGain = 1.0f
 
     override fun start() {
-        StillwaterPlaybackService.instance?.registerParticipant(this)
+        StillwaterPlaybackService.instance?.registerParticipant("sand-main", this)
         startOrUpdate(0.5f)
     }
 

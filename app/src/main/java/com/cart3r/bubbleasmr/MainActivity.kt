@@ -21,6 +21,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.shrinkVertically
 import com.cart3r.bubbleasmr.LuminousRealmControlPanel
+import com.cart3r.bubbleasmr.ui.SleepModePanel
 import com.cart3r.bubbleasmr.audio.SleepAudioParticipant
 import com.cart3r.bubbleasmr.audio.SleepTimerController
 import com.cart3r.bubbleasmr.audio.StillwaterAudioSession
@@ -94,16 +95,18 @@ class MainActivity : ComponentActivity() {
     private var activeFractalDriftView: FractalDriftView? = null
     private var sleepService: StillwaterPlaybackService? = null
     private var serviceBound = false
+    private var showSleepMode by mutableStateOf(false)
     private val serviceConnection = object : android.content.ServiceConnection {
         override fun onServiceConnected(name: android.content.ComponentName, binder: android.os.IBinder) {
             val serviceBinder = binder as StillwaterPlaybackService.LocalBinder
             val svc = serviceBinder.getService()
             sleepService = svc
             serviceBound = true
-            // ASMR engine self-registers via StillwaterPlaybackService.instance
+            // Register ASMR engine with stable ID via the service
+            svc.registerParticipant("asmr-main", audio)
         }
         override fun onServiceDisconnected(name: android.content.ComponentName) {
-            sleepService?.unregisterParticipant(audio)
+            sleepService?.unregisterParticipant("asmr-main", audio)
             sleepService = null
             serviceBound = false
         }
@@ -318,6 +321,7 @@ private fun StillwaterApp(audio: AsmrAudioEngine, prefs: android.content.SharedP
     var playing by remember { mutableStateOf(false) }
     var showSettings by remember { mutableStateOf(false) }
     var hapticTestStatus by remember { mutableStateOf("Run a motor test to separate real vibration from speaker bass.") }
+    var showSleepMode by remember { mutableStateOf(false) }
     val context = LocalContext.current
     var enabledSoundMask by remember { mutableStateOf(audio.enabledSoundMask) }
     var ambientVolume by remember { mutableStateOf(audio.ambientVolume) }
@@ -395,8 +399,9 @@ private fun StillwaterApp(audio: AsmrAudioEngine, prefs: android.content.SharedP
         audioSensitivity = prefs.getFloat("luminous_audio_sensitivity", 1.0f)
         mood = prefs.getInt("luminous_mood", 0).coerceIn(0, 5)
     }
-    BackHandler(enabled = playing || showSettings || expandedDrift != null || expandedSound) {
-        if (playing) playing = false
+    BackHandler(enabled = playing || showSettings || expandedDrift != null || expandedSound || showSleepMode) {
+        if (showSleepMode) showSleepMode = false
+        else if (playing) playing = false
         else if (showSettings) showSettings = false
         else if (expandedDrift != null) expandedDrift = null
         else if (expandedSound) expandedSound = false
@@ -407,7 +412,24 @@ private fun StillwaterApp(audio: AsmrAudioEngine, prefs: android.content.SharedP
         onPrimary = Night, onBackground = Pearl, onSurface = Pearl
     )) {
         Box(Modifier.fillMaxSize().background(Night)) {
-            if (playing && selectedDrift == "crystal") {
+            if (showSleepMode) {
+                SleepModePanel(
+                    onClose = { showSleepMode = false },
+                    onStart = { durationMinutes, fadeSeconds ->
+                        sleepService?.startPlayback(durationMinutes, fadeSeconds)
+                    },
+                    onPause = {
+                        sleepService?.pausePlayback()
+                    },
+                    onResume = {
+                        sleepService?.resumeTimer()
+                    },
+                    onStop = {
+                        sleepService?.stopPlayback()
+                        showSleepMode = false
+                    }
+                )
+            } else if (playing && selectedDrift == "crystal") {
                 AndroidView(
                     modifier = Modifier.fillMaxSize(),
                     factory = { context -> CrystalSingingBowlView(context) }
@@ -547,6 +569,12 @@ private fun StillwaterApp(audio: AsmrAudioEngine, prefs: android.content.SharedP
                                 selectedDrift = "crystal"
                                 prefs.edit().putString("selected_drift", "crystal").apply()
                                 expandedDrift = if (expandedDrift == "crystal") null else "crystal"
+                            }
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            DriftModeChoice("SLEEP MODE", expandedDrift == "sleep", Gold, Modifier.fillMaxWidth()) {
+                                audio.playUiClick()
+                                showSleepMode = true
                             }
                         }
                     }

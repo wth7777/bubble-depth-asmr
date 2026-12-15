@@ -521,7 +521,7 @@ private class CrystalBowlInstrument : SleepAudioParticipant {
 
     override fun start() {
         if (running) return
-        StillwaterPlaybackService.instance?.registerParticipant(this)
+        StillwaterPlaybackService.instance?.registerParticipant("crystal-bowls", this)
         val minBytes = AudioTrack.getMinBufferSize(sampleRate, AudioFormat.CHANNEL_OUT_STEREO, AudioFormat.ENCODING_PCM_FLOAT).coerceAtLeast(4096)
         val audio = AudioTrack.Builder()
             .setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build())

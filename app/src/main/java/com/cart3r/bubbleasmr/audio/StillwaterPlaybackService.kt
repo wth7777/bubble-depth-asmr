@@ -16,6 +16,8 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import com.cart3r.bubbleasmr.R
 import com.cart3r.bubbleasmr.MainActivity
+import com.cart3r.bubbleasmr.audio.SleepAudioParticipant
+import com.cart3r.bubbleasmr.audio.SleepParticipantRegistry
 import kotlin.math.cos
 
 /**
@@ -55,6 +57,11 @@ class StillwaterPlaybackService : Service(), AudioManager.OnAudioFocusChangeList
     @Volatile var instance: StillwaterPlaybackService? = null
         private set
 
+    /** Registry callback: receives registrations from SleepParticipantRegistry. */
+    private val registryCallback = { id: String, participant: SleepAudioParticipant? ->
+        participant?.let { registerParticipant(id, it) } ?: unregisterParticipant(id)
+    }
+
     inner class LocalBinder : Binder() {
         fun getService(): StillwaterPlaybackService = this@StillwaterPlaybackService
     }
@@ -74,6 +81,12 @@ class StillwaterPlaybackService : Service(), AudioManager.OnAudioFocusChangeList
         )
 
         registerReceiver(noisyAudioReceiver, IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY))
+
+        // Bind to the process-wide participant registry and import any existing
+        // registrations (e.g. from audio engines created before this service started).
+        SleepParticipantRegistry.bind(registryCallback).forEach { (id, participant) ->
+            registerParticipant(id, participant)
+        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -97,6 +110,9 @@ class StillwaterPlaybackService : Service(), AudioManager.OnAudioFocusChangeList
         releaseWakeLock()
         audioSession.releaseAll()
         unregisterReceiver(noisyAudioReceiver)
+        // Unbind from the participant registry; do not unregister participants here,
+        // because they are owned by their owners and may outlive this service.
+        SleepParticipantRegistry.unbind(registryCallback)
         super.onDestroy()
     }
 
@@ -186,8 +202,24 @@ class StillwaterPlaybackService : Service(), AudioManager.OnAudioFocusChangeList
         return audioSession.register(participant)
     }
 
+    /** Keyed registration: idempotent by stable ID and object identity. */
+    fun registerParticipant(id: String, participant: SleepAudioParticipant): Boolean {
+        return audioSession.register(participant)
+            .also { registered ->
+                if (registered) {
+                    SleepParticipantRegistry.register(id, participant)
+                }
+            }
+    }
+
     fun unregisterParticipant(participant: SleepAudioParticipant) {
         audioSession.unregister(participant)
+    }
+
+    /** Keyed unregistration: idempotent by stable ID and object identity. */
+    fun unregisterParticipant(id: String, participant: SleepAudioParticipant?) {
+        audioSession.unregister(participant)
+        SleepParticipantRegistry.unregister(id, participant)
     }
 
     // ---- Audio focus ----

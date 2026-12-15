@@ -21,7 +21,7 @@ class LuminousAudioManager(
     @Volatile private var masterGain = 1.0f
 
     init {
-        StillwaterPlaybackService.instance?.registerParticipant(this)
+        StillwaterPlaybackService.instance?.registerParticipant("luminous-internal", this)
     }
 
     fun setInternalEnabled(trackId: String, enabled: Boolean) = internalPlayers.setEnabled(trackId, enabled)

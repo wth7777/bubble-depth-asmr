@@ -380,7 +380,7 @@ class AsmrAudioEngine(context: Context) : SleepAudioParticipant {
 
     override fun start() {
         if (running) return
-        StillwaterPlaybackService.instance?.registerParticipant(this)
+        StillwaterPlaybackService.instance?.registerParticipant("asmr-main", this)
         if (track != null) {
             // Resume existing track (pause recovery)
             running = true
