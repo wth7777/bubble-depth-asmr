@@ -237,7 +237,7 @@ class CrystalSingingBowlView(context: Context) : View(context) {
             intArrayOf(0x70FFB85C, 0x35F18A38, 0x12D66B28, 0x0007080B),
             floatArrayOf(0f, .28f, .62f, 1f), Shader.TileMode.CLAMP)
         candleFlameGlowPaint.shader = RadialGradient(candleX, candleY - r * .17f, r * .34f,
-            intArrayOf(0xA0FFD98A, 0x55FF9A42, 0x00FF762B), null, Shader.TileMode.CLAMP)
+            intArrayOf(0xA0FFD98A.toInt(), 0x55FF9A42.toInt(), 0x00FF762B.toInt()), null, Shader.TileMode.CLAMP)
         candleCupPaint.shader = LinearGradient(candleX - r * .14f, candleY, candleX + r * .14f, candleY + r * .14f,
             intArrayOf(0xFFE5D2AD.toInt(), 0xFF80694F.toInt(), 0xFFD6BD91.toInt()), null, Shader.TileMode.CLAMP)
         candleTopPaint.color = 0xFFFFE7B8.toInt()
