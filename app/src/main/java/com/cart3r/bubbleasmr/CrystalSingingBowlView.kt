@@ -48,7 +48,6 @@ class CrystalSingingBowlView(context: Context) : View(context) {
     private var bowlCx = 0f
     private var bowlCy = 0f
     private var bowlRx = 0f
-    private var bowlRy = 0f
     private var sliderLeft = 0f
     private var sliderRight = 0f
     private var sliderY = 0f
@@ -69,19 +68,11 @@ class CrystalSingingBowlView(context: Context) : View(context) {
     private val haloPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val candleGlowPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val candleFlameGlowPaint = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val candleCupPaint = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val candleTopPaint = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val candleRimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
-    private val candleFlamePaint = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val candleWickPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { strokeCap = Paint.Cap.ROUND }
     private val bodyPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val frontVeilPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val innerPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val wellPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val basePaint = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val rimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND }
-    private val fineRimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
-    private val highlightPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND }
-    private val facetPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND }
     private val sparklePaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = 0xFFF0EEE9.toInt(); textAlign = Paint.Align.CENTER
@@ -98,13 +89,6 @@ class CrystalSingingBowlView(context: Context) : View(context) {
     private val highlightPath = Path()
     private val innerOval = RectF()
     private val wellOval = RectF()
-    private val rimOval = RectF()
-    private val innerLipOval = RectF()
-    private val candleCupRect = RectF()
-    private val candleCupTop = RectF()
-    private val candleCupInner = RectF()
-    private val ringOvals = Array(3) { RectF() }
-    private val candleFlamePath = Path()
 
     init {
         contentDescription = "One quartz singing bowl at a time. Swipe left or right to change bowls. Tap to strike or trace the rim to sustain the tone."
@@ -118,9 +102,9 @@ class CrystalSingingBowlView(context: Context) : View(context) {
         val wf = w.toFloat()
         val hf = h.toFloat()
         bowlCx = wf * .5f
-        bowlCy = hf * .475f
-        bowlRx = min(wf * .365f, hf * .205f)
-        bowlRy = bowlRx * .275f
+        bowlCy = hf * .455f
+        // Match the reference: an upright quartz vessel, not a shallow dish.
+        bowlRx = min(wf * .315f, hf * .165f)
         sliderLeft = wf * .22f
         sliderRight = wf * .78f
         sliderY = hf * .835f
@@ -165,8 +149,6 @@ class CrystalSingingBowlView(context: Context) : View(context) {
         canvas.scale(scale, scale)
         canvas.translate(-bowlCx, -bowlCy)
         drawHeroBowl(canvas, spec, time, now)
-        drawCandleAtmosphere(canvas, time)
-        drawCandleInBowl(canvas, time)
         canvas.restore()
 
         // Swipe affordances and a seven-position index make the collection discoverable.
@@ -199,15 +181,6 @@ class CrystalSingingBowlView(context: Context) : View(context) {
         canvas.drawText("SWIPE TO CHANGE  ·  TAP TO CHIME  ·  TRACE THE RIM TO SING", w * .5f, h * .925f, subTextPaint)
         canvas.drawText("Lift to release · let the quartz resonance fade", w * .5f, h * .963f, subTextPaint)
 
-        if (rimTouch && bowlPointerId != -1) {
-            val rrX = bowlRx * 1.04f
-            val rrY = bowlRy * 1.12f
-            val x = bowlCx + cos(previousAngle).toFloat() * rrX
-            val y = bowlCy - bowlRx * .19f + sin(previousAngle).toFloat() * rrY
-            highlightPaint.color = 0xDDEFE8D9.toInt()
-            highlightPaint.strokeWidth = w * .008f
-            canvas.drawLine(x - 13f, y - 13f, x + 13f, y + 13f, highlightPaint)
-        }
         if (now - lastStrikeMs < 1000L || rimTouch || transition < 1f) postInvalidateOnAnimation()
     }
 
@@ -216,138 +189,120 @@ class CrystalSingingBowlView(context: Context) : View(context) {
         if (bowlRx <= 0f) return
         val spec = bowls[selected]
         val r = bowlRx
-        val top = bowlCy - r * .19f
-        val bottom = bowlCy + r * .88f
+        val top = bowlCy - r * .62f
+        val bottom = bowlCy + r * .92f
         haloPaint.shader = RadialGradient(bowlCx, bowlCy + r * .08f, r * 2.15f,
             intArrayOf((spec.color and 0x00FFFFFF) or 0x241A1008, (spec.color and 0x00FFFFFF) or 0x100B0805, 0x0007080B),
             floatArrayOf(0f, .48f, 1f), Shader.TileMode.CLAMP)
-        basePaint.shader = RadialGradient(bowlCx + r * .08f, bottom - r * .03f, r * 1.05f,
-            intArrayOf(0x66D99A4B, 0x2E9A602F, 0x0007080B), null, Shader.TileMode.CLAMP)
-        bodyPaint.shader = LinearGradient(bowlCx - r, bowlCy, bowlCx + r, bottom,
-            intArrayOf(0xDDF4EBDD.toInt(), (spec.color and 0x00FFFFFF) or 0x8A30271F.toInt(), 0xB9C9B8A8.toInt(), 0x8C786F68.toInt(), 0xE9F6E8CF.toInt()),
-            floatArrayOf(0f, .22f, .49f, .78f, 1f), Shader.TileMode.CLAMP)
-        innerPaint.shader = RadialGradient(bowlCx - r * .18f, top + r * .08f, r * 1.12f,
-            intArrayOf(0xE8F5E9D7.toInt(), 0xD5D9C9B7.toInt(), 0xB99B8979.toInt(), 0xD8E7D9C5.toInt()),
-            floatArrayOf(0f, .37f, .78f, 1f), Shader.TileMode.CLAMP)
-        wellPaint.shader = RadialGradient(bowlCx - r * .12f, top + r * .10f, r * .88f,
-            intArrayOf(0xB8F4E3C4.toInt(), 0x788D8172, 0x66736A61), null, Shader.TileMode.CLAMP)
+        basePaint.shader = RadialGradient(bowlCx, bottom - r * .02f, r * 1.05f,
+            intArrayOf(0x553A3028, 0x263A3028, 0x0007080B), null, Shader.TileMode.CLAMP)
+        // Frosted quartz: mostly neutral milky translucence, with only a restrained
+        // warm transmission where the hidden internal light reaches the walls.
+        bodyPaint.shader = LinearGradient(bowlCx - r, top, bowlCx + r, bottom,
+            intArrayOf(0xD9E8E5DE.toInt(), 0xB9D5D0C5.toInt(), 0xAFC8C3B8.toInt(), 0xC9E5E0D5.toInt()),
+            floatArrayOf(0f, .28f, .70f, 1f), Shader.TileMode.CLAMP)
+        innerPaint.shader = LinearGradient(bowlCx, top, bowlCx, top + r * .48f,
+            intArrayOf(0xE7D9D5CB.toInt(), 0xAFAFA69A.toInt(), 0x7A8A8178), null, Shader.TileMode.CLAMP)
+        wellPaint.shader = RadialGradient(bowlCx, top + r * .34f, r * .88f,
+            intArrayOf(0x5EF6C98F, 0x2CCB9860, 0x006D5540), null, Shader.TileMode.CLAMP)
 
-        // The tea light sits visibly inside the bowl, low in the inner well.
+        // The candle itself is deliberately occluded. Only its tiny warm source and
+        // the light transmitted through the frosted quartz should be perceived.
+        frontVeilPaint.shader = LinearGradient(bowlCx - r, top + r * .2f, bowlCx + r, bottom,
+            intArrayOf(0x18FFFFFF, 0x22F3E9D8, 0x35F1E7D7, 0x24FFFFFF),
+            floatArrayOf(0f, .35f, .68f, 1f), Shader.TileMode.CLAMP)
         val candleX = bowlCx
-        val candleY = top + r * .255f
-        candleGlowPaint.shader = RadialGradient(candleX, candleY, r * .88f,
-            intArrayOf(0x70FFB85C, 0x35F18A38, 0x12D66B28, 0x0007080B),
-            floatArrayOf(0f, .28f, .62f, 1f), Shader.TileMode.CLAMP)
-        candleFlameGlowPaint.shader = RadialGradient(candleX, candleY - r * .17f, r * .34f,
-            intArrayOf(0xA0FFD98A.toInt(), 0x55FF9A42.toInt(), 0x00FF762B.toInt()), null, Shader.TileMode.CLAMP)
-        candleCupPaint.shader = LinearGradient(candleX - r * .14f, candleY, candleX + r * .14f, candleY + r * .14f,
-            intArrayOf(0xFFE5D2AD.toInt(), 0xFF80694F.toInt(), 0xFFD6BD91.toInt()), null, Shader.TileMode.CLAMP)
-        candleTopPaint.color = 0xFFFFE7B8.toInt()
-        candleRimPaint.color = 0xD9E6C99C.toInt()
-        candleRimPaint.strokeWidth = r * .012f
-        candleFlamePaint.shader = LinearGradient(candleX, candleY - r * .34f, candleX, candleY - r * .02f,
-            intArrayOf(0xFFFFF4CF.toInt(), 0xFFFFC35E.toInt(), 0xFFE9782E.toInt()), null, Shader.TileMode.CLAMP)
-        candleWickPaint.color = 0xFF3D2A1D.toInt()
-        candleWickPaint.strokeWidth = r * .018f
+        val candleY = top + r * .78f
+        candleGlowPaint.shader = RadialGradient(candleX, candleY, r * .82f,
+            intArrayOf(0x35FFD08B, 0x24EBA968, 0x12D18A50, 0x0007080B),
+            floatArrayOf(0f, .26f, .62f, 1f), Shader.TileMode.CLAMP)
+        candleFlameGlowPaint.shader = RadialGradient(candleX, candleY - r * .035f, r * .22f,
+            intArrayOf(0x35FFE0A0, 0x18FFB95F, 0x00FF762B), null, Shader.TileMode.CLAMP)
     }
 
-    /** A warm flicker blooms from the tea light inside the quartz vessel. */
+    /**
+     * A concealed tea-light illusion: no visible cup, wick, or flame silhouette.
+     * Low-amplitude irregular flicker softly transmits through the frosted quartz.
+     */
     private fun drawCandleAtmosphere(canvas: Canvas, time: Float) {
         val r = bowlRx
-        val top = bowlCy - r * .19f
+        val top = bowlCy - r * .62f
         val x = bowlCx
-        val y = top + r * .255f
-        val flicker = .94f + .06f * sin(time * 7.1f) + .025f * sin(time * 13.7f + .8f)
-        candleGlowPaint.alpha = (155f * flicker).toInt().coerceIn(0, 255)
-        candleFlameGlowPaint.alpha = (205f * flicker).toInt().coerceIn(0, 255)
-        // Warm light blooms through the frosted quartz from inside the vessel.
+        val y = top + r * .78f
+        val flicker = (0.94f + 0.025f * sin(time * 4.1f) +
+            0.014f * sin(time * 9.7f + 1.2f) + 0.008f * sin(time * 15.3f + 0.4f)).coerceIn(0.89f, 1.0f)
+        candleGlowPaint.alpha = (255f * flicker).toInt().coerceIn(0, 255)
+        candleFlameGlowPaint.alpha = (255f * flicker).toInt().coerceIn(0, 255)
+        // Broad, low-opacity inner bounce; the source is below the visible opening.
         canvas.drawCircle(x, y, r * .78f, candleGlowPaint)
-        canvas.drawCircle(x, y - r * .08f, r * .30f, candleFlameGlowPaint)
-    }
-
-    /** Draw the small tea light above the inner well so it reads as being inside the bowl. */
-    private fun drawCandleInBowl(canvas: Canvas, time: Float) {
-        val r = bowlRx
-        val top = bowlCy - r * .19f
-        val x = bowlCx
-        val y = top + r * .255f
-        val flicker = .94f + .06f * sin(time * 7.1f) + .025f * sin(time * 13.7f + .8f)
-        candleFlameGlowPaint.alpha = (235f * flicker).toInt().coerceIn(0, 255)
-
-        // Compact warm-metal cup, translucent wax and a gently moving flame.
-        candleCupRect.set(x - r * .105f, y - r * .015f, x + r * .105f, y + r * .095f)
-        canvas.drawRoundRect(candleCupRect, r * .035f, r * .035f, candleCupPaint)
-        candleCupTop.set(x - r * .11f, y - r * .035f, x + r * .11f, y + r * .045f)
-        candleTopPaint.alpha = 245
-        canvas.drawOval(candleCupTop, candleTopPaint)
-        candleRimPaint.alpha = 225
-        canvas.drawOval(candleCupTop, candleRimPaint)
-        candleCupInner.set(x - r * .082f, y - r * .022f, x + r * .082f, y + r * .030f)
-        candleTopPaint.alpha = 255
-        canvas.drawOval(candleCupInner, candleTopPaint)
-
-        val flameHeight = r * (.135f + .010f * sin(time * 8.3f))
-        val flameWidth = r * (.042f + .004f * sin(time * 6.2f + .4f))
-        candleFlamePath.reset()
-        candleFlamePath.moveTo(x, y - r * .020f)
-        candleFlamePath.cubicTo(x - flameWidth * 1.08f, y - flameHeight * .42f,
-            x + flameWidth * .60f, y - flameHeight * .78f, x + flameWidth * .12f, y - flameHeight)
-        candleFlamePath.cubicTo(x + flameWidth * 1.15f, y - flameHeight * .67f,
-            x + flameWidth * .92f, y - flameHeight * .25f, x, y - r * .020f)
-        candleFlamePath.close()
-        canvas.drawPath(candleFlamePath, candleFlamePaint)
-        canvas.drawLine(x, y - r * .010f, x, y - r * .035f, candleWickPaint)
+        canvas.drawCircle(x, y - r * .025f, r * .20f, candleFlameGlowPaint)
     }
 
     private fun drawHeroBowl(canvas: Canvas, spec: BowlSpec, time: Float, now: Long) {
         val r = bowlRx
-        val top = bowlCy - r * .19f
-        val bottom = bowlCy + r * .88f
+        val top = bowlCy - r * .62f
+        val bottom = bowlCy + r * .92f
+        val left = bowlCx - r * .96f
+        val right = bowlCx + r * .96f
         val active = rimTouch
-        val pulse = if (active) .5f + .5f * sin(time * 5.4f) else (1f - ((now - lastStrikeMs).coerceAtLeast(0L) / 1000f)).coerceIn(0f, 1f)
+        val pulse = if (active) .5f + .5f * sin(time * 5.4f) else
+            (1f - ((now - lastStrikeMs).coerceAtLeast(0L) / 1000f)).coerceIn(0f, 1f)
 
-        // Soft contact shadow and a luminous quartz pedestal/base ring.
-        canvas.drawOval(bowlCx - r * 1.08f, bottom - r * .12f, bowlCx + r * 1.08f, bottom + r * .22f, basePaint)
+        // Soft contact shadow only; no pedestal ring or decorative contour.
+        canvas.drawOval(bowlCx - r * .84f, bottom - r * .04f,
+            bowlCx + r * .84f, bottom + r * .13f, basePaint)
 
+        // Reference-matched vessel: open cylindrical mouth, tall near-vertical walls,
+        // slight inward taper, and a broad rounded quartz heel.
         bowlPath.reset()
-        bowlPath.moveTo(bowlCx - r * .98f, top)
-        bowlPath.cubicTo(bowlCx - r * .93f, bowlCy + r * .34f, bowlCx - r * .67f, bottom, bowlCx, bottom)
-        bowlPath.cubicTo(bowlCx + r * .67f, bottom, bowlCx + r * .93f, bowlCy + r * .34f, bowlCx + r * .98f, top)
-        bowlPath.cubicTo(bowlCx + r * .70f, bowlCy - r * .02f, bowlCx + r * .36f, bowlCy + r * .06f, bowlCx, bowlCy + r * .06f)
-        bowlPath.cubicTo(bowlCx - r * .36f, bowlCy + r * .06f, bowlCx - r * .70f, bowlCy - r * .02f, bowlCx - r * .98f, top)
+        bowlPath.moveTo(left, top + r * .035f)
+        bowlPath.cubicTo(left - r * .015f, top + r * .42f,
+            bowlCx - r * .91f, bottom - r * .20f,
+            bowlCx - r * .70f, bottom - r * .055f)
+        bowlPath.cubicTo(bowlCx - r * .48f, bottom + r * .035f,
+            bowlCx + r * .48f, bottom + r * .035f,
+            bowlCx + r * .70f, bottom - r * .055f)
+        bowlPath.cubicTo(bowlCx + r * .91f, bottom - r * .20f,
+            right + r * .015f, top + r * .42f,
+            right, top + r * .035f)
         bowlPath.close()
         canvas.drawPath(bowlPath, bodyPaint)
 
-        // Inner well: layered optical depth, not a flat painted disk.
-        innerOval.set(bowlCx - r * .98f, top - r * .055f, bowlCx + r * .98f, top + r * .52f)
+        // Open interior: one soft ellipse, no concentric decorative rings.
+        innerOval.set(left, top - r * .025f, right, top + r * .36f)
         canvas.drawOval(innerOval, innerPaint)
-        wellOval.set(bowlCx - r * .77f, top + r * .045f, bowlCx + r * .77f, top + r * .40f)
+        wellOval.set(bowlCx - r * .78f, top + r * .055f,
+            bowlCx + r * .78f, top + r * .315f)
         canvas.drawOval(wellOval, wellPaint)
 
-        // Restrained front lip only. The far/top rim is intentionally left clean: no
-        // bright oval tracing the bowl's upper curve and no distracting side streaks.
-        rimOval.set(bowlCx - r, top - r * .055f, bowlCx + r, top + r * .53f)
-        rimPaint.color = 0xA8F5E8D5.toInt(); rimPaint.strokeWidth = r * .030f
-        canvas.drawArc(rimOval, 0f, 180f, false, rimPaint)
-        innerLipOval.set(rimOval); innerLipOval.inset(r * .075f, r * .055f)
-        fineRimPaint.color = 0x4DAA9B89.toInt(); fineRimPaint.strokeWidth = r * .009f
-        canvas.drawArc(innerLipOval, 8f, 164f, false, fineRimPaint)
+        // Internal candlelight is placed behind the translucent front wall and kept
+        // deliberately faint, so it reads as light inside the quartz, not an LED.
+        drawCandleAtmosphere(canvas, time)
 
-        // Fine internal rings shimmer gently when the bowl is excited.
-        for (i in 0..2) {
-            val inset = r * (.16f + i * .12f)
-            val ring = ringOvals[i]
-            ring.set(innerOval); ring.inset(inset, inset * .52f)
-            fineRimPaint.color = ((0x26 + (pulse * 0x25).toInt()) shl 24) or 0x00E9C58D
-            fineRimPaint.strokeWidth = r * .009f
-            canvas.drawOval(ring, fineRimPaint)
-        }
-        if (pulse > .04f) {
-            sparklePaint.color = ((pulse * 115f).toInt() shl 24) or (spec.color and 0x00FFFFFF)
-            val sx = bowlCx + sin(time * 1.8f) * r * .52f
-            val sy = top + r * (.18f + .06f * cos(time * 2.1f))
-            canvas.drawCircle(sx, sy, r * (.025f + pulse * .018f), sparklePaint)
-            canvas.drawCircle(bowlCx - r * .57f, top + r * .28f, r * .012f, sparklePaint)
+        // Soft front-wall transmission veil. It removes any hard source edge and lets
+        // the warm light emerge naturally through the frosted material.
+        highlightPath.reset()
+        highlightPath.moveTo(left + r * .025f, top + r * .20f)
+        highlightPath.cubicTo(left + r * .04f, top + r * .76f,
+            bowlCx - r * .88f, bottom - r * .17f,
+            bowlCx - r * .70f, bottom - r * .055f)
+        highlightPath.cubicTo(bowlCx - r * .40f, bottom + r * .025f,
+            bowlCx + r * .40f, bottom + r * .025f,
+            bowlCx + r * .70f, bottom - r * .055f)
+        highlightPath.cubicTo(bowlCx + r * .88f, bottom - r * .17f,
+            right - r * .04f, top + r * .76f,
+            right - r * .025f, top + r * .20f)
+        highlightPath.close()
+        canvas.drawPath(highlightPath, frontVeilPaint)
+
+        // The top opening gets only a delicate natural glass edge. No inner parallel
+        // line, no rim-following glow, and absolutely no side streaks.
+
+        if (pulse > .08f) {
+            sparklePaint.color = ((pulse * 35f).toInt() shl 24) or (spec.color and 0x00FFFFFF)
+            val sx = bowlCx + sin(time * 1.3f) * r * .43f
+            val sy = top + r * (.18f + .025f * cos(time * 1.7f))
+            canvas.drawCircle(sx, sy, r * (.009f + pulse * .006f), sparklePaint)
         }
     }
 
@@ -373,7 +328,7 @@ class CrystalSingingBowlView(context: Context) : View(context) {
                 if (isInsideBowl(x, y)) {
                     bowlPointerId = id
                     val dx = (x - bowlCx) / bowlRx
-                    val dy = (y - (bowlCy - bowlRx * .19f)) / (bowlRx * .275f)
+                    val dy = (y - (bowlCy - bowlRx * .62f)) / (bowlRx * .205f)
                     val ellipticalRadius = sqrt(dx * dx + dy * dy)
                     rimTouch = ellipticalRadius in .78f..1.23f
                     previousAngle = kotlin.math.atan2(dy.toDouble(), dx.toDouble())
@@ -446,7 +401,7 @@ class CrystalSingingBowlView(context: Context) : View(context) {
 
     private fun updateRim(x: Float, y: Float, eventTime: Long) {
         val dx = (x - bowlCx) / bowlRx
-        val dy = (y - (bowlCy - bowlRx * .19f)) / (bowlRx * .275f)
+        val dy = (y - (bowlCy - bowlRx * .62f)) / (bowlRx * .205f)
         val angle = kotlin.math.atan2(dy.toDouble(), dx.toDouble())
         var delta = angle - previousAngle
         while (delta > PI) delta -= 2.0 * PI
@@ -483,7 +438,7 @@ class CrystalSingingBowlView(context: Context) : View(context) {
 
     private fun isInsideBowl(x: Float, y: Float): Boolean {
         val dx = (x - bowlCx) / (bowlRx * 1.04f)
-        val dy = (y - (bowlCy + bowlRx * .29f)) / (bowlRx * .63f)
+        val dy = (y - (bowlCy + bowlRx * .12f)) / (bowlRx * .78f)
         return dx * dx + dy * dy <= 1.12f
     }
 
