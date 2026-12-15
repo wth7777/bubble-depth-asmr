@@ -448,6 +448,7 @@ private class FractalRenderer(
     private var activeFamilyId = sessionSeed.openingFamily
     private var program = 0
     private var startNs = 0L
+    @Volatile private var sceneTimeSeconds = 0f
     private var width = 1
     private var height = 1
     private val seeds = ArrayList<Seed>(12)
@@ -537,6 +538,7 @@ private class FractalRenderer(
             if (program == 0) return
         val nowNs = System.nanoTime()
         val t = (nowNs - startNs) / 1_000_000_000f
+        sceneTimeSeconds = t
         val realmCycle = kotlin.math.floor(t / 25.0f).toInt()
         if (realmCycle != lastFamilyCycle) {
             val requestedMood = mood.coerceIn(0, 5)
@@ -663,7 +665,10 @@ private class FractalRenderer(
             seeds.asReversed().take(10).forEachIndexed { i,s -> packed[i*4]=s.x; packed[i*4+1]=s.y; packed[i*4+2]=t-s.born; packed[i*4+3]=s.kind }
         }
         val creation = synchronized(seeds) {
-            seeds.lastOrNull { it.kind == 2f }
+            seeds.lastOrNull {
+                it.kind.toInt() == 2 &&
+                    (kotlin.math.floor(it.kind * 1000f + 0.5f).toInt() % 10) == 0
+            }
         }
 
         if (creation != null && t - creation.born < 30f) {
@@ -750,20 +755,34 @@ private class FractalRenderer(
                 sculptDragY = 0f
                 sculptHeld = true
                 sculptReleaseNs = 0L
-                // Controlled randomness: every touch has a chance to
-                // introduce a different kind of world event.
-                val choice = Random.nextFloat()
-
-                val eventKind = when {
-                    choice < 0.58f -> 2f  // Distinct miniature fractal bloom: most common touch surprise
-                    choice < 0.77f -> 4f  // Branching Tesla discharge
-                    choice < 0.94f -> 5f  // Drifting cosmic dust cloud
-                    choice < 0.98f -> 1f  // Particle bloom
-                    else -> 0f            // Gentle portal disturbance
+                // Tag every event with the realm that was active when the finger
+                // landed. The low decimal digit is reserved for realm identity:
+                // 0 = Fractal Exploration, 1 = Kaleidoscope Corridor, 2 = Neural Cosmos.
+                // This keeps touch events from being reinterpreted by a later scene.
+                val journeyTime = ((sceneTimeSeconds % 75f) + 75f) % 75f
+                val touchRealm = when {
+                    journeyTime >= 48f && journeyTime < 73f -> 2
+                    journeyTime >= 23f && journeyTime < 48f -> 1
+                    else -> 0
                 }
-
-                val touchFractalType = Random.nextInt(10)
-                val encodedTouchKind = eventKind + (touchFractalType + 1) * 0.01f
+                val eventKind = when (touchRealm) {
+                    1 -> 6f // Kaleidoscope facet/radial excitation; never a fractal.
+                    2 -> 7f // Neural node/branch activation; never a fractal.
+                    else -> {
+                        // Preserve the original ten-species fractal touch behavior.
+                        val choice = Random.nextFloat()
+                        when {
+                            choice < 0.58f -> 2f
+                            choice < 0.77f -> 4f
+                            choice < 0.94f -> 5f
+                            choice < 0.98f -> 1f
+                            else -> 0f
+                        }
+                    }
+                }
+                val touchVariant = Random.nextInt(10)
+                val encodedTouchKind = eventKind +
+                    (touchVariant + 1) * 0.01f + touchRealm * 0.001f
                 enqueueSeed(x, y, encodedTouchKind)
 
                 // Directional surprises remain, but happen less often
@@ -1381,38 +1400,6 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
                 return pow(max(c,vec3(0.0)),vec3(0.78))*1.18;
             }
 
-            // A deliberately visible touch-born mini-fractal for the two newer realms.
-            // It decodes the same ten touch species as the original renderer, but keeps
-            // the work to six fixed iterations per active touch for Pixel 8a headroom.
-            float realmTouchFractal(vec2 p,int type,float seed,float phase){
-                vec2 z=p*1.18;
-                vec2 c=vec2(0.19*sin(seed*19.0+phase),0.22*cos(seed*13.0-phase));
-                float trap=2.5;
-                float escaped=0.0;
-                for(int j=0;j<6;j++){
-                    if(type==0 || type==4 || type==5 || type==7) z=abs(z);
-                    else if(type==1 || type==6) z.y=-z.y;
-                    else if(type==2) z=vec2(z.y,z.x);
-                    else if(type==3) z=rot2(z,0.16+0.035*sin(phase+float(j)));
-                    else if(type==8) z=vec2(abs(z.x)-0.12,z.y);
-                    float x=z.x*z.x-z.y*z.y;
-                    float y=2.0*z.x*z.y;
-                    z=vec2(x,y)+c;
-                    float r2=dot(z,z);
-                    float radius=length(z);
-                    trap=min(trap,abs(radius-(0.48+0.12*sin(float(j)*0.9+phase))));
-                    trap=min(trap,abs(z.x*z.y)*0.72);
-                    if(r2>12.0){escaped=1.0;break;}
-                }
-                float orbitGlow=exp(-trap*7.2);
-                float radius=length(p);
-                float angle=atan(p.y,p.x);
-                float lobes=4.0+float(type%5);
-                float petal=exp(-abs(abs(sin(angle*lobes+sin(radius*7.0+phase)*0.75+phase))-radius*1.35)*10.5);
-                float contour=exp(-abs(sin(radius*(9.0+float(type))*0.72+phase*0.31))*13.0)*0.22;
-                return clamp(max(orbitGlow*(0.72+escaped*0.18),max(petal*0.46,contour)),0.0,1.0);
-            }
-
 """
         private const val FRAGMENT_PART_B = """            void main(){
                 float t=uTime;
@@ -1466,7 +1453,10 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
                 float sculptWave=sin(sculptRadius*24.0-uTime*2.1)*exp(-sculptRadius*3.2);
                 vec2 sculptOffset=uTouch.zw*0.24 + sculptTangent*0.58 +
                     sculptRadial*sculptWave*0.045;
-                lrScreenUv += sculptOffset*sculptFalloff*clamp(uTouchStrength,0.0,1.0);
+                // Coordinate sculpting belongs only to Fractal Exploration. The
+                // newer realms receive their own direct geometric/network controls.
+                float fractalSculptStrength=clamp(uTouchStrength,0.0,1.0)*fractalWeight;
+                lrScreenUv += sculptOffset*sculptFalloff*fractalSculptStrength;
 
                 // A deliberately bounded 2D exploration itinerary. It transforms only the screen-space plane;
                 // the composition contains no 3D geometry, depth buffer or perspective camera.
@@ -1614,6 +1604,8 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
                 for(int i=0;i<10;i++){
                     vec4 s=uSeeds[i];
                     if(s.z<0.0||s.z>15.0)continue;
+                    int touchRealm=int(mod(floor(s.w*1000.0+0.5),10.0));
+                    if(touchRealm!=0)continue;
                     float age=s.z;
                     float fade=1.0-smoothstep(10.0,15.0,age);
                     vec2 center=(vec2(s.x,1.0-s.y)-0.5)*aspect;
@@ -1742,9 +1734,11 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
                 float kRings=kFields.z;
                 float kCenter=exp(-kRadius*(1.5+kBass*0.4));
                 vec2 kTouchCenter=vec2((uTouch.x-0.5)*aspect.x,0.5-uTouch.y);
-                float kTouch=exp(-dot(lrScreenUv-kTouchCenter,lrScreenUv-kTouchCenter)*13.0)*
+                vec2 kLiveTouchDelta=kaleidoCamera-kTouchCenter;
+                float kTouch=exp(-dot(kLiveTouchDelta,kLiveTouchDelta)*13.0)*
                     clamp(uTouchStrength,0.0,1.0);
-                float kTouchRipple=exp(-abs(kRadius-(0.22+fract(t*0.24)*0.55))*25.0)*kTouch;
+                float kTouchRipple=exp(-abs(length(kLiveTouchDelta)-(0.035+fract(t*0.24)*0.55))*25.0)*kTouch;
+                float kTouchFacets=exp(-abs(sin(atan(kLiveTouchDelta.y,kLiveTouchDelta.x)*kSectors*0.5+phase))*19.0)*kTouch;
                 float tropicalMix=0.48+0.30*sin(t*0.025+phase);
                 vec3 kColorA=mix(palette(kFold*1.8+kDepth*0.55+phase*0.07,float(species)+1.0,float(family)+2.0),
                     tropicalPrism(kFold*1.8+kDepth*0.55+phase*0.07+float(kFamily)*0.13),tropicalMix);
@@ -1752,32 +1746,35 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
                     tropicalPrism(kRadius*1.3+phase+t*0.025+float(kFamily)*0.19+0.31),tropicalMix*0.82);
                 vec3 kaleidoColor=vec3(0.002,0.004,0.014);
                 kaleidoColor+=kColorA*(kLines*(0.25+kTreble*0.42)+kEdges*(0.11+kAir*0.18));
-                kaleidoColor+=kColorB*(kRings*(0.16+kMid*0.22)+kTouchRipple*0.18);
+                kaleidoColor+=kColorB*(kRings*(0.16+kMid*0.22)+kTouchRipple*0.28+kTouchFacets*0.20);
                 kaleidoColor+=kColorA*kCenter*(0.08+kBass*0.12);
                 kaleidoColor*=1.0+kBass*0.07;
 
-                // The two newest taps create independent, clearly visible fractal blooms
-                // in both new realms. The 12-second lifetime bridges realm transitions.
-                vec3 realmTouchColor=vec3(0.0);
-                if(kaleidoWeight+neuralWeight>0.001){
+                // Kaleidoscope touches are expressed in the folded radial coordinate
+                // system: expanding mirrored rings and facet spokes, not fractal blooms.
+                vec3 kaleidoTouchColor=vec3(0.0);
+                if(kaleidoWeight>0.001){
                     for(int ti=0;ti<2;ti++){
                         vec4 touchSeed=uSeeds[ti];
-                        if(touchSeed.z>=0.0 && touchSeed.z<12.0){
+                        int touchRealm=int(mod(floor(touchSeed.w*1000.0+0.5),10.0));
+                        if(touchRealm==1 && touchSeed.z>=0.0 && touchSeed.z<6.5){
                             vec2 touchCenter=(vec2(touchSeed.x,1.0-touchSeed.y)-0.5)*aspect;
-                            vec2 touchDelta=lrScreenUv-touchCenter;
+                            vec2 touchDelta=kaleidoCamera-touchCenter;
                             float touchAge=touchSeed.z;
-                            float touchFade=1.0-smoothstep(8.5,12.0,touchAge);
-                            int touchType=clamp(int(mod(floor(touchSeed.w*100.0+0.5),10.0))-1,0,9);
-                            float touchField=realmTouchFractal(touchDelta*5.2,touchType,touchSeed.w,phase+touchAge*0.18);
-                            float touchRadius=length(touchDelta);
-                            float touchHalo=exp(-abs(touchRadius-(0.10+touchAge*0.045))*22.0);
-                            float touchCore=exp(-dot(touchDelta,touchDelta)*34.0);
-                            vec3 touchHue=tropicalPrism(phase+touchSeed.w*0.31+touchAge*0.08+float(touchType)*0.071);
-                            realmTouchColor+=touchHue*(touchField*0.72+touchHalo*0.20+touchCore*0.12)*touchFade;
+                            float fade=1.0-smoothstep(4.7,6.5,touchAge);
+                            float radius=length(touchDelta);
+                            float angle=atan(touchDelta.y,touchDelta.x);
+                            float expandingRadius=0.035+touchAge*0.19;
+                            float ripple=exp(-abs(radius-expandingRadius)*38.0);
+                            float innerRipple=exp(-abs(radius-(expandingRadius*0.58))*27.0);
+                            float facets=exp(-abs(sin(angle*kSectors*0.5+phase*0.18+touchSeed.w*8.0))*20.0);
+                            float local=exp(-dot(touchDelta,touchDelta)*5.5);
+                            vec3 hue=tropicalPrism(angle*0.31+phase+touchAge*0.12+touchSeed.w*0.2);
+                            kaleidoTouchColor+=hue*(ripple*0.66+innerRipple*0.24+facets*local*0.30)*fade;
                         }
                     }
                 }
-                kaleidoColor+=realmTouchColor*(1.02+0.28*kLines);
+                kaleidoColor+=kaleidoTouchColor*(0.78+0.24*kLines+0.12*kEdges);
 
                 // Realm 3: a small fixed network of projected nodes and filaments.
                 // The eight-edge loop is deliberately bounded and reuses the live camera.
@@ -1819,10 +1816,50 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
                     networkEnergy+=line*travelling;
                 }
                 }
+                // Neural touches select nearby nodes and energize their connecting
+                // filaments. The fixed 2x8 loops are bounded and reuse the existing
+                // topology; no particles, dynamic arrays, or fractal field are added.
                 vec2 neuralTouch=vec2((uTouch.x-0.5)*aspect.x,0.5-uTouch.y);
-                float neuralTouchGlow=exp(-dot(lrScreenUv-neuralTouch,lrScreenUv-neuralTouch)*18.0)*
-                    clamp(uTouchStrength,0.0,1.0);
-                float neuralTouchWave=exp(-abs(length(lrScreenUv-neuralTouch)-fract(t*0.28)*0.65)*24.0)*neuralTouchGlow;
+                float neuralLiveStrength=clamp(uTouchStrength,0.0,1.0);
+                float touchActivatedNodes=0.0;
+                float touchActivatedBranches=0.0;
+                float neuralTouchPulse=0.0;
+                if(neuralWeight>0.001){
+                    for(int ti=0;ti<2;ti++){
+                        vec4 touchSeed=uSeeds[ti];
+                        int touchRealm=int(mod(floor(touchSeed.w*1000.0+0.5),10.0));
+                        if(touchRealm==2 && touchSeed.z>=0.0 && touchSeed.z<7.0){
+                            vec2 touchCenter=(vec2(touchSeed.x,1.0-touchSeed.y)-0.5)*aspect;
+                            float age=touchSeed.z;
+                            float fade=1.0-smoothstep(5.0,7.0,age);
+                            float distanceFromTouch=length(neuralUv-touchCenter);
+                            float waveRadius=0.035+age*0.17;
+                            neuralTouchPulse+=exp(-abs(distanceFromTouch-waveRadius)*34.0)*fade;
+                            for(int ni=0;ni<8;ni++){
+                                if(float(ni)>=(uThermalLevel>=3.0?4.0:(uThermalLevel>=2.0?6.0:8.0))) break;
+                                vec2 na=neuralNode(ni,nFamily,t,nBass)+vec2(uCamera.x*0.07,uCamera.y*0.055);
+                                vec2 nb=neuralNode((ni+1)%8,nFamily,t,nBass)+vec2(uCamera.x*0.07,uCamera.y*0.055);
+                                float nearA=exp(-length(na-touchCenter)*8.5)*fade;
+                                float nearB=exp(-length(nb-touchCenter)*8.5)*fade;
+                                float activation=max(nearA,nearB);
+                                float nodeA=exp(-dot(neuralUv-na,neuralUv-na)*(105.0+nBass*24.0));
+                                float nodeB=exp(-dot(neuralUv-nb,neuralUv-nb)*(105.0+nBass*24.0));
+                                float branchDistance=segmentDistance(neuralUv,na,nb);
+                                float branch=exp(-branchDistance*(92.0+nGlow*18.0));
+                                float liveA=exp(-length(na-neuralTouch)*8.5)*neuralLiveStrength;
+                                float liveB=exp(-length(nb-neuralTouch)*8.5)*neuralLiveStrength;
+                                touchActivatedNodes+=(nodeA*nearA+nodeB*nearB)*1.35+
+                                    (nodeA*liveA+nodeB*liveB)*1.10;
+                                touchActivatedBranches+=branch*(activation*0.95+max(liveA,liveB)*0.78);
+                            }
+                        }
+                    }
+                }
+                networkNodes+=touchActivatedNodes;
+                networkLines+=touchActivatedBranches;
+                vec2 neuralLiveDelta=neuralUv-neuralTouch;
+                float neuralTouchGlow=exp(-dot(neuralLiveDelta,neuralLiveDelta)*18.0)*neuralLiveStrength;
+                float neuralTouchWave=exp(-abs(length(neuralLiveDelta)-fract(t*0.28)*0.65)*24.0)*neuralTouchGlow;
                 float neuralTropical=0.34+0.26*sin(t*0.021+phase+float(nFamily));
                 vec3 neuralA=mix(palette(phase*0.13+networkEnergy*0.18,float(species)+2.0,float(family)+3.0),
                     tropicalPrism(phase*0.13+networkEnergy*0.18+float(nFamily)*0.17),neuralTropical);
@@ -1832,7 +1869,8 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
                 neuralColor+=neuralA*(networkLines*(0.36+nBranch*0.34)+networkNodes*(0.10+nBass*0.12));
                 neuralColor+=neuralB*(networkEnergy*(0.10+nFlow*0.20)+networkNodes*(0.08+nSpark*0.20));
                 neuralColor+=vec3(0.42,0.76,1.0)*(neuralTouchGlow*0.16+neuralTouchWave*0.20);
-                neuralColor+=realmTouchColor*(1.04+0.22*networkNodes);
+                neuralColor+=neuralB*(neuralTouchPulse*0.34+touchActivatedNodes*0.16);
+                neuralColor+=neuralA*touchActivatedBranches*0.22;
                 neuralColor*=1.0+nBass*0.06;
 
                 // Crossfade the complete environments, not their cameras. This keeps
