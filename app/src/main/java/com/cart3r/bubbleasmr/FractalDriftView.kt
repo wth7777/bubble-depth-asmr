@@ -1312,9 +1312,13 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
                 return vec2(iteration/14.0,trap);
             }
 
-            // Eight genuinely different kaleidoscope families. Each returns
-            // independent line, facet and ring energy using fixed-cost 2D fields.
+            // Sixteen distinct kaleidoscope families. Every family uses a different
+            // geometric construction; the three deterministic visit variants alter
+            // its proportions without changing the 25-second realm cadence.
             vec3 kaleidoFamilyFields(vec2 p,int style,float t,float bass,float mid,float treble,float air){
+                float variation=mod(floor(t/75.0)+floor(uWorldSeed*31.0),3.0);
+                p=rot2(p,variation*0.17);
+                p*=1.0+variation*0.055;
                 float r=max(length(p),0.0001);
                 float a=atan(p.y,p.x);
                 float line=0.0,facet=0.0,ring=0.0;
@@ -1350,18 +1354,70 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
                     line=exp(-abs(sin(spiral))*23.0);
                     facet=exp(-abs(sin(spiral*0.5+r*5.0))*17.0);
                     ring=exp(-abs(sin(log(r+0.14)*10.0+a*2.0))*19.0);
-                }else{ // infinity corridor / lemniscate
+                }else if(style==7){ // infinity corridor / lemniscate
                     float lem=abs(p.x*p.x-p.y*p.y)-0.24;
                     line=exp(-abs(lem)*20.0);
                     facet=exp(-abs(sin((p.x+p.y)*8.0)*sin((p.x-p.y)*8.0))*22.0);
                     ring=exp(-abs(sin((p.x*p.x+p.y*p.y)*13.0-t*0.12))*18.0);
+                }else if(style==8){ // hyperbolic Poincare disk: tiles compress toward the rim
+                    float h=log(1.0+r*2.4+0.35*r*r);
+                    float disk=1.0/(1.0+0.32*r*r);
+                    line=exp(-abs(sin(a*9.0+h*7.0+variation*0.4))*25.0)*disk;
+                    facet=exp(-abs(sin(a*18.0+h*3.5))*21.0)*disk;
+                    ring=exp(-abs(sin(h*13.0-t*0.10))*19.0);
+                }else if(style==9){ // Girih star architecture / interlocking polygons
+                    float g1=sin(p.x*5.2+sin(p.y*3.0)*0.7);
+                    float g2=sin(p.y*5.2+sin(p.x*3.0)*0.7);
+                    float star=abs(g1*g2-sin((p.x+p.y)*3.7));
+                    line=exp(-abs(star-0.06)*28.0);
+                    facet=exp(-abs(sin((p.x+p.y)*4.0)*sin((p.x-p.y)*4.0))*24.0);
+                    ring=exp(-abs(sin((abs(p.x)+abs(p.y))*5.0+t*0.06))*17.0);
+                }else if(style==10){ // prismatic cellular glass / irregular polygon mosaic
+                    float cx=abs(fract(p.x*3.2+0.5)-0.5);
+                    float cy=abs(fract(p.y*3.2+0.5)-0.5);
+                    float cell=abs(max(cx,cy*0.92)-0.22-0.035*sin((p.x+p.y)*5.0+t*0.08));
+                    line=exp(-cell*34.0);
+                    facet=exp(-abs(sin((p.x*3.2+p.y*3.2)*2.0))*18.0);
+                    ring=exp(-abs(sin((cx+cy)*18.0-r*2.0))*18.0);
+                }else if(style==11){ // Moire interference fields
+                    float m1=sin(p.x*13.0+t*0.12)+sin(p.y*12.0-t*0.08);
+                    float m2=sin((p.x+p.y)*10.5+1.1)+sin((p.x-p.y)*10.0-0.8);
+                    line=exp(-abs(sin(m1*1.7+m2*0.8))*25.0);
+                    facet=exp(-abs(sin(m1-m2+variation*0.4))*20.0);
+                    ring=exp(-abs(sin((m1+m2)*0.65+r*3.0))*17.0);
+                }else if(style==12){ // guilloche / interwoven Lissajous curves
+                    float qx=sin(p.x*4.0+t*0.07+sin(p.y*2.0)*0.8);
+                    float qy=sin(p.y*4.0-t*0.06+sin(p.x*2.0)*0.8);
+                    line=exp(-abs(qx-qy)*25.0);
+                    facet=exp(-abs(sin(a*5.0+qx*4.0+qy*3.0))*22.0);
+                    ring=exp(-abs(sin(r*9.0+sin(a*3.0)*2.0+t*0.08))*18.0);
+                }else if(style==13){ // impossible geometry / warped perspective grid
+                    float wx=p.x+0.22*sin(p.y*3.0+t*0.06);
+                    float wy=p.y+0.22*sin(p.x*3.0-t*0.05);
+                    float gx=abs(fract(wx*3.0+0.5)-0.5);
+                    float gy=abs(fract(wy*3.0+0.5)-0.5);
+                    line=exp(-min(gx,gy)*38.0);
+                    facet=exp(-abs(sin(wx*4.0)*sin(wy*4.0))*24.0);
+                    ring=exp(-abs(sin((wx*wx-wy*wy)*9.0-t*0.08))*18.0);
+                }else if(style==14){ // six and twelve-fold crystal bloom
+                    float sector=abs(mod(a+PI/6.0,PI/3.0)-PI/6.0);
+                    float branch=abs(sin(sector*18.0+r*7.0+sin(r*4.0)*1.4));
+                    line=exp(-branch*25.0);
+                    facet=exp(-abs(sin(sector*36.0-r*9.0))*22.0);
+                    ring=exp(-abs(sin(r*10.0+cos(a*6.0)*1.8-t*0.09))*19.0);
+                }else{ // infinite ribbon weave / over-under bands
+                    float wa=sin(p.x*3.8+sin(p.y*2.4+t*0.07)*1.7);
+                    float wb=sin(p.y*3.8+sin(p.x*2.4-t*0.06)*1.7);
+                    line=exp(-abs(wa)*24.0);
+                    facet=exp(-abs(wb)*22.0);
+                    ring=exp(-abs(sin((wa+wb)*4.0+r*2.0))*18.0);
                 }
                 float detailScale=uThermalLevel>=3.0?0.72:(uThermalLevel>=2.0?0.88:1.0);
                 return clamp(vec3(line,facet,ring)*vec3(1.0,detailScale,detailScale),0.0,1.5);
             }
 
-            // Eight bounded neural-network topologies. The same eight-edge budget
-            // is reused; only the deterministic node layout changes per family.
+            // Sixteen bounded neural topologies. The existing fixed eight-edge
+            // budget is retained; each style now has a distinct spatial grammar.
             vec2 neuralNode(int index,int style,float t,float bass){
                 float i=float(index);
                 float a=i*2.399963+t*0.028;
@@ -1387,9 +1443,43 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
                     p=vec2(cos(a),sin(a))*(0.28+0.08*mod(i,2.0))+vec2(sin(cluster*3.0),cos(cluster*2.0))*0.12;
                 }else if(style==6){ // flowing neural river
                     p=vec2(-0.78+i*0.22,0.42*sin(i*0.95+t*0.08)+0.12*cos(i*2.1-t*0.05));
-                }else{ // crystalline lattice
+                }else if(style==7){ // crystalline lattice
                     p=vec2((mod(i,4.0)-1.5)*0.34,(floor(i/4.0)-0.5)*0.68);
                     p=rot2(p,0.18*sin(t*0.06+i*0.2));
+                }else if(style==8){ // mycelium: uneven branching spokes
+                    float arm=floor(i*0.5);
+                    a=arm*1.5707963+(mod(i,2.0)-0.5)*0.92+0.16*sin(t*0.07+arm);
+                    p=vec2(cos(a),sin(a))*(0.16+0.18*mod(i,2.0)+0.045*sin(t*0.09+i));
+                }else if(style==9){ // vascular hierarchy: paired trunks and capillaries
+                    float side=mod(i,2.0)*2.0-1.0;
+                    float level=floor(i*0.5);
+                    p=vec2(side*(0.16+level*0.17),-0.58+level*0.34);
+                    p.x+=0.08*sin(t*0.05+level*1.7);
+                }else if(style==10){ // Physarum: organic loop with changing tendrils
+                    a=i*0.785398+t*0.035+0.22*sin(i*1.7+t*0.06);
+                    r=0.43+0.16*sin(i*2.1+t*0.07)+0.06*bass;
+                    p=vec2(cos(a),sin(a))*r;
+                }else if(style==11){ // swarm stream: flowing paired lanes
+                    float lane=mod(i,2.0)*2.0-1.0;
+                    p=vec2(-0.78+floor(i*0.5)*0.42, lane*0.22+0.12*sin(i*1.3+t*0.12));
+                    p=rot2(p,0.12*sin(t*0.08+floor(i*0.5)));
+                }else if(style==12){ // cosmic chord web: circular nodes with varied radii
+                    a=i*0.785398+t*0.018;
+                    r=0.40+0.13*sin(i*2.0+t*0.04);
+                    p=vec2(cos(a),sin(a))*r;
+                }else if(style==13){ // layered neural cortex: alternating depth rings
+                    a=i*0.785398+t*0.022;
+                    r=0.25+0.29*mod(i,2.0)+0.035*sin(t*0.08+i);
+                    p=vec2(cos(a),sin(a))*r;
+                }else if(style==14){ // dendritic forest: multiple offset tree crowns
+                    float crown=floor(i*0.25);
+                    float twig=mod(i,4.0);
+                    a=crown*1.5707963+(twig-1.5)*0.24+t*0.02;
+                    p=vec2(cos(a),sin(a))*(0.24+0.12*twig)+vec2(cos(crown*1.5707963),sin(crown*1.5707963))*0.16;
+                }else{ // synaptic wavefront: spiral activation front
+                    a=i*2.399963+t*0.045;
+                    r=0.16+i*0.075+0.07*sin(t*0.09+i*1.4);
+                    p=vec2(cos(a),sin(a))*r;
                 }
                 return p+vec2(0.035*sin(i*1.7+t*0.05),0.035*cos(i*1.3+t*0.045));
             }
@@ -1694,7 +1784,7 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
                 }
 
                 }
-                // LUMINOUS THREE-REALM JOURNEY V2 — 8 kaleidoscope families + 8 neural topologies.
+                // LUMINOUS THREE-REALM JOURNEY V3 — 16 kaleidoscope families + 16 neural topologies.
                 // Existing 24-band spectrum and single camera are retained. Thermal status
                 // reduces frame cadence and neural edge count before reducing visual brightness.
                 // Each scene is a bounded 2D procedural environment with camera-space depth cues;
@@ -1723,8 +1813,8 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
                 // The previous version began morphing to another family during the
                 // outgoing fade, making a new design visible before the camera arrived.
                 int kVisitCycle=int(floor((t+54.0)/75.0));
-                int kSeedOffset=int(mod(floor(uWorldSeed*997.0),8.0));
-                int kFamily=(kVisitCycle+2+kSeedOffset)%8;
+                int kSeedOffset=int(mod(floor(uWorldSeed*997.0),16.0));
+                int kFamily=(kVisitCycle+2+kSeedOffset)%16;
                 vec3 kFields=vec3(0.0);
                 if(kaleidoWeight>0.001){
                     kFields=kaleidoFamilyFields(kaleidoCamera,kFamily,t,kBass,kMid,kTreble,kAir);
@@ -1788,8 +1878,8 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
                 // into Neural Cosmos (journeyTime 46s), then remains stable until
                 // the next Neural Cosmos visit.
                 int nVisitCycle=int(floor((t+29.0)/75.0));
-                int nSeedOffset=int(mod(floor(uWorldSeed*997.0),8.0));
-                int nFamily=(nVisitCycle+1+nSeedOffset)%8;
+                int nSeedOffset=int(mod(floor(uWorldSeed*997.0),16.0));
+                int nFamily=(nVisitCycle+1+nSeedOffset)%16;
                 vec2 neuralUv=rot2(plane*0.72,cameraYaw*0.18);
                 neuralUv+=vec2(uCamera.x*0.12,uCamera.y*0.08);
                 neuralUv.x+=sin(t*0.12+neuralUv.y*1.7)*0.035;
