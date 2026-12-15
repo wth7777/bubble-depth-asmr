@@ -10,11 +10,13 @@ import android.media.AudioManager
 import android.os.Binder
 import android.os.IBinder
 import android.os.PowerManager
+import android.os.SystemClock
 import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import com.cart3r.bubbleasmr.R
 import com.cart3r.bubbleasmr.MainActivity
+import kotlin.math.cos
 
 /**
  * Foreground service that owns all Stillwater audio playback during Sleep Mode.

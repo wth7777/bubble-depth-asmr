@@ -519,7 +519,7 @@ private class CrystalBowlInstrument : SleepAudioParticipant {
     override val participantName: String = "CrystalSingingBowlView"
     @Volatile private var masterGain = 1.0f
 
-    fun start() {
+    override fun start() {
         if (running) return
         StillwaterPlaybackService.instance?.registerParticipant(this)
         val minBytes = AudioTrack.getMinBufferSize(sampleRate, AudioFormat.CHANNEL_OUT_STEREO, AudioFormat.ENCODING_PCM_FLOAT).coerceAtLeast(4096)

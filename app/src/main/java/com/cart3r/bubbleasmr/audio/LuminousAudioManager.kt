@@ -88,7 +88,7 @@ class LuminousAudioManager(
     /** 24-band musical feature frame. sensitivity is normalized 0..1. */
     fun snapshotSpectrumForRenderer(): LuminousSpectrumFrame = spectrumBus.snapshot(sensitivity)
 
-    @Synchronized fun release() {
+    @Synchronized override fun release() {
         stopExternal()
         internalPlayers.release()
         pcmAnalyzers.clear()
@@ -107,10 +107,8 @@ class LuminousAudioManager(
 
     override fun setMasterGain(gain: Float) {
         masterGain = gain.coerceIn(0f, 1f)
-        internalPlayers.tracks.values.forEach { track ->
-            track.player.volume = masterGain
-        }
+        internalPlayers.setAllVolume(masterGain)
     }
 
-    override fun isActive(): Boolean = internalPlayers.tracks.values.any { it.player.playWhenReady }
+    override fun isActive(): Boolean = internalPlayers.isAnyPlaying()
 }

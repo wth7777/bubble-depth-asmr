@@ -23,4 +23,10 @@ class LuminousInternalAudioPlayers(
     }
 
     fun release() { tracks.values.forEach { it.release() } }
+
+    fun setAllVolume(gain: Float) {
+        tracks.values.forEach { it.player.volume = gain }
+    }
+
+    fun isAnyPlaying(): Boolean = tracks.values.any { it.player.playWhenReady }
 }
