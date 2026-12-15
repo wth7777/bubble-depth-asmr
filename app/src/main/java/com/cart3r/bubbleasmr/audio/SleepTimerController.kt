@@ -23,7 +23,7 @@ class SleepTimerController {
     @Volatile private var fadeDurationMinutes = 0L
     @Volatile private var timerDurationMinutes = 0L
 
-    private val listeners: MutableList<() -> Unit> = mutableListOf()
+    private val listeners: MutableList<() -> Unit> = mutableListOf<() -> Unit>()
 
     fun addListener(listener: () -> Unit) {
         listeners.add(listener)

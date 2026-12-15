@@ -185,7 +185,8 @@ class StillwaterPlaybackService : Service(), AudioManager.OnAudioFocusChangeList
             AudioManager.AUDIOFOCUS_LOSS, AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> {
                 pausePlayback()
             }
-            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DOZE -> {
+            // AUDIOFOCUS_LOSS_TRANSIENT_CAN_DOZE (API 28+) - treat as transient loss
+            2 -> {
                 if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) {
                     pausePlayback()
                 }
@@ -320,7 +321,7 @@ class StillwaterAudioSessionImpl(private val context: Context) : StillwaterAudio
     }
 
     override fun resumeAll() {
-        participants.filter { it.isActive() }.forEach { it.resume() }
+        participants.filter { it.isActive() }.forEach { it.start() }
     }
 
     override fun releaseAll() {
