@@ -93,6 +93,7 @@ class MainActivity : ComponentActivity() {
         hideSystemUi()
         migrateLegacyAmbiencePreferences()
         migrateLegacyHealingPreferences()
+        migrateRestored432Preference()
         audio = AsmrAudioEngine(this)
         audio.ambientVolume = prefs.getFloat("ambient", 0.58f)
         audio.hissVolume = prefs.getFloat("air", 0.20f)
@@ -158,6 +159,21 @@ class MainActivity : ComponentActivity() {
         }
 
         edit.putBoolean("healing_frequencies_migrated_v12419", true).apply()
+    }
+
+    /** Restore the retired 432 Hz channel without disturbing any of the 13 current channels.
+     *  It is appended as index 13 so existing saved index-to-frequency mappings remain stable. */
+    private fun migrateRestored432Preference() {
+        if (prefs.contains("healing_frequency_volume_432") || prefs.contains("healing_frequency_enabled_432")) return
+        val edit = prefs.edit()
+        if (prefs.contains("healing_volume_2")) {
+            edit.putFloat("healing_frequency_volume_432", prefs.getFloat("healing_volume_2", 0.72f))
+            edit.putBoolean("healing_frequency_enabled_432", (prefs.getInt("sound_mask", 0) and (1 shl 2)) != 0)
+        } else {
+            edit.putFloat("healing_frequency_volume_432", 0.72f)
+            edit.putBoolean("healing_frequency_enabled_432", false)
+        }
+        edit.apply()
     }
 
     private val recordAudioPermissionLauncher = registerForActivityResult(
@@ -301,16 +317,17 @@ private fun StillwaterApp(audio: AsmrAudioEngine, prefs: android.content.SharedP
     var audioSensitivity by remember { mutableStateOf(prefs.getFloat("luminous_audio_sensitivity", 1.0f)) }
     var mood by remember { mutableStateOf(prefs.getInt("luminous_mood", 0).coerceIn(0, 5)) }
     var reactToOtherApps by remember { mutableStateOf(false) }
-    val healingFreqs = listOf(174, 285, 396, 417, 528, 639, 741, 852, 963, 1074, 1152, 1174, 2172)
-    val healingVolumes = remember { mutableStateListOf(*(0..12).map { i -> prefs.getFloat("healing_frequency_volume_${healingFreqs[i]}", 0.72f) }.toTypedArray()) }
+    // Keep the original 13 indices unchanged; restored 432 Hz is the independent 14th pad.
+    val healingFreqs = listOf(174, 285, 396, 417, 528, 639, 741, 852, 963, 1074, 1152, 1174, 2172, 432)
+    val healingVolumes = remember { mutableStateListOf(*(healingFreqs.indices.map { i -> prefs.getFloat("healing_frequency_volume_${healingFreqs[i]}", 0.72f) }.toTypedArray()) )}
     var healingEnabledMask by remember {
         var mask = 0
-        for (i in 0..12) {
+        for (i in healingFreqs.indices) {
             if (prefs.getBoolean("healing_frequency_enabled_${healingFreqs[i]}", false)) {
                 mask = mask or (1 shl i)
             }
         }
-        mutableStateOf(mask and 0x1FFF)
+        mutableStateOf(mask and 0x3FFF)
     }
     val oggVolumes = remember { mutableStateListOf(*(0..6).map { prefs.getFloat("atmosphere_volume_$it", 0.72f) }.toTypedArray()) }
     val oggEnabled = remember { mutableStateListOf(*(0..6).map { prefs.getBoolean("atmosphere_enabled_$it", false) }.toTypedArray()) }
@@ -322,7 +339,7 @@ private fun StillwaterApp(audio: AsmrAudioEngine, prefs: android.content.SharedP
         prefs.edit().putBoolean("sand_bioluminescent_night", false).apply()
         bioluminescentNightEnabled = false
         healingVolumes.forEachIndexed { index, level -> audio.setHealingVolume(index, level) }
-        for (index in 0..12) {
+        for (index in healingFreqs.indices) {
             val enabled = (healingEnabledMask and (1 shl index)) != 0
             audio.setHealingEnabled(index, enabled)
             prefs.edit().putBoolean("healing_frequency_enabled_${healingFreqs[index]}", enabled).apply()
@@ -763,6 +780,7 @@ private fun StillwaterApp(audio: AsmrAudioEngine, prefs: android.content.SharedP
                             Triple("285 Hz", "Healing Frequency • Restoration", 1),
                             Triple("396 Hz", "Liberating Frequency • Root Chakra", 2),
                             Triple("417 Hz", "Resonating Frequency • Sacral Chakra", 3),
+                            Triple("432 Hz", "Alternative Tuning Reference • Calm Tone", 13),
                             Triple("528 Hz", "Love Frequency • Solar Plexus Chakra", 4),
                             Triple("639 Hz", "Connecting Frequency • Heart Chakra", 5),
                             Triple("741 Hz", "Awakening Frequency • Throat Chakra", 6),
@@ -777,7 +795,8 @@ private fun StillwaterApp(audio: AsmrAudioEngine, prefs: android.content.SharedP
                             Gold, Teal, Lavender, Color(0xFF9BC7D8),
                             Color(0xFFD4A373), Color(0xFF96CEB4), Color(0xFFEE6C4D),
                             Color(0xFFC39BD3), Color(0xFF76C7C0), Color(0xFFDDA0DD),
-                            Color(0xFF98D8C8), Color(0xFFF7DC6F), Color(0xFFBB8FCE)
+                            Color(0xFF98D8C8), Color(0xFFF7DC6F), Color(0xFFBB8FCE),
+                            Color(0xFF9EC7E8)
                         )
                         for (rowStart in healingPads.indices step 2) {
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.Top) {

@@ -47,7 +47,7 @@ class AsmrAudioEngine(context: Context) {
         .setUsage(AudioAttributes.USAGE_MEDIA)
         .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
         .build()
-    @Volatile private var healingVolumeLevels = FloatArray(13) { 0.72f }
+    @Volatile private var healingVolumeLevels = FloatArray(14) { 0.72f }
 
     // Three continuously generated, independently gated colored-noise beds.
     // Index order is Brown, Pink, White; the renderer fades each bed in/out.
@@ -71,7 +71,7 @@ class AsmrAudioEngine(context: Context) {
     @Volatile
     var healingEnabledMask: Int = 0
         set(value) {
-            field = value and 0x1FFF
+            field = value and 0x3FFF
         }
 
     init {
@@ -80,7 +80,7 @@ class AsmrAudioEngine(context: Context) {
     }
 
     fun setHealingVolume(index: Int, value: Float) {
-        if (index !in 0..12) return
+        if (index !in 0..13) return
 
         val updated = healingVolumeLevels.copyOf()
         updated[index] = value.coerceIn(0f, 1f)
@@ -88,7 +88,7 @@ class AsmrAudioEngine(context: Context) {
     }
 
     fun setHealingEnabled(index: Int, enabled: Boolean) {
-        if (index !in 0..12) return
+        if (index !in 0..13) return
 
         val bit = 1 shl index
 
@@ -400,16 +400,17 @@ class AsmrAudioEngine(context: Context) {
         val healingFrequencies = doubleArrayOf(
             174.0, 285.0, 396.0, 417.0, 528.0,
             639.0, 741.0, 852.0, 963.0, 1074.0,
-            1152.0, 1174.0, 2172.0
+            1152.0, 1174.0, 2172.0, 432.0
         )
         val padGain = doubleArrayOf(
             0.050, 0.036, 0.030, 0.022, 0.018, 0.015,
-            0.012, 0.010, 0.008, 0.007, 0.006, 0.005, 0.004
+            0.012, 0.010, 0.008, 0.007, 0.006, 0.005, 0.004,
+            0.026
         )
         val gates = DoubleArray(18)
         val phases = DoubleArray(18)
-        val healingGates = DoubleArray(13)
-        val healingPhases = DoubleArray(13)
+        val healingGates = DoubleArray(14)
+        val healingPhases = DoubleArray(14)
         var clock = 0.0
         var seenPop = Long.MIN_VALUE
         var popAt = -10.0
