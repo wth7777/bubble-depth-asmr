@@ -38,8 +38,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.foundation.ExperimentalFoundationApi
 
-@OptIn(ExperimentalMaterial3Api::class)
-@OptIn(ExperimentalFoundationApi::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 private val SleepGold = Color(0xFFD9BD83)
 private val SleepMist = Color(0xFFB9D0D4)
 
@@ -50,6 +49,7 @@ private val SleepMist = Color(0xFFB9D0D4)
  * durationMinutes: 0 means unlimited playback. fadeSeconds is one of 30, 60, or 300;
  * callers should pass 0 fade for unlimited sessions and enforce that in the service too.
  */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SleepModePanel(
     visible: Boolean,

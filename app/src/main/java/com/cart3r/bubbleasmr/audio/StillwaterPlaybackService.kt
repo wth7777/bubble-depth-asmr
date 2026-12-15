@@ -67,6 +67,7 @@ class StillwaterPlaybackService : Service(), AudioManager.OnAudioFocusChangeList
         } else {
             this@StillwaterPlaybackService.unregisterParticipant(id)
         }
+        Unit
     }
 
     inner class LocalBinder : Binder() {
@@ -231,7 +232,9 @@ class StillwaterPlaybackService : Service(), AudioManager.OnAudioFocusChangeList
     /** Keyed unregistration by participant object. */
     fun unregisterParticipant(id: String, participant: SleepAudioParticipant?) {
         participantsById.remove(id)
-        audioSession.unregister(participant)
+        if (participant != null) {
+            audioSession.unregister(participant)
+        }
         SleepParticipantRegistry.unregister(id, participant)
     }
 
