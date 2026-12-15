@@ -893,8 +893,7 @@ private class FractalRenderer(
     out vec2 vUv;
     void main(){ vUv=aPosition*0.5+0.5; gl_Position=vec4(aPosition,0.0,1.0); }
 """
-        private const val FRAGMENT = """
-            #version 300 es
+        private const val FRAGMENT_PART_A = """            #version 300 es
             precision highp float;
             precision highp int;
             in vec2 vUv; out vec4 fragColor;
@@ -1399,7 +1398,8 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
                 return clamp(exp(-trap*15.0)*(0.78+escaped*0.22),0.0,1.0);
             }
 
-            void main(){
+"""
+        private const val FRAGMENT_PART_B = """            void main(){
                 float t=uTime;
                 float journeyTime=mod(t,75.0);
                 float fractalWeight=max(1.0-smoothstep(21.0,25.0,journeyTime),
@@ -1866,7 +1866,8 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
                 col=col/(vec3(1.0)+col);
                 col=pow(col,vec3(0.94));
                 fragColor=vec4(clamp(col,vec3(0.0),vec3(1.0)),1.0);
-            }
-"""
+            }"""
+        // Runtime concatenation keeps each JVM CONSTANT_Utf8 entry below 65,535 bytes.
+        private val FRAGMENT: String = FRAGMENT_PART_A + FRAGMENT_PART_B
     }
 }
