@@ -64,6 +64,14 @@ class SleepTimerController {
     }
 
     fun isRunning(): Boolean = state == State.RUNNING
+    fun isPaused(): Boolean = state == State.PAUSED
+    fun remainingMillis(): Long? {
+        if (state == State.IDLE || state == State.FINISHED) return null
+        val remaining = deadlineMillis - SystemClock.elapsedRealtime()
+        return remaining.coerceAtLeast(0)
+    }
+    fun selectedDurationMinutes(): Int = timerDurationMinutes.toInt()
+    fun selectedFadeSeconds(): Int = (fadeDurationMinutes * 60).toInt()
 
     fun startTimer(durationMinutes: Long, fadeDurationMinutes: Long) {
         require(fadeDurationMinutes <= durationMinutes) { "Fade cannot exceed timer duration" }

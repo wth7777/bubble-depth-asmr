@@ -131,7 +131,7 @@ class MainActivity : ComponentActivity() {
         audio.enabledSoundMask = prefs.getInt("sound_mask", 0) and 0x3FFF0
         prefs.edit().putInt("sound_mask", audio.enabledSoundMask).apply()
         audio.start()
-        setContent { StillwaterApp(audio, prefs, ::requestExternalMusicCapture, ::stopExternalMusicCapture, ::requestInternalAudioAnalysisPermission) }
+        setContent { StillwaterApp(audio, prefs, ::requestExternalMusicCapture, ::stopExternalMusicCapture, ::requestInternalAudioAnalysisPermission, sleepService) }
     }
 
     /** Preserve the user's old Summer Love and Air Pass switches/levels across the new seven-pad layout. */
@@ -317,11 +317,16 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
-private fun StillwaterApp(audio: AsmrAudioEngine, prefs: android.content.SharedPreferences, onRequestExternalMusic: () -> Unit, onStopExternalMusic: () -> Unit, onRequestInternalAudioAnalysisPermission: () -> Unit) {
+private fun StillwaterApp(audio: AsmrAudioEngine, prefs: android.content.SharedPreferences, onRequestExternalMusic: () -> Unit, onStopExternalMusic: () -> Unit, onRequestInternalAudioAnalysisPermission: () -> Unit, sleepService: StillwaterPlaybackService?) {
     var playing by remember { mutableStateOf(false) }
     var showSettings by remember { mutableStateOf(false) }
     var hapticTestStatus by remember { mutableStateOf("Run a motor test to separate real vibration from speaker bass.") }
     var showSleepMode by remember { mutableStateOf(false) }
+    var sleepIsPlaying by remember { mutableStateOf(false) }
+    var sleepIsPaused by remember { mutableStateOf(false) }
+    var sleepRemaining by remember { mutableStateOf<Long?>(null) }
+    var sleepDuration by remember { mutableStateOf(0) }
+    var sleepFade by remember { mutableStateOf(0) }
     val context = LocalContext.current
     var enabledSoundMask by remember { mutableStateOf(audio.enabledSoundMask) }
     var ambientVolume by remember { mutableStateOf(audio.ambientVolume) }
@@ -399,6 +404,16 @@ private fun StillwaterApp(audio: AsmrAudioEngine, prefs: android.content.SharedP
         audioSensitivity = prefs.getFloat("luminous_audio_sensitivity", 1.0f)
         mood = prefs.getInt("luminous_mood", 0).coerceIn(0, 5)
     }
+    LaunchedEffect(sleepService) {
+        val svc = sleepService
+        if (svc != null) {
+            sleepIsPlaying = svc.isPlaying()
+            sleepIsPaused = svc.isPaused()
+            sleepRemaining = svc.remainingMillis()
+            sleepDuration = svc.selectedDurationMinutes()
+            sleepFade = svc.selectedFadeSeconds()
+        }
+    }
     BackHandler(enabled = playing || showSettings || expandedDrift != null || expandedSound || showSleepMode) {
         if (showSleepMode) showSleepMode = false
         else if (playing) playing = false
@@ -414,7 +429,13 @@ private fun StillwaterApp(audio: AsmrAudioEngine, prefs: android.content.SharedP
         Box(Modifier.fillMaxSize().background(Night)) {
             if (showSleepMode) {
                 SleepModePanel(
-                    onClose = { showSleepMode = false },
+                    visible = showSleepMode,
+                    isPlaying = sleepIsPlaying,
+                    isPaused = sleepIsPaused,
+                    remainingMillis = sleepRemaining,
+                    selectedDurationMinutes = sleepDuration,
+                    selectedFadeSeconds = sleepFade,
+                    onDismiss = { showSleepMode = false },
                     onStart = { durationMinutes, fadeSeconds ->
                         sleepService?.startPlayback(durationMinutes, fadeSeconds)
                     },

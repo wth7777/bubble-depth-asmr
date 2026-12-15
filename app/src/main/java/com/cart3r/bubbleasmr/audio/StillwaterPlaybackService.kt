@@ -45,6 +45,9 @@ class StillwaterPlaybackService : Service(), AudioManager.OnAudioFocusChangeList
 
     private val binder = LocalBinder()
 
+    /** Local mirror of ID -> participant, so we can unregister by ID without re-entering the registry. */
+    private val participantsById = HashMap<String, SleepAudioParticipant>()
+
     private var isHeadphoneRoute = false
     private var audioFocusGranted = false
 
@@ -59,7 +62,11 @@ class StillwaterPlaybackService : Service(), AudioManager.OnAudioFocusChangeList
 
     /** Registry callback: receives registrations from SleepParticipantRegistry. */
     private val registryCallback = { id: String, participant: SleepAudioParticipant? ->
-        participant?.let { registerParticipant(id, it) } ?: unregisterParticipant(id)
+        if (participant != null) {
+            this@StillwaterPlaybackService.registerParticipant(id, participant)
+        } else {
+            this@StillwaterPlaybackService.unregisterParticipant(id)
+        }
     }
 
     inner class LocalBinder : Binder() {
@@ -120,13 +127,21 @@ class StillwaterPlaybackService : Service(), AudioManager.OnAudioFocusChangeList
 
     fun isPlaying(): Boolean = audioSession.isAnyActive()
 
-    fun startPlayback() {
+    fun isPaused(): Boolean = timerController.isPaused()
+    fun remainingMillis(): Long? = timerController.remainingMillis()
+    fun selectedDurationMinutes(): Int = timerController.selectedDurationMinutes()
+    fun selectedFadeSeconds(): Int = timerController.selectedFadeSeconds()
+
+    fun startPlayback(durationMinutes: Int = 0, fadeSeconds: Int = 0) {
         if (audioSession.isAnyActive()) return
         requestAudioFocus()
         acquireWakeLock()
         audioSession.setMasterGain(1.0f)
         audioSession.startAll()
         startForeground(NOTIFICATION_ID, buildNotification())
+        if (durationMinutes > 0) {
+            timerController.startTimer(durationMinutes.toLong(), fadeSeconds.toLong() / 60)
+        }
     }
 
     fun pausePlayback() {
@@ -207,19 +222,26 @@ class StillwaterPlaybackService : Service(), AudioManager.OnAudioFocusChangeList
         return audioSession.register(participant)
             .also { registered ->
                 if (registered) {
+                    participantsById[id] = participant
                     SleepParticipantRegistry.register(id, participant)
                 }
             }
     }
 
-    fun unregisterParticipant(participant: SleepAudioParticipant) {
-        audioSession.unregister(participant)
-    }
-
-    /** Keyed unregistration: idempotent by stable ID and object identity. */
+    /** Keyed unregistration by participant object. */
     fun unregisterParticipant(id: String, participant: SleepAudioParticipant?) {
+        participantsById.remove(id)
         audioSession.unregister(participant)
         SleepParticipantRegistry.unregister(id, participant)
+    }
+
+    /** Keyed unregistration by ID only. */
+    fun unregisterParticipant(id: String) {
+        val participant = participantsById.remove(id)
+        if (participant != null) {
+            audioSession.unregister(participant)
+        }
+        SleepParticipantRegistry.unregister(id)
     }
 
     // ---- Audio focus ----
