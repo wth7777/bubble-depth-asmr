@@ -288,7 +288,7 @@ internal class SandDriftAudioEngine : SleepAudioParticipant {
         }
     }
 
-    fun release() {
+    override fun release() {
         synchronized(lock) {
             stopping = true
             targetIntensity = 0f
@@ -321,22 +321,6 @@ internal class SandDriftAudioEngine : SleepAudioParticipant {
 
     override fun setMasterGain(gain: Float) {
         masterGain = gain.coerceIn(0f, 1f)
-    }
-
-    override fun release() {
-        stopImmediately()
-        synchronized(lock) {
-            stopping = true
-            val oldWriter = writer
-            val oldTrack = track
-            track = null
-            writer = null
-            runCatching { oldTrack?.setVolume(0f); oldTrack?.pause(); oldTrack?.flush() }
-            if (oldWriter != null && oldWriter !== Thread.currentThread()) {
-                runCatching { oldWriter.join(180) }
-            }
-            runCatching { oldTrack?.release() }
-        }
     }
 
     override fun isActive(): Boolean = track != null && writer?.isAlive == true && targetIntensity > 0f

@@ -97,10 +97,11 @@ class MainActivity : ComponentActivity() {
     private val serviceConnection = object : android.content.ServiceConnection {
         override fun onServiceConnected(name: android.content.ComponentName, binder: android.os.IBinder) {
             val serviceBinder = binder as StillwaterPlaybackService.LocalBinder
-            sleepService = serviceBinder.getService()
+            val svc = serviceBinder.getService()
+            sleepService = svc
             serviceBound = true
             // Register ASMR engine with the sleep service
-            sleepService?.registerParticipant(audio)
+            svc.registerParticipant(audio)
         }
         override fun onServiceDisconnected(name: android.content.ComponentName) {
             sleepService?.unregisterParticipant(audio)

@@ -60,7 +60,6 @@ class StillwaterPlaybackService : Service(), AudioManager.OnAudioFocusChangeList
             PowerManager.PARTIAL_WAKE_LOCK,
             "StillwaterSleepModeWakeLock"
         )
-        wakeLock.isReferenceCounted = true
 
         registerReceiver(noisyAudioReceiver, IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY))
     }
@@ -141,7 +140,7 @@ class StillwaterPlaybackService : Service(), AudioManager.OnAudioFocusChangeList
 
     fun resumeTimer() {
         timerController.resumeTimer()
-        audioSession.resumeAll()
+        audioSession.startAll()
         startForeground(NOTIFICATION_ID, buildNotification())
     }
 
@@ -183,11 +182,13 @@ class StillwaterPlaybackService : Service(), AudioManager.OnAudioFocusChangeList
 
     override fun onAudioFocusChange(focusChange: Int) {
         when (focusChange) {
-            AudioManager.AUDIOFOCUS_LOSS, AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DOZE -> {
+            AudioManager.AUDIOFOCUS_LOSS, AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> {
                 pausePlayback()
             }
-            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> {
-                audioSession.setMasterGain(0.2f)
+            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DOZE -> {
+                if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) {
+                    pausePlayback()
+                }
             }
             AudioManager.AUDIOFOCUS_GAIN -> {
                 if (timerController.isRunning()) {
@@ -263,7 +264,7 @@ class StillwaterPlaybackService : Service(), AudioManager.OnAudioFocusChangeList
             .setContentText("Sleep Mode active")
             .setOngoing(true)
             .addAction(android.R.drawable.ic_media_pause, "Pause", playPending)
-            .addAction(android.R.drawable.ic_media_stop, "Stop", stopPending)
+            .addAction(android.R.drawable.ic_media_pause, "Stop", stopPending)
             .setOnlyAlertOnce(true)
             .build()
     }
