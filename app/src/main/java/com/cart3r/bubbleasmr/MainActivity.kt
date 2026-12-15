@@ -302,7 +302,8 @@ class MainActivity : ComponentActivity() {
     override fun onDestroy() {
         stopExternalMusicCapture()
         // Only release audio if no sleep session is active
-        if (sleepService == null || !sleepService.isPlaying()) {
+        val svc = sleepService
+        if (svc == null || !svc.isPlaying()) {
             if (::audio.isInitialized) audio.close()
         }
         // Unbind from sleep service
