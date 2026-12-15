@@ -9,6 +9,7 @@ import kotlin.math.PI
 import kotlin.math.sin
 import kotlin.random.Random
 import com.cart3r.bubbleasmr.audio.SleepAudioParticipant
+import com.cart3r.bubbleasmr.audio.StillwaterPlaybackService
 
 /** Lazily starts an audible granular sand bed only while the user is moving a finger. */
 internal class SandDriftAudioEngine : SleepAudioParticipant {
@@ -308,6 +309,7 @@ internal class SandDriftAudioEngine : SleepAudioParticipant {
     @Volatile private var masterGain = 1.0f
 
     override fun start() {
+        StillwaterPlaybackService.instance?.registerParticipant(this)
         startOrUpdate(0.5f)
     }
 

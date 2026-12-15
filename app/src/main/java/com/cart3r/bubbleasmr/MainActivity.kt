@@ -100,8 +100,7 @@ class MainActivity : ComponentActivity() {
             val svc = serviceBinder.getService()
             sleepService = svc
             serviceBound = true
-            // Register ASMR engine with the sleep service
-            svc.registerParticipant(audio)
+            // ASMR engine self-registers via StillwaterPlaybackService.instance
         }
         override fun onServiceDisconnected(name: android.content.ComponentName) {
             sleepService?.unregisterParticipant(audio)
@@ -112,13 +111,12 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         hideSystemUi()
         migrateLegacyAmbiencePreferences()
         migrateLegacyHealingPreferences()
         migrateRestored432Preference()
         audio = AsmrAudioEngine(this)
-        // Register ASMR engine with sleep service (bound lazily; service will pick it up on bind)
+        // Bind to sleep service (ASMR engine self-registers via StillwaterPlaybackService.instance)
         bindService(
             Intent(this, StillwaterPlaybackService::class.java),
             serviceConnection,
@@ -304,7 +302,7 @@ class MainActivity : ComponentActivity() {
         // Only release audio if no sleep session is active
         val svc = sleepService
         if (svc == null || !svc.isPlaying()) {
-            if (::audio.isInitialized) audio.close()
+            audio.close()
         }
         // Unbind from sleep service
         if (serviceBound) {

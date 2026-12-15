@@ -8,7 +8,7 @@ import android.os.Build
 class LuminousAudioManager(
     context: Context,
     rawOggResources: Map<String, Int>
-) {
+) : SleepAudioParticipant {
     val bus = LuminousAudioBus()
     /** Shared 24-band output read by the renderer; all PCM sources publish through this bus. */
     private val spectrumBus = LuminousSpectrumBus
@@ -17,6 +17,12 @@ class LuminousAudioManager(
     private val pcmGains = HashMap<String, Float>()
     private var externalCapture: LuminousExternalPcmCapture? = null
     @Volatile private var sensitivity = 0.5f
+    override val participantName: String = "LuminousAudioManager"
+    @Volatile private var masterGain = 1.0f
+
+    init {
+        StillwaterPlaybackService.instance?.registerParticipant(this)
+    }
 
     fun setInternalEnabled(trackId: String, enabled: Boolean) = internalPlayers.setEnabled(trackId, enabled)
     fun setInternalVolume(trackId: String, volume: Float) = internalPlayers.setVolume(trackId, volume)
@@ -89,4 +95,22 @@ class LuminousAudioManager(
         pcmGains.clear()
         spectrumBus.clearInternal()
     }
+
+    override fun start() {
+        // Luminous audio is started on demand via setInternalEnabled
+    }
+
+    override fun pause() {
+        internalPlayers.release()
+        externalCapture?.stop()
+    }
+
+    override fun setMasterGain(gain: Float) {
+        masterGain = gain.coerceIn(0f, 1f)
+        internalPlayers.tracks.values.forEach { track ->
+            track.player.volume = masterGain
+        }
+    }
+
+    override fun isActive(): Boolean = internalPlayers.tracks.values.any { it.player.playWhenReady }
 }

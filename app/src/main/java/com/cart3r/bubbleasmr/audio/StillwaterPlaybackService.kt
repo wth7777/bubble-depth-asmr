@@ -44,12 +44,22 @@ class StillwaterPlaybackService : Service(), AudioManager.OnAudioFocusChangeList
     private var isHeadphoneRoute = false
     private var audioFocusGranted = false
 
+    // Fade state: target gain, current gain, fade start time, fade duration ms
+    @Volatile private var fadeTargetGain = 1.0f
+    @Volatile private var fadeStartTime = 0L
+    @Volatile private var fadeDurationMs = 0L
+
+    /** Static reference for audio engines to self-register. */
+    @Volatile var instance: StillwaterPlaybackService? = null
+        private set
+
     inner class LocalBinder : Binder() {
         fun getService(): StillwaterPlaybackService = this@StillwaterPlaybackService
     }
 
     override fun onCreate() {
         super.onCreate()
+        instance = this
         audioManager = getSystemService(Context.AUDIO_SERVICE) as AudioManager
         powerManager = getSystemService(Context.POWER_SERVICE) as PowerManager
         audioSession = StillwaterAudioSessionImpl(this)
@@ -96,6 +106,7 @@ class StillwaterPlaybackService : Service(), AudioManager.OnAudioFocusChangeList
         if (audioSession.isAnyActive()) return
         requestAudioFocus()
         acquireWakeLock()
+        audioSession.setMasterGain(1.0f)
         audioSession.startAll()
         startForeground(NOTIFICATION_ID, buildNotification())
     }
@@ -110,7 +121,8 @@ class StillwaterPlaybackService : Service(), AudioManager.OnAudioFocusChangeList
         if (!audioSession.isAnyActive()) return
         requestAudioFocus()
         acquireWakeLock()
-        audioSession.resumeAll()
+        audioSession.setMasterGain(1.0f)
+        audioSession.startAll()
         startForeground(NOTIFICATION_ID, buildNotification())
     }
 
@@ -130,24 +142,36 @@ class StillwaterPlaybackService : Service(), AudioManager.OnAudioFocusChangeList
 
     fun startTimer(durationMinutes: Long, fadeDurationMinutes: Long) {
         timerController.startTimer(durationMinutes, fadeDurationMinutes)
+        fadeTargetGain = 1.0f
+        fadeStartTime = SystemClock.elapsedRealtime()
+        fadeDurationMs = fadeDurationMinutes * 60 * 1000
+        // Start fade loop on a background thread
+        fadeThread?.interrupt()
+        fadeThread = Thread(fadeLoop, "StillwaterSleepFade").apply { start() }
     }
 
     fun pauseTimer() {
         timerController.pauseTimer()
         audioSession.pauseAll()
         stopForeground(false)
+        fadeThread?.interrupt()
+        fadeThread = null
     }
 
     fun resumeTimer() {
         timerController.resumeTimer()
         audioSession.startAll()
         startForeground(NOTIFICATION_ID, buildNotification())
+        fadeThread?.interrupt()
+        fadeThread = Thread(fadeLoop, "StillwaterSleepFade").apply { start() }
     }
 
     fun stopTimer() {
         timerController.stopTimer()
         audioSession.pauseAll()
         stopForeground(false)
+        fadeThread?.interrupt()
+        fadeThread = null
     }
 
     fun getTimerState(): SleepTimerController.State = timerController.getState()
@@ -228,11 +252,35 @@ class StillwaterPlaybackService : Service(), AudioManager.OnAudioFocusChangeList
 
     private fun onTimerStateChanged() {
         if (timerController.getState() == SleepTimerController.State.FINISHED) {
-            // Fade out and stop
+            // Fade out over the configured fade duration, then stop
             audioSession.setMasterGain(0.0f)
             stopPlayback()
             stopForeground(true)
         }
+    }
+
+    private var fadeThread: Thread? = null
+
+    private val fadeLoop = {
+        val startGain = 1.0f
+        val endGain = 0.0f
+        val startMs = SystemClock.elapsedRealtime()
+        val totalMs = fadeDurationMs
+        while (!Thread.currentThread().isInterrupted) {
+            val now = SystemClock.elapsedRealtime()
+            val elapsed = now - startMs
+            val progress = if (totalMs <= 0L) 1.0f else (elapsed.toFloat() / totalMs.toFloat()).coerceIn(0f, 1f)
+            // Cosine fade curve: smooth perceptual fade
+            val fadeFactor = 1f - cos(progress * kotlin.math.PI / 2f)
+            val currentGain = startGain * (1f - fadeFactor) + endGain * fadeFactor
+            audioSession.setMasterGain(currentGain)
+            if (progress >= 1f) break
+            Thread.sleep(50)
+        }
+        // Ensure silence at end
+        audioSession.setMasterGain(0.0f)
+        stopPlayback()
+        stopForeground(true)
     }
 
     // ---- Notification ----
