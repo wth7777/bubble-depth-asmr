@@ -660,7 +660,8 @@ private fun StillwaterApp(audio: AsmrAudioEngine, prefs: android.content.SharedP
                                     }
                                 }
 
-Row(verticalAlignment = Alignment.CenterVertically) {
+                            }
+                            Row(verticalAlignment = Alignment.CenterVertically) {
                                 Text("SAND SOUND CONTROLS", color = Gold, fontSize = 11.sp, letterSpacing = 2.sp, fontWeight = FontWeight.SemiBold)
                                 Spacer(Modifier.weight(1f))
                                 Text("LIVE MIX", color = Teal, fontSize = 9.sp, letterSpacing = 1.sp)
