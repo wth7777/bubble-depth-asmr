@@ -274,7 +274,7 @@ class StillwaterPlaybackService : Service(), AudioManager.OnAudioFocusChangeList
             val progress = if (totalMs <= 0L) 1.0f else (elapsed.toFloat() / totalMs.toFloat()).coerceIn(0f, 1f)
             // Cosine fade curve: smooth perceptual fade
             val fadeFactor = 1f - cos(progress * kotlin.math.PI / 2f)
-            val currentGain = startGain * (1f - fadeFactor) + endGain * fadeFactor
+            val currentGain = (startGain * (1f - fadeFactor) + endGain * fadeFactor).toFloat()
             audioSession.setMasterGain(currentGain)
             if (progress >= 1f) break
             Thread.sleep(50)
