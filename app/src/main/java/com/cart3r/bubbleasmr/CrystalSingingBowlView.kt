@@ -62,7 +62,7 @@ class CrystalSingingBowlView(context: Context) : View(context) {
     private var accumulatedAngle = 0.0
     private var rimStrength = 0f
     private var lastStrikeMs = 0L
-    private var lastRimHapticMs = 0L
+    private var lastTouchHapticMs = 0L
 
     private val backgroundPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val haloPaint = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -72,6 +72,9 @@ class CrystalSingingBowlView(context: Context) : View(context) {
     private val frontVeilPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val innerPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val wellPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val rimFillPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val rimEdgePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 2.2f; strokeCap = Paint.Cap.ROUND }
+    private val rimInnerPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val basePaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val sparklePaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -89,6 +92,8 @@ class CrystalSingingBowlView(context: Context) : View(context) {
     private val highlightPath = Path()
     private val innerOval = RectF()
     private val wellOval = RectF()
+    private val rimOval = RectF()
+    private val rimInnerOval = RectF()
 
     init {
         contentDescription = "One quartz singing bowl at a time. Swipe left or right to change bowls. Tap to strike or trace the rim to sustain the tone."
@@ -109,7 +114,7 @@ class CrystalSingingBowlView(context: Context) : View(context) {
         sliderRight = wf * .78f
         sliderY = hf * .835f
         backgroundPaint.shader = LinearGradient(0f, 0f, 0f, hf,
-            intArrayOf(0xFF07080B.toInt(), 0xFF111116.toInt(), 0xFF08090D.toInt()),
+            intArrayOf(0xFF020306.toInt(), 0xFF07080B.toInt(), 0xFF030407.toInt()),
             floatArrayOf(0f, .52f, 1f), Shader.TileMode.CLAMP)
         updateBowlShaders()
     }
@@ -181,7 +186,13 @@ class CrystalSingingBowlView(context: Context) : View(context) {
         canvas.drawText("SWIPE TO CHANGE  ·  TAP TO CHIME  ·  TRACE THE RIM TO SING", w * .5f, h * .925f, subTextPaint)
         canvas.drawText("Lift to release · let the quartz resonance fade", w * .5f, h * .963f, subTextPaint)
 
-        if (now - lastStrikeMs < 1000L || rimTouch || transition < 1f) postInvalidateOnAnimation()
+        // Keep gentle tactile pulses going only while a finger is physically down
+        // on the bowl. The pointer is cleared on UP, POINTER_UP, and CANCEL.
+        if (bowlPointerId != -1 && now - lastTouchHapticMs >= 95L) {
+            performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
+            lastTouchHapticMs = now
+        }
+        if (now - lastStrikeMs < 1000L || bowlPointerId != -1 || transition < 1f) postInvalidateOnAnimation()
     }
 
     /** Rebuild only on size/selection changes; no shader or RectF churn per frame. */
@@ -203,8 +214,11 @@ class CrystalSingingBowlView(context: Context) : View(context) {
             floatArrayOf(0f, .28f, .70f, 1f), Shader.TileMode.CLAMP)
         innerPaint.shader = LinearGradient(bowlCx, top, bowlCx, top + r * .48f,
             intArrayOf(0xE7D9D5CB.toInt(), 0xAFAFA69A.toInt(), 0x7A8A8178), null, Shader.TileMode.CLAMP)
-        wellPaint.shader = RadialGradient(bowlCx, top + r * .34f, r * .88f,
-            intArrayOf(0x5EF6C98F, 0x2CCB9860, 0x006D5540), null, Shader.TileMode.CLAMP)
+        wellPaint.shader = RadialGradient(bowlCx, bottom - r * .23f, r * .48f,
+            intArrayOf(0x20D99B5A, 0x12A96F3E, 0x006D5540), null, Shader.TileMode.CLAMP)
+        rimFillPaint.color = 0x55F5F0E8
+        rimEdgePaint.color = 0x88F4F0E8.toInt()
+        rimInnerPaint.color = 0x66443E37
 
         // The candle itself is deliberately occluded. Only its tiny warm source and
         // the light transmitted through the frosted quartz should be perceived.
@@ -212,7 +226,7 @@ class CrystalSingingBowlView(context: Context) : View(context) {
             intArrayOf(0x18FFFFFF, 0x22F3E9D8, 0x35F1E7D7, 0x24FFFFFF),
             floatArrayOf(0f, .35f, .68f, 1f), Shader.TileMode.CLAMP)
         val candleX = bowlCx
-        val candleY = top + r * .78f
+        val candleY = bottom - r * .23f
         candleGlowPaint.shader = RadialGradient(candleX, candleY, r * .82f,
             intArrayOf(0x35FFD08B, 0x24EBA968, 0x12D18A50, 0x0007080B),
             floatArrayOf(0f, .26f, .62f, 1f), Shader.TileMode.CLAMP)
@@ -227,15 +241,16 @@ class CrystalSingingBowlView(context: Context) : View(context) {
     private fun drawCandleAtmosphere(canvas: Canvas, time: Float) {
         val r = bowlRx
         val top = bowlCy - r * .62f
+        val bottom = bowlCy + r * .92f
         val x = bowlCx
-        val y = top + r * .78f
+        val y = bottom - r * .23f
         val flicker = (0.94f + 0.025f * sin(time * 4.1f) +
             0.014f * sin(time * 9.7f + 1.2f) + 0.008f * sin(time * 15.3f + 0.4f)).coerceIn(0.89f, 1.0f)
         candleGlowPaint.alpha = (255f * flicker).toInt().coerceIn(0, 255)
         candleFlameGlowPaint.alpha = (255f * flicker).toInt().coerceIn(0, 255)
         // Broad, low-opacity inner bounce; the source is below the visible opening.
-        canvas.drawCircle(x, y, r * .78f, candleGlowPaint)
-        canvas.drawCircle(x, y - r * .025f, r * .20f, candleFlameGlowPaint)
+        canvas.drawCircle(x, y, r * .48f, candleGlowPaint)
+        canvas.drawCircle(x, y - r * .012f, r * .105f, candleFlameGlowPaint)
     }
 
     private fun drawHeroBowl(canvas: Canvas, spec: BowlSpec, time: Float, now: Long) {
@@ -279,6 +294,19 @@ class CrystalSingingBowlView(context: Context) : View(context) {
         // deliberately faint, so it reads as light inside the quartz, not an LED.
         drawCandleAtmosphere(canvas, time)
 
+        // A real open mouth with visible wall thickness: a soft back lip, a dark
+        // inner wall, and a rounded foreground lip. The double ellipse is narrow,
+        // continuous and follows the bowl's circular rim rather than forming corners.
+        rimOval.set(left - r * .012f, top - r * .045f,
+            right + r * .012f, top + r * .285f)
+        canvas.drawOval(rimOval, rimFillPaint)
+        rimInnerOval.set(left + r * .055f, top + r * .015f,
+            right - r * .055f, top + r * .245f)
+        canvas.drawOval(rimInnerOval, rimInnerPaint)
+        canvas.drawOval(rimOval, rimEdgePaint)
+        // The lower half of the ellipse is the near edge the player can trace.
+        canvas.drawArc(rimOval, 0f, 180f, false, rimEdgePaint)
+
         // Soft front-wall transmission veil. It removes any hard source edge and lets
         // the warm light emerge naturally through the frosted material.
         highlightPath.reset()
@@ -295,8 +323,7 @@ class CrystalSingingBowlView(context: Context) : View(context) {
         highlightPath.close()
         canvas.drawPath(highlightPath, frontVeilPaint)
 
-        // The top opening gets only a delicate natural glass edge. No inner parallel
-        // line, no rim-following glow, and absolutely no side streaks.
+        // The opening is defined by the elliptical lip above; no side streaks or extra body contours.
 
         if (pulse > .08f) {
             sparklePaint.color = ((pulse * 35f).toInt() shl 24) or (spec.color and 0x00FFFFFF)
@@ -328,22 +355,23 @@ class CrystalSingingBowlView(context: Context) : View(context) {
                 if (isInsideBowl(x, y)) {
                     bowlPointerId = id
                     val dx = (x - bowlCx) / bowlRx
-                    val dy = (y - (bowlCy - bowlRx * .62f)) / (bowlRx * .205f)
+                    val dy = (y - (bowlCy - bowlRx * .62f + bowlRx * .12f)) / (bowlRx * .15f)
                     val ellipticalRadius = sqrt(dx * dx + dy * dy)
                     rimTouch = ellipticalRadius in .78f..1.23f
                     previousAngle = kotlin.math.atan2(dy.toDouble(), dx.toDouble())
                     previousMoveMs = event.eventTime
                     accumulatedAngle = 0.0
                     rimStrength = if (rimTouch) .22f else 0f
+                    // Immediate contact feedback, followed by gentle pulses from onDraw
+                    // for as long as this pointer remains on the bowl.
+                    performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP)
+                    lastTouchHapticMs = event.eventTime
                     if (rimTouch) {
                         instrument.setRim(selected, rimStrength)
-                        lastRimHapticMs = event.eventTime
-                        performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP)
                     } else {
                         instrument.strike(selected)
                         lastStrikeMs = event.eventTime
                     }
-                    if (!rimTouch) performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP)
                     invalidate()
                     return true
                 }
@@ -401,7 +429,7 @@ class CrystalSingingBowlView(context: Context) : View(context) {
 
     private fun updateRim(x: Float, y: Float, eventTime: Long) {
         val dx = (x - bowlCx) / bowlRx
-        val dy = (y - (bowlCy - bowlRx * .62f)) / (bowlRx * .205f)
+        val dy = (y - (bowlCy - bowlRx * .62f + bowlRx * .12f)) / (bowlRx * .15f)
         val angle = kotlin.math.atan2(dy.toDouble(), dx.toDouble())
         var delta = angle - previousAngle
         while (delta > PI) delta -= 2.0 * PI
@@ -412,10 +440,6 @@ class CrystalSingingBowlView(context: Context) : View(context) {
         val target = (.28f + (angularSpeed / 4.6f).coerceIn(0f, .62f) + (accumulatedAngle / (2.0 * PI)).toFloat().coerceAtMost(.18f)).coerceIn(.25f, 1f)
         rimStrength += (target - rimStrength) * .42f
         instrument.setRim(selected, rimStrength)
-        if (eventTime - lastRimHapticMs >= 55L && abs(delta) >= 0.025) {
-            performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
-            lastRimHapticMs = eventTime
-        }
         previousAngle = angle
         previousMoveMs = eventTime
     }
