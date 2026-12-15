@@ -1725,7 +1725,6 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
                 float kLines=kFields.x;
                 float kEdges=kFields.y;
                 float kRings=kFields.z;
-                float kRadial=abs(kRadius-(0.18+0.82*fract(t*0.105+kRadius*0.19+kBass*0.045)));
                 float kCenter=exp(-kRadius*(1.5+kBass*0.4));
                 vec2 kTouchCenter=vec2((uTouch.x-0.5)*aspect.x,0.5-uTouch.y);
                 float kTouch=exp(-dot(lrScreenUv-kTouchCenter,lrScreenUv-kTouchCenter)*13.0)*
