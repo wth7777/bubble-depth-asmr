@@ -1381,21 +1381,36 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
                 return pow(max(c,vec3(0.0)),vec3(0.78))*1.18;
             }
 
-            float realmTouchFractal(vec2 p,float seed,float phase){
-                vec2 z=p*0.72;
+            // A deliberately visible touch-born mini-fractal for the two newer realms.
+            // It decodes the same ten touch species as the original renderer, but keeps
+            // the work to six fixed iterations per active touch for Pixel 8a headroom.
+            float realmTouchFractal(vec2 p,int type,float seed,float phase){
+                vec2 z=p*1.18;
                 vec2 c=vec2(0.19*sin(seed*19.0+phase),0.22*cos(seed*13.0-phase));
-                float trap=3.0;
+                float trap=2.5;
                 float escaped=0.0;
                 for(int j=0;j<6;j++){
-                    if(mod(seed*10.0,2.0)>1.0) z=abs(z);
+                    if(type==0 || type==4 || type==5 || type==7) z=abs(z);
+                    else if(type==1 || type==6) z.y=-z.y;
+                    else if(type==2) z=vec2(z.y,z.x);
+                    else if(type==3) z=rot2(z,0.16+0.035*sin(phase+float(j)));
+                    else if(type==8) z=vec2(abs(z.x)-0.12,z.y);
                     float x=z.x*z.x-z.y*z.y;
                     float y=2.0*z.x*z.y;
                     z=vec2(x,y)+c;
                     float r2=dot(z,z);
-                    trap=min(trap,abs(r2-0.72));
-                    if(r2>9.0){escaped=1.0;break;}
+                    float radius=length(z);
+                    trap=min(trap,abs(radius-(0.48+0.12*sin(float(j)*0.9+phase))));
+                    trap=min(trap,abs(z.x*z.y)*0.72);
+                    if(r2>12.0){escaped=1.0;break;}
                 }
-                return clamp(exp(-trap*15.0)*(0.78+escaped*0.22),0.0,1.0);
+                float orbitGlow=exp(-trap*7.2);
+                float radius=length(p);
+                float angle=atan(p.y,p.x);
+                float lobes=4.0+float(type%5);
+                float petal=exp(-abs(abs(sin(angle*lobes+sin(radius*7.0+phase)*0.75+phase))-radius*1.35)*10.5);
+                float contour=exp(-abs(sin(radius*(9.0+float(type))*0.72+phase*0.31))*13.0)*0.22;
+                return clamp(max(orbitGlow*(0.72+escaped*0.18),max(petal*0.46,contour)),0.0,1.0);
             }
 
 """
@@ -1711,11 +1726,14 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
                 float kDepth=fract(t*0.105+kRadius*0.19+kBass*0.045);
                 float kTunnelRadius=0.18+0.82*kDepth;
                 float kRadial=abs(kRadius-kTunnelRadius);
-                float kSequence=clamp((journeyTime-25.0)/25.0,0.0,0.9999)*4.0;
-                int kOffset=int(mod(floor(t/75.0),2.0))*4;
-                int kFamily=(int(floor(kSequence))+kOffset)%8;
+                float kRealmProgress=clamp((journeyTime-25.0)/25.0,0.0,1.0);
+                int kCycle=int(floor(t/25.0));
+                int kSeedOffset=int(mod(floor(uWorldSeed*997.0),8.0));
+                // Multiplying the 25-second cycle by three permutes all eight styles;
+                // each kaleidoscope visit advances to a new family, never the last one.
+                int kFamily=(kCycle*3+kSeedOffset)%8;
                 int kNextFamily=(kFamily+1)%8;
-                float kFamilyMorph=smoothstep(0.80,1.0,fract(kSequence));
+                float kFamilyMorph=smoothstep(0.84,1.0,kRealmProgress);
                 vec3 kFields=vec3(0.0);
                 if(kaleidoWeight>0.001){
                     vec3 kFieldsA=kaleidoFamilyFields(kaleidoCamera,kFamily,t,kBass,kMid,kTreble,kAir);
@@ -1741,25 +1759,28 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
                 kaleidoColor+=kColorA*kCenter*(0.08+kBass*0.12);
                 kaleidoColor*=1.0+kBass*0.07;
 
-                // Two most recent touches create independent miniature orbit-fractal blooms
-                // in both new realms. Six fixed iterations keep this interaction bounded.
+                // The two newest taps create independent, clearly visible fractal blooms
+                // in both new realms. The 12-second lifetime bridges realm transitions.
                 vec3 realmTouchColor=vec3(0.0);
                 if(kaleidoWeight+neuralWeight>0.001){
                     for(int ti=0;ti<2;ti++){
                         vec4 touchSeed=uSeeds[ti];
-                        if(touchSeed.z>=0.0 && touchSeed.z<7.5){
+                        if(touchSeed.z>=0.0 && touchSeed.z<12.0){
                             vec2 touchCenter=(vec2(touchSeed.x,1.0-touchSeed.y)-0.5)*aspect;
                             vec2 touchDelta=lrScreenUv-touchCenter;
                             float touchAge=touchSeed.z;
-                            float touchFade=1.0-smoothstep(5.0,7.5,touchAge);
-                            float touchField=realmTouchFractal(touchDelta*5.2,touchSeed.w,phase+touchAge*0.18);
-                            float touchHalo=exp(-abs(length(touchDelta)-(0.10+touchAge*0.055))*24.0);
-                            vec3 touchHue=tropicalPrism(phase+touchSeed.w*0.31+touchAge*0.08);
-                            realmTouchColor+=touchHue*(touchField*0.42+touchHalo*0.12)*touchFade;
+                            float touchFade=1.0-smoothstep(8.5,12.0,touchAge);
+                            int touchType=clamp(int(mod(floor(touchSeed.w*100.0+0.5),10.0))-1,0,9);
+                            float touchField=realmTouchFractal(touchDelta*5.2,touchType,touchSeed.w,phase+touchAge*0.18);
+                            float touchRadius=length(touchDelta);
+                            float touchHalo=exp(-abs(touchRadius-(0.10+touchAge*0.045))*22.0);
+                            float touchCore=exp(-dot(touchDelta,touchDelta)*34.0);
+                            vec3 touchHue=tropicalPrism(phase+touchSeed.w*0.31+touchAge*0.08+float(touchType)*0.071);
+                            realmTouchColor+=touchHue*(touchField*0.72+touchHalo*0.20+touchCore*0.12)*touchFade;
                         }
                     }
                 }
-                kaleidoColor+=realmTouchColor*(0.68+0.32*kLines);
+                kaleidoColor+=realmTouchColor*(1.02+0.28*kLines);
 
                 // Realm 3: a small fixed network of projected nodes and filaments.
                 // The eight-edge loop is deliberately bounded and reuses the live camera.
@@ -1769,11 +1790,13 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
                 float nGlow=band13*0.22+band14*0.24+band15*0.26+band16*0.28;
                 float nPulse=band17*0.22+band18*0.24+band19*0.26+band20*0.28;
                 float nSpark=airDetail;
-                float nSequence=clamp((journeyTime-50.0)/25.0,0.0,0.9999)*4.0;
-                int nOffset=int(mod(floor(t/75.0),2.0))*4;
-                int nFamily=(int(floor(nSequence))+nOffset)%8;
+                float nRealmProgress=clamp((journeyTime-50.0)/25.0,0.0,1.0);
+                int nCycle=int(floor(t/25.0));
+                int nSeedOffset=int(mod(floor(uWorldSeed*997.0),8.0));
+                // A different offset gives Neural Cosmos its own eight-style sequence.
+                int nFamily=(nCycle*3+nSeedOffset+4)%8;
                 int nNextFamily=(nFamily+1)%8;
-                float nFamilyMorph=smoothstep(0.80,1.0,fract(nSequence));
+                float nFamilyMorph=smoothstep(0.84,1.0,nRealmProgress);
                 vec2 neuralUv=rot2(plane*0.72,cameraYaw*0.18);
                 neuralUv+=vec2(uCamera.x*0.12,uCamera.y*0.08);
                 neuralUv.x+=sin(t*0.12+neuralUv.y*1.7)*0.035;
@@ -1813,7 +1836,7 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
                 neuralColor+=neuralA*(networkLines*(0.36+nBranch*0.34)+networkNodes*(0.10+nBass*0.12));
                 neuralColor+=neuralB*(networkEnergy*(0.10+nFlow*0.20)+networkNodes*(0.08+nSpark*0.20));
                 neuralColor+=vec3(0.42,0.76,1.0)*(neuralTouchGlow*0.16+neuralTouchWave*0.20);
-                neuralColor+=realmTouchColor*(0.74+0.26*networkNodes);
+                neuralColor+=realmTouchColor*(1.04+0.22*networkNodes);
                 neuralColor*=1.0+nBass*0.06;
 
                 // Crossfade the complete environments, not their cameras. This keeps
