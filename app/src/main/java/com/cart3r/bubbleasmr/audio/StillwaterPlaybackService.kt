@@ -52,10 +52,8 @@ class StillwaterPlaybackService : Service(), AudioManager.OnAudioFocusChangeList
     @Volatile private var fadeDurationMs = 0L
 
     /** Static reference for audio engines to self-register. */
-    companion object {
-        @Volatile var instance: StillwaterPlaybackService? = null
-            private set
-    }
+    @Volatile var instance: StillwaterPlaybackService? = null
+        private set
 
     inner class LocalBinder : Binder() {
         fun getService(): StillwaterPlaybackService = this@StillwaterPlaybackService
@@ -341,6 +339,8 @@ class StillwaterPlaybackService : Service(), AudioManager.OnAudioFocusChangeList
         const val ACTION_PLAYBACK_PLAY = "com.cart3r.bubbleasmr.ACTION_PLAYBACK_PLAY"
         const val ACTION_PLAYBACK_STOP = "com.cart3r.bubbleasmr.ACTION_PLAYBACK_STOP"
         const val NOTIFICATION_ID = 1001
+        @Volatile var instance: StillwaterPlaybackService? = null
+            private set
     }
 }
 
