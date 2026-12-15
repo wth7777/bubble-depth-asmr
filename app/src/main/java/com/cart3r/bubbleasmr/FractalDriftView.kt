@@ -1726,19 +1726,16 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
                 float kDepth=fract(t*0.105+kRadius*0.19+kBass*0.045);
                 float kTunnelRadius=0.18+0.82*kDepth;
                 float kRadial=abs(kRadius-kTunnelRadius);
-                float kRealmProgress=clamp((journeyTime-25.0)/25.0,0.0,1.0);
-                int kCycle=int(floor(t/25.0));
+                // Select the next Kaleidoscope family exactly when its camera
+                // crossfade begins (journeyTime 21s), then hold it for the visit.
+                // The previous version began morphing to another family during the
+                // outgoing fade, making a new design visible before the camera arrived.
+                int kVisitCycle=int(floor((t+54.0)/75.0));
                 int kSeedOffset=int(mod(floor(uWorldSeed*997.0),8.0));
-                // Multiplying the 25-second cycle by three permutes all eight styles;
-                // each kaleidoscope visit advances to a new family, never the last one.
-                int kFamily=(kCycle*3+kSeedOffset)%8;
-                int kNextFamily=(kFamily+1)%8;
-                float kFamilyMorph=smoothstep(0.84,1.0,kRealmProgress);
+                int kFamily=(kVisitCycle+2+kSeedOffset)%8;
                 vec3 kFields=vec3(0.0);
                 if(kaleidoWeight>0.001){
-                    vec3 kFieldsA=kaleidoFamilyFields(kaleidoCamera,kFamily,t,kBass,kMid,kTreble,kAir);
-                    vec3 kFieldsB=kaleidoFamilyFields(kaleidoCamera,kNextFamily,t,kBass,kMid,kTreble,kAir);
-                    kFields=mix(kFieldsA,kFieldsB,kFamilyMorph);
+                    kFields=kaleidoFamilyFields(kaleidoCamera,kFamily,t,kBass,kMid,kTreble,kAir);
                 }
                 float kLines=kFields.x;
                 float kEdges=kFields.y;
@@ -1790,13 +1787,12 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
                 float nGlow=band13*0.22+band14*0.24+band15*0.26+band16*0.28;
                 float nPulse=band17*0.22+band18*0.24+band19*0.26+band20*0.28;
                 float nSpark=airDetail;
-                float nRealmProgress=clamp((journeyTime-50.0)/25.0,0.0,1.0);
-                int nCycle=int(floor(t/25.0));
+                // Neural topology changes only when the camera begins its fade
+                // into Neural Cosmos (journeyTime 46s), then remains stable until
+                // the next Neural Cosmos visit.
+                int nVisitCycle=int(floor((t+29.0)/75.0));
                 int nSeedOffset=int(mod(floor(uWorldSeed*997.0),8.0));
-                // A different offset gives Neural Cosmos its own eight-style sequence.
-                int nFamily=(nCycle*3+nSeedOffset+4)%8;
-                int nNextFamily=(nFamily+1)%8;
-                float nFamilyMorph=smoothstep(0.84,1.0,nRealmProgress);
+                int nFamily=(nVisitCycle+1+nSeedOffset)%8;
                 vec2 neuralUv=rot2(plane*0.72,cameraYaw*0.18);
                 neuralUv+=vec2(uCamera.x*0.12,uCamera.y*0.08);
                 neuralUv.x+=sin(t*0.12+neuralUv.y*1.7)*0.035;
@@ -1808,8 +1804,8 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
                 for(int ni=0;ni<8;ni++){
                     if(float(ni)>=(uThermalLevel>=3.0?4.0:(uThermalLevel>=2.0?6.0:8.0))) break;
                     float fi=float(ni);
-                    vec2 na=mix(neuralNode(ni,nFamily,t,nBass),neuralNode(ni,nNextFamily,t,nBass),nFamilyMorph);
-                    vec2 nb=mix(neuralNode((ni+1)%8,nFamily,t,nBass),neuralNode((ni+1)%8,nNextFamily,t,nBass),nFamilyMorph);
+                    vec2 na=neuralNode(ni,nFamily,t,nBass);
+                    vec2 nb=neuralNode((ni+1)%8,nFamily,t,nBass);
                     na+=vec2(uCamera.x*0.07,uCamera.y*0.055);
                     nb+=vec2(uCamera.x*0.07,uCamera.y*0.055);
                     float d=segmentDistance(neuralUv,na,nb);

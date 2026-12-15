@@ -288,11 +288,9 @@ private fun StillwaterApp(audio: AsmrAudioEngine, prefs: android.content.SharedP
     var fractalDriftView by remember { mutableStateOf<FractalDriftView?>(null) }
     var sandSiftVolume by remember { mutableStateOf(prefs.getFloat("sand_sift_volume", 0.72f)) }
     var shorelineEnabled by remember { mutableStateOf(prefs.getBoolean("sand_shoreline_enabled", false)) }
-    var bioluminescentNightEnabled by remember {
-        mutableStateOf(
-            prefs.getBoolean("sand_bioluminescent_night", false)
-        )
-    }
+    // Bioluminescent Night is retired from the Sand Drift controls. Force the
+    // persisted flag off so an older selection cannot silently reactivate it.
+    var bioluminescentNightEnabled by remember { mutableStateOf(false) }
     var sandWaveVolume by remember {
         mutableStateOf(
             prefs.getFloat("sand_wave_volume", 0.36f)
@@ -321,6 +319,8 @@ private fun StillwaterApp(audio: AsmrAudioEngine, prefs: android.content.SharedP
     val coloredNoiseVolumes = remember { mutableStateListOf(*(0..2).map { prefs.getFloat("luminous_noise_volume_$it", 0.42f) }.toTypedArray()) }
     val coloredNoiseEnabled = remember { mutableStateListOf(*(0..2).map { prefs.getBoolean("luminous_noise_enabled_$it", false) }.toTypedArray()) }
     LaunchedEffect(Unit) {
+        prefs.edit().putBoolean("sand_bioluminescent_night", false).apply()
+        bioluminescentNightEnabled = false
         healingVolumes.forEachIndexed { index, level -> audio.setHealingVolume(index, level) }
         for (index in 0..12) {
             val enabled = (healingEnabledMask and (1 shl index)) != 0
@@ -498,6 +498,11 @@ private fun StillwaterApp(audio: AsmrAudioEngine, prefs: android.content.SharedP
                                     bubbleSize = BubbleSize.PETITE
                                     prefs.edit().putInt("bubble_size", BubbleSize.PETITE.ordinal).apply()
                                 }
+                                BubbleSizeChoice("Jumbo", "Large, spacious bubbles", bubbleSize == BubbleSize.BEACH_BALL, false, Modifier.weight(1f), jumbo = true) {
+                                    audio.playUiClick()
+                                    bubbleSize = BubbleSize.BEACH_BALL
+                                    prefs.edit().putInt("bubble_size", BubbleSize.BEACH_BALL.ordinal).apply()
+                                }
                             }
                         }
                         GlassPanel {
@@ -655,66 +660,7 @@ private fun StillwaterApp(audio: AsmrAudioEngine, prefs: android.content.SharedP
                                     }
                                 }
 
-                                Row(
-                                    Modifier.fillMaxWidth()
-                                        .clip(RoundedCornerShape(14.dp))
-                                        .background(
-                                            if (bioluminescentNightEnabled)
-                                                Color(0xFF16404A)
-                                            else
-                                                Color(0x16000000)
-                                        )
-                                        .border(
-                                            1.dp,
-                                            if (bioluminescentNightEnabled)
-                                                Color(0xFF55DCCF).copy(alpha = 0.65f)
-                                            else
-                                                Color(0x22FFFFFF),
-                                            RoundedCornerShape(14.dp)
-                                        )
-                                        .clickable {
-                                            audio.playUiClick()
-
-                                            shorelineEnabled = true
-                                            bioluminescentNightEnabled = true
-
-                                            prefs.edit()
-                                                .putBoolean("sand_shoreline_enabled", true)
-                                                .putBoolean("sand_bioluminescent_night", true)
-                                                .apply()
-
-                                            sandView?.setShorelineEnabled(true)
-                                            sandView?.setBioluminescentNightEnabled(true)
-                                        }
-                                        .padding(12.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Column(Modifier.weight(1f)) {
-                                        Text(
-                                            "Bioluminescent Night",
-                                            color = Pearl,
-                                            fontSize = 14.sp,
-                                            fontWeight = FontWeight.Medium
-                                        )
-
-                                        Text(
-                                            "Glowing plankton, luminous waves and midnight-blue water",
-                                            color = Mist.copy(alpha = 0.78f),
-                                            fontSize = 11.sp
-                                        )
-                                    }
-
-                                    if (bioluminescentNightEnabled) {
-                                        Text(
-                                            "SELECTED",
-                                            color = Color(0xFF70E7DC),
-                                            fontSize = 9.sp,
-                                            letterSpacing = 1.sp
-                                        )
-                                    }
-                                }
-                            }
-                            Row(verticalAlignment = Alignment.CenterVertically) {
+Row(verticalAlignment = Alignment.CenterVertically) {
                                 Text("SAND SOUND CONTROLS", color = Gold, fontSize = 11.sp, letterSpacing = 2.sp, fontWeight = FontWeight.SemiBold)
                                 Spacer(Modifier.weight(1f))
                                 Text("LIVE MIX", color = Teal, fontSize = 9.sp, letterSpacing = 1.sp)
@@ -1038,8 +984,8 @@ private fun SoundPad(title: String, subtitle: String, selected: Boolean, tint: C
 }
 
 @Composable
-private fun BubbleSizeChoice(title: String, subtitle: String, selected: Boolean, petite: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
-    val tint = if (petite) Teal else Gold
+private fun BubbleSizeChoice(title: String, subtitle: String, selected: Boolean, petite: Boolean, modifier: Modifier = Modifier, jumbo: Boolean = false, onClick: () -> Unit) {
+    val tint = when { petite -> Teal; jumbo -> Lavender; else -> Gold }
     Column(modifier.clip(RoundedCornerShape(18.dp))
         .background(if (selected) tint.copy(alpha = .16f) else Color(0x18000000))
         .border(1.dp, if (selected) tint.copy(alpha = .72f) else Color(0x22FFFFFF), RoundedCornerShape(18.dp))
@@ -1049,7 +995,7 @@ private fun BubbleSizeChoice(title: String, subtitle: String, selected: Boolean,
         Box(Modifier.height(38.dp).fillMaxWidth(), contentAlignment = Alignment.Center) {
             Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
                 repeat(3) {
-                    val diameter = if (petite) 10.dp else 15.dp
+                    val diameter = when { petite -> 10.dp; jumbo -> 20.dp; else -> 15.dp }
                     Box(Modifier.size(diameter).clip(CircleShape)
                         .background(Brush.radialGradient(listOf(Color(0x66FFFFFF), tint.copy(alpha = .34f), tint.copy(alpha = .12f))))
                         .border(1.dp, tint.copy(alpha = .72f), CircleShape))
