@@ -63,6 +63,7 @@ class CrystalSingingBowlView(context: Context) : View(context) {
     private var accumulatedAngle = 0.0
     private var rimStrength = 0f
     private var lastStrikeMs = 0L
+    private var lastRimHapticMs = 0L
 
     private val backgroundPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val haloPaint = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -153,8 +154,6 @@ class CrystalSingingBowlView(context: Context) : View(context) {
 
         canvas.drawRect(0f, 0f, w, h, backgroundPaint)
         canvas.drawCircle(bowlCx, bowlCy, bowlRx * 2.15f, haloPaint)
-        drawCandleAtmosphere(canvas, time)
-
         textPaint.textSize = w * .055f
         textPaint.color = 0xFFF2E9D8.toInt()
         canvas.drawText("CRYSTAL SINGING BOWLS", w * .5f, h * .095f, textPaint)
@@ -166,6 +165,8 @@ class CrystalSingingBowlView(context: Context) : View(context) {
         canvas.scale(scale, scale)
         canvas.translate(-bowlCx, -bowlCy)
         drawHeroBowl(canvas, spec, time, now)
+        drawCandleAtmosphere(canvas, time)
+        drawCandleInBowl(canvas, time)
         canvas.restore()
 
         // Swipe affordances and a seven-position index make the collection discoverable.
@@ -231,8 +232,9 @@ class CrystalSingingBowlView(context: Context) : View(context) {
         wellPaint.shader = RadialGradient(bowlCx - r * .12f, top + r * .10f, r * .88f,
             intArrayOf(0xB8F4E3C4.toInt(), 0x788D8172, 0x66736A61), null, Shader.TileMode.CLAMP)
 
-        val candleX = bowlCx + r * .79f
-        val candleY = top - r * .075f
+        // The tea light sits visibly inside the bowl, low in the inner well.
+        val candleX = bowlCx
+        val candleY = top + r * .255f
         candleGlowPaint.shader = RadialGradient(candleX, candleY, r * .88f,
             intArrayOf(0x70FFB85C, 0x35F18A38, 0x12D66B28, 0x0007080B),
             floatArrayOf(0f, .28f, .62f, 1f), Shader.TileMode.CLAMP)
@@ -249,41 +251,52 @@ class CrystalSingingBowlView(context: Context) : View(context) {
         candleWickPaint.strokeWidth = r * .018f
     }
 
-    /** A small tea light sits behind the quartz rim; its warm spill does the lighting. */
+    /** A warm flicker blooms from the tea light inside the quartz vessel. */
     private fun drawCandleAtmosphere(canvas: Canvas, time: Float) {
         val r = bowlRx
         val top = bowlCy - r * .19f
-        val x = bowlCx + r * .79f
-        val y = top - r * .075f
+        val x = bowlCx
+        val y = top + r * .255f
         val flicker = .94f + .06f * sin(time * 7.1f) + .025f * sin(time * 13.7f + .8f)
-        candleGlowPaint.alpha = (220f * flicker).toInt().coerceIn(0, 255)
-        candleFlameGlowPaint.alpha = (230f * flicker).toInt().coerceIn(0, 255)
-        canvas.drawCircle(x, y, r * .88f, candleGlowPaint)
-        canvas.drawCircle(x, y - r * .13f, r * .34f, candleFlameGlowPaint)
+        candleGlowPaint.alpha = (155f * flicker).toInt().coerceIn(0, 255)
+        candleFlameGlowPaint.alpha = (205f * flicker).toInt().coerceIn(0, 255)
+        // Warm light blooms through the frosted quartz from inside the vessel.
+        canvas.drawCircle(x, y, r * .78f, candleGlowPaint)
+        canvas.drawCircle(x, y - r * .08f, r * .30f, candleFlameGlowPaint)
+    }
 
-        // Shallow brushed-metal cup and wax surface; the bowl naturally occludes its lower half.
-        candleCupRect.set(x - r * .14f, y - r * .035f, x + r * .14f, y + r * .14f)
+    /** Draw the small tea light above the inner well so it reads as being inside the bowl. */
+    private fun drawCandleInBowl(canvas: Canvas, time: Float) {
+        val r = bowlRx
+        val top = bowlCy - r * .19f
+        val x = bowlCx
+        val y = top + r * .255f
+        val flicker = .94f + .06f * sin(time * 7.1f) + .025f * sin(time * 13.7f + .8f)
+        candleFlameGlowPaint.alpha = (235f * flicker).toInt().coerceIn(0, 255)
+
+        // Compact warm-metal cup, translucent wax and a gently moving flame.
+        candleCupRect.set(x - r * .105f, y - r * .015f, x + r * .105f, y + r * .095f)
         canvas.drawRoundRect(candleCupRect, r * .035f, r * .035f, candleCupPaint)
-        candleCupTop.set(x - r * .145f, y - r * .065f, x + r * .145f, y + r * .055f)
+        candleCupTop.set(x - r * .11f, y - r * .035f, x + r * .11f, y + r * .045f)
         candleTopPaint.alpha = 245
         canvas.drawOval(candleCupTop, candleTopPaint)
         candleRimPaint.alpha = 225
         canvas.drawOval(candleCupTop, candleRimPaint)
-        candleCupInner.set(x - r * .112f, y - r * .045f, x + r * .112f, y + r * .035f)
+        candleCupInner.set(x - r * .082f, y - r * .022f, x + r * .082f, y + r * .030f)
         candleTopPaint.alpha = 255
         canvas.drawOval(candleCupInner, candleTopPaint)
 
-        val flameHeight = r * (.265f + .012f * sin(time * 8.3f))
-        val flameWidth = r * (.078f + .006f * sin(time * 6.2f + .4f))
+        val flameHeight = r * (.135f + .010f * sin(time * 8.3f))
+        val flameWidth = r * (.042f + .004f * sin(time * 6.2f + .4f))
         candleFlamePath.reset()
-        candleFlamePath.moveTo(x, y - r * .035f)
+        candleFlamePath.moveTo(x, y - r * .020f)
         candleFlamePath.cubicTo(x - flameWidth * 1.08f, y - flameHeight * .42f,
             x + flameWidth * .60f, y - flameHeight * .78f, x + flameWidth * .12f, y - flameHeight)
         candleFlamePath.cubicTo(x + flameWidth * 1.15f, y - flameHeight * .67f,
-            x + flameWidth * .92f, y - flameHeight * .25f, x, y - r * .035f)
+            x + flameWidth * .92f, y - flameHeight * .25f, x, y - r * .020f)
         candleFlamePath.close()
         canvas.drawPath(candleFlamePath, candleFlamePaint)
-        canvas.drawLine(x, y - r * .015f, x, y - r * .075f, candleWickPaint)
+        canvas.drawLine(x, y - r * .010f, x, y - r * .035f, candleWickPaint)
     }
 
     private fun drawHeroBowl(canvas: Canvas, spec: BowlSpec, time: Float, now: Long) {
@@ -311,32 +324,14 @@ class CrystalSingingBowlView(context: Context) : View(context) {
         wellOval.set(bowlCx - r * .77f, top + r * .045f, bowlCx + r * .77f, top + r * .40f)
         canvas.drawOval(wellOval, wellPaint)
 
-        // Thick polished lip with three distinct refractive edges.
+        // Restrained front lip only. The far/top rim is intentionally left clean: no
+        // bright oval tracing the bowl's upper curve and no distracting side streaks.
         rimOval.set(bowlCx - r, top - r * .055f, bowlCx + r, top + r * .53f)
-        rimPaint.color = 0xEAF5E6CF.toInt(); rimPaint.strokeWidth = r * .075f
-        canvas.drawOval(rimOval, rimPaint)
-        rimPaint.color = 0xC9FFE8BD.toInt(); rimPaint.strokeWidth = r * .025f
-        canvas.drawOval(rimOval, rimPaint)
+        rimPaint.color = 0xA8F5E8D5.toInt(); rimPaint.strokeWidth = r * .030f
+        canvas.drawArc(rimOval, 0f, 180f, false, rimPaint)
         innerLipOval.set(rimOval); innerLipOval.inset(r * .075f, r * .055f)
-        fineRimPaint.color = 0xAAAD967A.toInt(); fineRimPaint.strokeWidth = r * .012f
-        canvas.drawOval(innerLipOval, fineRimPaint)
-
-        // Faceted caustic bands and long, soft studio reflections.
-        facetPaint.color = 0x668C806D.toInt(); facetPaint.strokeWidth = r * .012f
-        canvas.drawLine(bowlCx - r * .72f, bowlCy + r * .20f, bowlCx - r * .48f, bottom - r * .08f, facetPaint)
-        canvas.drawLine(bowlCx + r * .72f, bowlCy + r * .20f, bowlCx + r * .48f, bottom - r * .08f, facetPaint)
-        canvas.drawLine(bowlCx - r * .42f, bottom - r * .12f, bowlCx, bottom - r * .025f, facetPaint)
-        canvas.drawLine(bowlCx + r * .42f, bottom - r * .12f, bowlCx, bottom - r * .025f, facetPaint)
-        highlightPath.reset()
-        highlightPath.moveTo(bowlCx - r * .78f, top + r * .25f)
-        highlightPath.cubicTo(bowlCx - r * .73f, bowlCy + r * .34f, bowlCx - r * .55f, bottom - r * .17f, bowlCx - r * .30f, bottom - r * .10f)
-        highlightPaint.color = 0xDDFBE7CA.toInt(); highlightPaint.strokeWidth = r * .035f
-        canvas.drawPath(highlightPath, highlightPaint)
-        highlightPath.reset()
-        highlightPath.moveTo(bowlCx + r * .77f, top + r * .30f)
-        highlightPath.cubicTo(bowlCx + r * .72f, bowlCy + r * .38f, bowlCx + r * .57f, bottom - r * .18f, bowlCx + r * .35f, bottom - r * .12f)
-        highlightPaint.color = 0x77E8B978.toInt(); highlightPaint.strokeWidth = r * .022f
-        canvas.drawPath(highlightPath, highlightPaint)
+        fineRimPaint.color = 0x4DAA9B89.toInt(); fineRimPaint.strokeWidth = r * .009f
+        canvas.drawArc(innerLipOval, 8f, 164f, false, fineRimPaint)
 
         // Fine internal rings shimmer gently when the bowl is excited.
         for (i in 0..2) {
@@ -385,11 +380,15 @@ class CrystalSingingBowlView(context: Context) : View(context) {
                     previousMoveMs = event.eventTime
                     accumulatedAngle = 0.0
                     rimStrength = if (rimTouch) .22f else 0f
-                    if (rimTouch) instrument.setRim(selected, rimStrength) else {
+                    if (rimTouch) {
+                        instrument.setRim(selected, rimStrength)
+                        lastRimHapticMs = event.eventTime
+                        performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP)
+                    } else {
                         instrument.strike(selected)
                         lastStrikeMs = event.eventTime
                     }
-                    performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP)
+                    if (!rimTouch) performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP)
                     invalidate()
                     return true
                 }
@@ -458,6 +457,10 @@ class CrystalSingingBowlView(context: Context) : View(context) {
         val target = (.28f + (angularSpeed / 4.6f).coerceIn(0f, .62f) + (accumulatedAngle / (2.0 * PI)).toFloat().coerceAtMost(.18f)).coerceIn(.25f, 1f)
         rimStrength += (target - rimStrength) * .42f
         instrument.setRim(selected, rimStrength)
+        if (eventTime - lastRimHapticMs >= 55L && abs(delta) >= 0.025) {
+            performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
+            lastRimHapticMs = eventTime
+        }
         previousAngle = angle
         previousMoveMs = eventTime
     }
