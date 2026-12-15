@@ -68,6 +68,7 @@ class CrystalSingingBowlView(context: Context) : View(context) {
     private val haloPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val candleGlowPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val candleFlameGlowPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val candleBouncePaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val bodyPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val frontVeilPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val innerPaint = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -89,6 +90,7 @@ class CrystalSingingBowlView(context: Context) : View(context) {
     private val sliderFill = Paint(Paint.ANTI_ALIAS_FLAG).apply { strokeWidth = 5f; strokeCap = Paint.Cap.ROUND }
     private val sliderThumb = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFFF4F1E9.toInt() }
     private val bowlPath = Path()
+    private val candleWashPath = Path()
     private val highlightPath = Path()
     private val innerOval = RectF()
     private val wellOval = RectF()
@@ -205,8 +207,9 @@ class CrystalSingingBowlView(context: Context) : View(context) {
         haloPaint.shader = RadialGradient(bowlCx, bowlCy + r * .08f, r * 2.15f,
             intArrayOf((spec.color and 0x00FFFFFF) or 0x241A1008, (spec.color and 0x00FFFFFF) or 0x100B0805, 0x0007080B),
             floatArrayOf(0f, .48f, 1f), Shader.TileMode.CLAMP)
-        basePaint.shader = RadialGradient(bowlCx, bottom - r * .02f, r * 1.05f,
-            intArrayOf(0x553A3028, 0x263A3028, 0x0007080B), null, Shader.TileMode.CLAMP)
+        // No luminous ground pool: the bowl casts only a tight, nearly invisible contact shadow.
+        basePaint.shader = RadialGradient(bowlCx, bottom + r * .025f, r * .72f,
+            intArrayOf(0x16000000, 0x0A000000, 0x00000000), null, Shader.TileMode.CLAMP)
         // Frosted quartz: mostly neutral milky translucence, with only a restrained
         // warm transmission where the hidden internal light reaches the walls.
         bodyPaint.shader = LinearGradient(bowlCx - r, top, bowlCx + r, bottom,
@@ -214,8 +217,9 @@ class CrystalSingingBowlView(context: Context) : View(context) {
             floatArrayOf(0f, .28f, .70f, 1f), Shader.TileMode.CLAMP)
         innerPaint.shader = LinearGradient(bowlCx, top, bowlCx, top + r * .48f,
             intArrayOf(0xE7D9D5CB.toInt(), 0xAFAFA69A.toInt(), 0x7A8A8178), null, Shader.TileMode.CLAMP)
-        wellPaint.shader = RadialGradient(bowlCx, bottom - r * .23f, r * .48f,
-            intArrayOf(0x20D99B5A, 0x12A96F3E, 0x006D5540), null, Shader.TileMode.CLAMP)
+        // The interior well is dark and non-emissive. The candle is never drawn as a dot.
+        wellPaint.shader = LinearGradient(bowlCx, top, bowlCx, top + r * .34f,
+            intArrayOf(0x66534A40, 0x553B352F, 0x44332E29), null, Shader.TileMode.CLAMP)
         rimFillPaint.color = 0x55F5F0E8
         rimEdgePaint.color = 0x88F4F0E8.toInt()
         rimInnerPaint.color = 0x66443E37
@@ -223,34 +227,54 @@ class CrystalSingingBowlView(context: Context) : View(context) {
         // The candle itself is deliberately occluded. Only its tiny warm source and
         // the light transmitted through the frosted quartz should be perceived.
         frontVeilPaint.shader = LinearGradient(bowlCx - r, top + r * .2f, bowlCx + r, bottom,
-            intArrayOf(0x18FFFFFF, 0x22F3E9D8, 0x35F1E7D7, 0x24FFFFFF),
+            intArrayOf(0x0AFFFFFF, 0x12F3E9D8, 0x18F1E7D7, 0x0AFFFFFF),
             floatArrayOf(0f, .35f, .68f, 1f), Shader.TileMode.CLAMP)
         val candleX = bowlCx
-        val candleY = bottom - r * .23f
-        candleGlowPaint.shader = RadialGradient(candleX, candleY, r * .82f,
-            intArrayOf(0x35FFD08B, 0x24EBA968, 0x12D18A50, 0x0007080B),
-            floatArrayOf(0f, .26f, .62f, 1f), Shader.TileMode.CLAMP)
-        candleFlameGlowPaint.shader = RadialGradient(candleX, candleY - r * .035f, r * .22f,
-            intArrayOf(0x35FFE0A0, 0x18FFB95F, 0x00FF762B), null, Shader.TileMode.CLAMP)
+        val candleY = bottom - r * .18f
+        // Broad, directional bounce only. No bright centre, flame disc, or source radius.
+        candleGlowPaint.shader = LinearGradient(candleX - r * .35f, candleY,
+            candleX + r * .30f, top + r * .22f,
+            intArrayOf(0x00000000, 0x12D7A36A, 0x18E2B77D, 0x05C58B55),
+            floatArrayOf(0f, .28f, .72f, 1f), Shader.TileMode.CLAMP)
+        candleFlameGlowPaint.shader = null
+        candleBouncePaint.shader = LinearGradient(candleX, bottom - r * .16f,
+            candleX, top + r * .20f,
+            intArrayOf(0x0CD99A5D, 0x0DE2B77D, 0x06C58B55, 0x00000000),
+            floatArrayOf(0f, .28f, .72f, 1f), Shader.TileMode.CLAMP)
     }
 
     /**
-     * A concealed tea-light illusion: no visible cup, wick, or flame silhouette.
-     * Low-amplitude irregular flicker softly transmits through the frosted quartz.
+     * Candle is an occluded warm point source at the inside floor. Only broad,
+     * low-energy bounce/transmission is rendered; the source, flame, holder,
+     * circular footprint and every ray below the bowl are hidden.
      */
     private fun drawCandleAtmosphere(canvas: Canvas, time: Float) {
         val r = bowlRx
         val top = bowlCy - r * .62f
         val bottom = bowlCy + r * .92f
-        val x = bowlCx
-        val y = bottom - r * .23f
-        val flicker = (0.94f + 0.025f * sin(time * 4.1f) +
-            0.014f * sin(time * 9.7f + 1.2f) + 0.008f * sin(time * 15.3f + 0.4f)).coerceIn(0.89f, 1.0f)
-        candleGlowPaint.alpha = (255f * flicker).toInt().coerceIn(0, 255)
-        candleFlameGlowPaint.alpha = (255f * flicker).toInt().coerceIn(0, 255)
-        // Broad, low-opacity inner bounce; the source is below the visible opening.
-        canvas.drawCircle(x, y, r * .48f, candleGlowPaint)
-        canvas.drawCircle(x, y - r * .012f, r * .105f, candleFlameGlowPaint)
+        val flicker = (0.97f + 0.012f * sin(time * 3.7f) +
+            0.006f * sin(time * 8.1f + 1.1f)).coerceIn(0.94f, 1.0f)
+        val save = canvas.save()
+        // Critical: hard-clip all bounce to the vessel silhouette. Nothing can glow
+        // through or below the rounded base onto the background.
+        canvas.clipPath(bowlPath)
+        candleGlowPaint.alpha = (255f * flicker).toInt()
+        candleBouncePaint.alpha = (255f * flicker).toInt()
+        candleWashPath.reset()
+        candleWashPath.moveTo(bowlCx - r * .62f, bottom - r * .10f)
+        candleWashPath.cubicTo(bowlCx - r * .42f, bottom - r * .60f,
+            bowlCx - r * .26f, top + r * .36f,
+            bowlCx + r * .08f, top + r * .23f)
+        candleWashPath.cubicTo(bowlCx + r * .43f, top + r * .40f,
+            bowlCx + r * .53f, bottom - r * .45f,
+            bowlCx + r * .64f, bottom - r * .10f)
+        candleWashPath.close()
+        canvas.drawPath(candleWashPath, candleGlowPaint)
+        // A vertical, upward-only bounce gradient replaces any point/radial glow.
+        // It lights the lower inner wall; the bowl floor and exterior underside stay dark.
+        canvas.drawRect(bowlCx - r * .78f, top + r * .20f,
+            bowlCx + r * .78f, bottom - r * .12f, candleBouncePaint)
+        canvas.restoreToCount(save)
     }
 
     private fun drawHeroBowl(canvas: Canvas, spec: BowlSpec, time: Float, now: Long) {
@@ -263,48 +287,54 @@ class CrystalSingingBowlView(context: Context) : View(context) {
         val pulse = if (active) .5f + .5f * sin(time * 5.4f) else
             (1f - ((now - lastStrikeMs).coerceAtLeast(0L) / 1000f)).coerceIn(0f, 1f)
 
-        // Soft contact shadow only; no pedestal ring or decorative contour.
-        canvas.drawOval(bowlCx - r * .84f, bottom - r * .04f,
-            bowlCx + r * .84f, bottom + r * .13f, basePaint)
+        // Tight contact shadow only; remove the old oversized luminous oval under the bowl.
+        canvas.drawOval(bowlCx - r * .70f, bottom + r * .005f,
+            bowlCx + r * .70f, bottom + r * .075f, basePaint)
 
-        // Reference-matched vessel: open cylindrical mouth, tall near-vertical walls,
-        // slight inward taper, and a broad rounded quartz heel.
+        // A bowl is a hollow vessel, not a capped cylinder. The body silhouette
+        // follows the FRONT half of the mouth ellipse; there is deliberately no
+        // straight close-line across the top and therefore no 90-degree corners.
         bowlPath.reset()
-        bowlPath.moveTo(left, top + r * .035f)
-        bowlPath.cubicTo(left - r * .015f, top + r * .42f,
-            bowlCx - r * .91f, bottom - r * .20f,
-            bowlCx - r * .70f, bottom - r * .055f)
-        bowlPath.cubicTo(bowlCx - r * .48f, bottom + r * .035f,
-            bowlCx + r * .48f, bottom + r * .035f,
-            bowlCx + r * .70f, bottom - r * .055f)
-        bowlPath.cubicTo(bowlCx + r * .91f, bottom - r * .20f,
-            right + r * .015f, top + r * .42f,
-            right, top + r * .035f)
+        bowlPath.moveTo(left, top + r * .13f)
+        bowlPath.cubicTo(left - r * .015f, top + r * .48f,
+            bowlCx - r * .91f, bottom - r * .22f,
+            bowlCx - r * .72f, bottom - r * .065f)
+        bowlPath.cubicTo(bowlCx - r * .48f, bottom + r * .025f,
+            bowlCx + r * .48f, bottom + r * .025f,
+            bowlCx + r * .72f, bottom - r * .065f)
+        bowlPath.cubicTo(bowlCx + r * .91f, bottom - r * .22f,
+            right + r * .015f, top + r * .48f,
+            right, top + r * .13f)
+        // Front rim is an arc, not a straight horizontal cap.
+        bowlPath.cubicTo(bowlCx + r * .60f, top + r * .34f,
+            bowlCx - r * .60f, top + r * .34f,
+            left, top + r * .13f)
         bowlPath.close()
-        canvas.drawPath(bowlPath, bodyPaint)
 
-        // Open interior: one soft ellipse, no concentric decorative rings.
-        innerOval.set(left, top - r * .025f, right, top + r * .36f)
+        // Back wall/opening first. Its top edge is a single soft ellipse, with a
+        // dark cavity so the viewer reads a genuinely hollow quartz vessel.
+        innerOval.set(left, top - r * .055f, right, top + r * .30f)
         canvas.drawOval(innerOval, innerPaint)
-        wellOval.set(bowlCx - r * .78f, top + r * .055f,
-            bowlCx + r * .78f, top + r * .315f)
+        wellOval.set(bowlCx - r * .72f, top + r * .045f,
+            bowlCx + r * .72f, top + r * .255f)
         canvas.drawOval(wellOval, wellPaint)
 
-        // Internal candlelight is placed behind the translucent front wall and kept
-        // deliberately faint, so it reads as light inside the quartz, not an LED.
+        // Warm bounce is clipped to the vessel. It is painted behind the frosted
+        // front shell, so the tea light itself can never be seen as a glowing ball.
+        canvas.drawPath(bowlPath, bodyPaint)
         drawCandleAtmosphere(canvas, time)
 
-        // A real open mouth with visible wall thickness: a soft back lip, a dark
-        // inner wall, and a rounded foreground lip. The double ellipse is narrow,
-        // continuous and follows the bowl's circular rim rather than forming corners.
-        rimOval.set(left - r * .012f, top - r * .045f,
-            right + r * .012f, top + r * .285f)
+        // One restrained, rounded quartz lip. The outer ellipse defines the rim;
+        // the dark inner surface defines thickness without extra decorative rings.
+        rimOval.set(left - r * .008f, top - r * .055f,
+            right + r * .008f, top + r * .285f)
         canvas.drawOval(rimOval, rimFillPaint)
-        rimInnerOval.set(left + r * .055f, top + r * .015f,
-            right - r * .055f, top + r * .245f)
+        rimInnerOval.set(left + r * .045f, top + r * .005f,
+            right - r * .045f, top + r * .235f)
         canvas.drawOval(rimInnerOval, rimInnerPaint)
-        canvas.drawOval(rimOval, rimEdgePaint)
-        // The lower half of the ellipse is the near edge the player can trace.
+        rimEdgePaint.strokeWidth = max(1.4f, r * .012f)
+        canvas.drawArc(rimOval, 0f, 360f, false, rimEdgePaint)
+        // Slightly brighter front edge gives a finger-traceable rounded lip.
         canvas.drawArc(rimOval, 0f, 180f, false, rimEdgePaint)
 
         // Soft front-wall transmission veil. It removes any hard source edge and lets
