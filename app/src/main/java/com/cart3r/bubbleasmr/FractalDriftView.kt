@@ -444,6 +444,8 @@ private class FractalRenderer(
     private var familyOrder = sessionSeed.familyOrder.copyOf()
     private var familyOrderMood = sessionSeed.initialMood
     private var lastFamilyCycle = -1
+    private var lastKaleidoVisit = -1
+    private var lastNeuralVisit = -1
     private var familyOrderStartCycle = 0
     private var activeFamilyId = sessionSeed.openingFamily
     private var program = 0
@@ -539,6 +541,22 @@ private class FractalRenderer(
         val nowNs = System.nanoTime()
         val t = (nowNs - startNs) / 1_000_000_000f
         sceneTimeSeconds = t
+        // Mirror the shader's post-fade family clocks in the host log so device
+        // testing can confirm the scene changes only after each camera arrival.
+        val kaleidoVisit = kotlin.math.floor((t + 50.0f) / 75.0f).toInt()
+        if (kaleidoVisit != lastKaleidoVisit) {
+            val seedOffset = kotlin.math.floor(worldSeed * 997.0f).toInt() % 16
+            val style = (kaleidoVisit + 2 + seedOffset) % 16
+            Log.i("FractalDrift", "KALEIDO_FAMILY postFadeVisit=$kaleidoVisit style=$style/16 variant=${kaleidoVisit % 3}")
+            lastKaleidoVisit = kaleidoVisit
+        }
+        val neuralVisit = kotlin.math.floor((t + 25.0f) / 75.0f).toInt()
+        if (neuralVisit != lastNeuralVisit) {
+            val seedOffset = kotlin.math.floor(worldSeed * 997.0f).toInt() % 16
+            val style = (neuralVisit + 1 + seedOffset) % 16
+            Log.i("FractalDrift", "NEURAL_FAMILY postFadeVisit=$neuralVisit style=$style/16 variant=${neuralVisit % 3}")
+            lastNeuralVisit = neuralVisit
+        }
         val realmCycle = kotlin.math.floor(t / 25.0f).toInt()
         if (realmCycle != lastFamilyCycle) {
             val requestedMood = mood.coerceIn(0, 5)
@@ -1315,8 +1333,7 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
             // Sixteen distinct kaleidoscope families. Every family uses a different
             // geometric construction; the three deterministic visit variants alter
             // its proportions without changing the 25-second realm cadence.
-            vec3 kaleidoFamilyFields(vec2 p,int style,float t,float bass,float mid,float treble,float air){
-                float variation=mod(floor(t/75.0)+floor(uWorldSeed*31.0),3.0);
+            vec3 kaleidoFamilyFields(vec2 p,int style,float t,float bass,float mid,float treble,float air,float variation){
                 p=rot2(p,variation*0.17);
                 p*=1.0+variation*0.055;
                 float r=max(length(p),0.0001);
@@ -1416,9 +1433,28 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
                 return clamp(vec3(line,facet,ring)*vec3(1.0,detailScale,detailScale),0.0,1.5);
             }
 
-            // Sixteen bounded neural topologies. The existing fixed eight-edge
-            // budget is retained; each style now has a distinct spatial grammar.
-            vec2 neuralNode(int index,int style,float t,float bass){
+            // Sixteen bounded neural topologies. Node placement AND edge routing
+            // vary by family; the fixed eight-edge budget remains unchanged.
+            int neuralEdgeTarget(int edge,int style){
+                if(style==0) return (edge+1)%8;                 // perimeter ring
+                if(style==1) return (edge+2)%8;                 // skip-one star
+                if(style==2) return (edge+3)%8;                 // long chord weave
+                if(style==3) return (edge+4)%8;                 // diametric bridges
+                if(style==4) return (edge*3+1)%8;               // crossed permutation
+                if(style==5) return (edge%2==0)?(edge+1)%8:(edge+3)%8; // paired clusters
+                if(style==6) return (edge+5)%8;                 // reverse chord flow
+                if(style==7) return (edge*5+1)%8;               // crystalline star graph
+                if(style==8) return (edge<4)?0:4;               // mycelium hub branches
+                if(style==9) return (edge%2==0)?(edge+1)%8:(edge+2)%8; // vascular ladder
+                if(style==10) return (edge*5+3)%8;               // Physarum adaptive mesh
+                if(style==11) return (edge<4)?(edge+1)%4:4+((edge-3)%4); // two swarm lanes
+                if(style==12) return (edge+4)%8;                // cosmic chord diameters
+                if(style==13) return (edge<4)?edge+4:(edge+1)%8; // cortex layer bridges
+                if(style==14) return (edge<4)?3:7;               // dual dendritic root trees
+                return (edge+6)%8;                               // reverse synaptic wavefront
+            }
+
+            vec2 neuralNode(int index,int style,float t,float bass,float variation){
                 float i=float(index);
                 float a=i*2.399963+t*0.028;
                 float r=0.20+0.58*fract(i*0.137+t*(0.025+bass*0.008));
@@ -1481,6 +1517,8 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
                     r=0.16+i*0.075+0.07*sin(t*0.09+i*1.4);
                     p=vec2(cos(a),sin(a))*r;
                 }
+                p=rot2(p,variation*0.13);
+                p*=1.0+variation*0.045;
                 return p+vec2(0.035*sin(i*1.7+t*0.05),0.035*cos(i*1.3+t*0.045));
             }
 
@@ -1488,6 +1526,15 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
                 float hue=fract(x*0.31+0.04);
                 vec3 c=hsv2rgb(vec3(hue,0.96,0.98));
                 return pow(max(c,vec3(0.0)),vec3(0.78))*1.18;
+            }
+
+            // Touches are captured in normalized screen space. Apply the same
+            // camera framing transform before comparing them with realm-space art.
+            vec2 touchToRealmPlane(vec2 uv,float aspectX,float yaw,vec2 drift,vec2 pan,float zoom){
+                vec2 q=vec2((uv.x-0.5)*aspectX,0.5-uv.y);
+                q=rot2(q,yaw);
+                q=(q+drift+pan)/max(zoom,0.0001);
+                return q;
             }
 
 """
@@ -1808,23 +1855,26 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
                 float kDepth=fract(t*0.105+kRadius*0.19+kBass*0.045);
                 float kTunnelRadius=0.18+0.82*kDepth;
                 float kRadial=abs(kRadius-kTunnelRadius);
-                // Select the next Kaleidoscope family exactly when its camera
-                // crossfade begins (journeyTime 21s), then hold it for the visit.
+                // Hold the incoming family through the 21–25s camera fade. Switch family
+                // and structural variant together only when the camera arrives at 25s.
                 // The previous version began morphing to another family during the
                 // outgoing fade, making a new design visible before the camera arrived.
-                int kVisitCycle=int(floor((t+54.0)/75.0));
+                int kVisitCycle=int(floor((t+50.0)/75.0));
                 int kSeedOffset=int(mod(floor(uWorldSeed*997.0),16.0));
                 int kFamily=(kVisitCycle+2+kSeedOffset)%16;
+                float kVariation=float(kVisitCycle%3);
                 vec3 kFields=vec3(0.0);
                 if(kaleidoWeight>0.001){
-                    kFields=kaleidoFamilyFields(kaleidoCamera,kFamily,t,kBass,kMid,kTreble,kAir);
+                    kFields=kaleidoFamilyFields(kaleidoCamera,kFamily,t,kBass,kMid,kTreble,kAir,kVariation);
                 }
                 float kLines=kFields.x;
                 float kEdges=kFields.y;
                 float kRings=kFields.z;
                 float kCenter=exp(-kRadius*(1.5+kBass*0.4));
+                // Render touch ripples in screen space so their origin is exactly
+                // the finger location, independent of camera zoom, rotation or warp.
                 vec2 kTouchCenter=vec2((uTouch.x-0.5)*aspect.x,0.5-uTouch.y);
-                vec2 kLiveTouchDelta=kaleidoCamera-kTouchCenter;
+                vec2 kLiveTouchDelta=lrScreenUv-kTouchCenter;
                 float kTouch=exp(-dot(kLiveTouchDelta,kLiveTouchDelta)*13.0)*
                     clamp(uTouchStrength,0.0,1.0);
                 float kTouchRipple=exp(-abs(length(kLiveTouchDelta)-(0.035+fract(t*0.24)*0.55))*25.0)*kTouch;
@@ -1848,8 +1898,8 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
                         vec4 touchSeed=uSeeds[ti];
                         int touchRealm=int(mod(floor(touchSeed.w*1000.0+0.5),10.0));
                         if(touchRealm==1 && touchSeed.z>=0.0 && touchSeed.z<6.5){
-                            vec2 touchCenter=(vec2(touchSeed.x,1.0-touchSeed.y)-0.5)*aspect;
-                            vec2 touchDelta=kaleidoCamera-touchCenter;
+                            vec2 touchCenter=vec2((touchSeed.x-0.5)*aspect.x,0.5-touchSeed.y);
+                            vec2 touchDelta=lrScreenUv-touchCenter;
                             float touchAge=touchSeed.z;
                             float fade=1.0-smoothstep(4.7,6.5,touchAge);
                             float radius=length(touchDelta);
@@ -1859,8 +1909,19 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
                             float innerRipple=exp(-abs(radius-(expandingRadius*0.58))*27.0);
                             float facets=exp(-abs(sin(angle*kSectors*0.5+phase*0.18+touchSeed.w*8.0))*20.0);
                             float local=exp(-dot(touchDelta,touchDelta)*5.5);
-                            vec3 hue=tropicalPrism(angle*0.31+phase+touchAge*0.12+touchSeed.w*0.2);
-                            kaleidoTouchColor+=hue*(ripple*0.66+innerRipple*0.24+facets*local*0.30)*fade;
+                            int touchMode=int(mod(floor(touchSeed.w*100.0+0.5),10.0))-1;
+                            float effect=ripple*0.66+innerRipple*0.24+facets*local*0.30;
+                            if(touchMode==1) effect=exp(-abs(sin(angle*6.0+radius*13.0-touchAge*1.7))*18.0)*exp(-radius*0.9);
+                            else if(touchMode==2) effect=exp(-abs(sin(angle*9.0+log(radius+0.08)*7.0+touchAge))*19.0);
+                            else if(touchMode==3) effect=exp(-abs(sin(radius*23.0+sin(angle*7.0)*2.0-touchAge*2.0))*22.0);
+                            else if(touchMode==4) effect=exp(-abs(sin(angle*5.0-log(radius+0.1)*8.0+touchAge))*20.0);
+                            else if(touchMode==5) effect=max(ripple,exp(-abs(sin(angle*12.0+radius*8.0))*24.0))*local;
+                            else if(touchMode==6) effect=exp(-abs(sin(angle*kSectors*0.5+touchAge*0.8))*25.0)*exp(-abs(radius-expandingRadius*1.35)*8.0);
+                            else if(touchMode==7) effect=(ripple+innerRipple)*0.5+exp(-abs(radius-(expandingRadius*1.7))*30.0)*0.5;
+                            else if(touchMode==8) effect=exp(-abs(sin(angle*4.0+sin(radius*10.0-touchAge)*2.0))*20.0)*local;
+                            else if(touchMode==9) effect=exp(-abs(sin(angle*12.0+phase))*22.0)*exp(-radius*1.4);
+                            vec3 hue=tropicalPrism(angle*0.31+phase+touchAge*0.12+touchSeed.w*0.2+float(touchMode)*0.19);
+                            kaleidoTouchColor+=hue*effect*fade;
                         }
                     }
                 }
@@ -1874,12 +1935,13 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
                 float nGlow=band13*0.22+band14*0.24+band15*0.26+band16*0.28;
                 float nPulse=band17*0.22+band18*0.24+band19*0.26+band20*0.28;
                 float nSpark=airDetail;
-                // Neural topology changes only when the camera begins its fade
-                // into Neural Cosmos (journeyTime 46s), then remains stable until
-                // the next Neural Cosmos visit.
-                int nVisitCycle=int(floor((t+29.0)/75.0));
+                // Hold the incoming topology through the 46–50s camera fade. Switch
+                // family and structural variant together only when the camera arrives at 50s;
+                // hold that selection for the full Neural Cosmos visit.
+                int nVisitCycle=int(floor((t+25.0)/75.0));
                 int nSeedOffset=int(mod(floor(uWorldSeed*997.0),16.0));
                 int nFamily=(nVisitCycle+1+nSeedOffset)%16;
+                float nVariation=float(nVisitCycle%3);
                 vec2 neuralUv=rot2(plane*0.72,cameraYaw*0.18);
                 neuralUv+=vec2(uCamera.x*0.12,uCamera.y*0.08);
                 neuralUv.x+=sin(t*0.12+neuralUv.y*1.7)*0.035;
@@ -1891,8 +1953,8 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
                 for(int ni=0;ni<8;ni++){
                     if(float(ni)>=(uThermalLevel>=3.0?4.0:(uThermalLevel>=2.0?6.0:8.0))) break;
                     float fi=float(ni);
-                    vec2 na=neuralNode(ni,nFamily,t,nBass);
-                    vec2 nb=neuralNode((ni+1)%8,nFamily,t,nBass);
+                    vec2 na=neuralNode(ni,nFamily,t,nBass,nVariation);
+                    vec2 nb=neuralNode(neuralEdgeTarget(ni,nFamily),nFamily,t,nBass,nVariation);
                     na+=vec2(uCamera.x*0.07,uCamera.y*0.055);
                     nb+=vec2(uCamera.x*0.07,uCamera.y*0.055);
                     float d=segmentDistance(neuralUv,na,nb);
@@ -1909,7 +1971,13 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
                 // Neural touches select nearby nodes and energize their connecting
                 // filaments. The fixed 2x8 loops are bounded and reuse the existing
                 // topology; no particles, dynamic arrays, or fractal field are added.
-                vec2 neuralTouch=vec2((uTouch.x-0.5)*aspect.x,0.5-uTouch.y);
+                vec2 neuralTouchScreen=vec2((uTouch.x-0.5)*aspect.x,0.5-uTouch.y);
+                vec2 neuralTouchPlane=touchToRealmPlane(uTouch.xy,aspect.x,cameraYaw,cameraDrift,turnPan,zoom);
+                neuralTouchPlane.y+=uCamera.y*0.13;
+                vec2 neuralTouch=rot2(neuralTouchPlane*0.72,cameraYaw*0.18)+
+                    vec2(uCamera.x*0.12,uCamera.y*0.08);
+                neuralTouch.x+=sin(t*0.12+neuralTouch.y*1.7)*0.035;
+                neuralTouch.y+=cos(t*0.10+neuralTouch.x*1.5)*0.025;
                 float neuralLiveStrength=clamp(uTouchStrength,0.0,1.0);
                 float touchActivatedNodes=0.0;
                 float touchActivatedBranches=0.0;
@@ -1919,35 +1987,58 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
                         vec4 touchSeed=uSeeds[ti];
                         int touchRealm=int(mod(floor(touchSeed.w*1000.0+0.5),10.0));
                         if(touchRealm==2 && touchSeed.z>=0.0 && touchSeed.z<7.0){
-                            vec2 touchCenter=(vec2(touchSeed.x,1.0-touchSeed.y)-0.5)*aspect;
+                            vec2 seedPlane=touchToRealmPlane(touchSeed.xy,aspect.x,cameraYaw,cameraDrift,turnPan,zoom);
+                            seedPlane.y+=uCamera.y*0.13;
+                            vec2 touchCenter=rot2(seedPlane*0.72,cameraYaw*0.18)+
+                                vec2(uCamera.x*0.12,uCamera.y*0.08);
+                            touchCenter.x+=sin(t*0.12+touchCenter.y*1.7)*0.035;
+                            touchCenter.y+=cos(t*0.10+touchCenter.x*1.5)*0.025;
+                            vec2 touchCenterScreen=vec2((touchSeed.x-0.5)*aspect.x,0.5-touchSeed.y);
                             float age=touchSeed.z;
                             float fade=1.0-smoothstep(5.0,7.0,age);
-                            float distanceFromTouch=length(neuralUv-touchCenter);
+                            float distanceFromTouch=length(lrScreenUv-touchCenterScreen);
                             float waveRadius=0.035+age*0.17;
-                            neuralTouchPulse+=exp(-abs(distanceFromTouch-waveRadius)*34.0)*fade;
+                            int touchMode=int(mod(floor(touchSeed.w*100.0+0.5),10.0))-1;
+                            float pulse=exp(-abs(distanceFromTouch-waveRadius)*34.0);
+                            if(touchMode==1) pulse=exp(-abs(distanceFromTouch-(waveRadius*0.62))*30.0)+
+                                exp(-abs(distanceFromTouch-(waveRadius*1.42))*30.0);
+                            else if(touchMode==2) pulse=exp(-abs(sin(atan((neuralUv-touchCenter).y,(neuralUv-touchCenter).x)*5.0+distanceFromTouch*8.0-age))*18.0);
+                            else if(touchMode==3) pulse=exp(-distanceFromTouch*distanceFromTouch*16.0)*
+                                (0.55+0.45*sin(age*4.0+distanceFromTouch*18.0));
+                            else if(touchMode==4) pulse=exp(-abs(sin(atan((neuralUv-touchCenter).y,(neuralUv-touchCenter).x)*8.0))*22.0)*
+                                exp(-abs(distanceFromTouch-waveRadius*1.2)*8.0);
+                            else if(touchMode==5) pulse=exp(-abs(distanceFromTouch-(waveRadius+0.10*sin(age*2.0)))*26.0);
+                            else if(touchMode==6) pulse=exp(-abs(sin(distanceFromTouch*22.0-age*2.0))*20.0)*exp(-distanceFromTouch*0.7);
+                            else if(touchMode==7) pulse=exp(-abs(distanceFromTouch-waveRadius*1.7)*24.0)*
+                                (0.5+0.5*cos(atan((neuralUv-touchCenter).y,(neuralUv-touchCenter).x)*4.0));
+                            else if(touchMode==8) pulse=exp(-abs(sin(distanceFromTouch*15.0+sin(atan((neuralUv-touchCenter).y,(neuralUv-touchCenter).x)*3.0)*2.0))*18.0);
+                            else if(touchMode==9) pulse=exp(-abs(sin(atan((neuralUv-touchCenter).y,(neuralUv-touchCenter).x)*8.0+age))*20.0)*exp(-distanceFromTouch*1.1);
+                            neuralTouchPulse+=pulse*fade;
                             for(int ni=0;ni<8;ni++){
                                 if(float(ni)>=(uThermalLevel>=3.0?4.0:(uThermalLevel>=2.0?6.0:8.0))) break;
-                                vec2 na=neuralNode(ni,nFamily,t,nBass)+vec2(uCamera.x*0.07,uCamera.y*0.055);
-                                vec2 nb=neuralNode((ni+1)%8,nFamily,t,nBass)+vec2(uCamera.x*0.07,uCamera.y*0.055);
+                                vec2 na=neuralNode(ni,nFamily,t,nBass,nVariation)+vec2(uCamera.x*0.07,uCamera.y*0.055);
+                                vec2 nb=neuralNode(neuralEdgeTarget(ni,nFamily),nFamily,t,nBass,nVariation)+vec2(uCamera.x*0.07,uCamera.y*0.055);
                                 float nearA=exp(-length(na-touchCenter)*8.5)*fade;
                                 float nearB=exp(-length(nb-touchCenter)*8.5)*fade;
                                 float activation=max(nearA,nearB);
+                                float modeGain=(touchMode==3 || touchMode==6)?1.45:
+                                    ((touchMode==1 || touchMode==7)?0.78:1.0);
                                 float nodeA=exp(-dot(neuralUv-na,neuralUv-na)*(105.0+nBass*24.0));
                                 float nodeB=exp(-dot(neuralUv-nb,neuralUv-nb)*(105.0+nBass*24.0));
                                 float branchDistance=segmentDistance(neuralUv,na,nb);
                                 float branch=exp(-branchDistance*(92.0+nGlow*18.0));
                                 float liveA=exp(-length(na-neuralTouch)*8.5)*neuralLiveStrength;
                                 float liveB=exp(-length(nb-neuralTouch)*8.5)*neuralLiveStrength;
-                                touchActivatedNodes+=(nodeA*nearA+nodeB*nearB)*1.35+
-                                    (nodeA*liveA+nodeB*liveB)*1.10;
-                                touchActivatedBranches+=branch*(activation*0.95+max(liveA,liveB)*0.78);
+                                touchActivatedNodes+=(nodeA*nearA+nodeB*nearB)*1.35*modeGain+
+                                    (nodeA*liveA+nodeB*liveB)*1.10*modeGain;
+                                touchActivatedBranches+=branch*(activation*0.95+max(liveA,liveB)*0.78)*modeGain;
                             }
                         }
                     }
                 }
                 networkNodes+=touchActivatedNodes;
                 networkLines+=touchActivatedBranches;
-                vec2 neuralLiveDelta=neuralUv-neuralTouch;
+                vec2 neuralLiveDelta=lrScreenUv-neuralTouchScreen;
                 float neuralTouchGlow=exp(-dot(neuralLiveDelta,neuralLiveDelta)*18.0)*neuralLiveStrength;
                 float neuralTouchWave=exp(-abs(length(neuralLiveDelta)-fract(t*0.28)*0.65)*24.0)*neuralTouchGlow;
                 float neuralTropical=0.34+0.26*sin(t*0.021+phase+float(nFamily));
