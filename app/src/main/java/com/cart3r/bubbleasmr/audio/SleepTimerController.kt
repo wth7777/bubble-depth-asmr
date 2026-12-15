@@ -66,7 +66,7 @@ class SleepTimerController {
     fun isRunning(): Boolean = state == State.RUNNING
 
     fun startTimer(durationMinutes: Long, fadeDurationMinutes: Long) {
-        require(durationMinutes in supportedDurations) { "Unsupported duration: $durationMinutes" }
+        require(durationMinutes.toInt() in supportedDurations) { "Unsupported duration: $durationMinutes" }
         require(fadeDurationMinutes <= durationMinutes) { "Fade cannot exceed timer duration" }
 
         val now = SystemClock.elapsedRealtime()
