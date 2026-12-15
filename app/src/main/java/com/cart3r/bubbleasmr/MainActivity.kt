@@ -350,7 +350,15 @@ private fun StillwaterApp(audio: AsmrAudioEngine, prefs: android.content.SharedP
         onPrimary = Night, onBackground = Pearl, onSurface = Pearl
     )) {
         Box(Modifier.fillMaxSize().background(Night)) {
-            if (playing && selectedDrift == "fractal") {
+            if (playing && selectedDrift == "crystal") {
+                AndroidView(
+                    modifier = Modifier.fillMaxSize(),
+                    factory = { context -> CrystalSingingBowlView(context) }
+                )
+                Box(Modifier.fillMaxWidth().padding(16.dp), contentAlignment = Alignment.TopStart) {
+                    GlassButton("‹  MENU") { playing = false }
+                }
+            } else if (playing && selectedDrift == "fractal") {
                 AndroidView(
                     modifier = Modifier.fillMaxSize(),
                     factory = { context ->
@@ -474,6 +482,14 @@ private fun StillwaterApp(audio: AsmrAudioEngine, prefs: android.content.SharedP
                                 selectedDrift = "fractal"
                                 prefs.edit().putString("selected_drift", "fractal").apply()
                                 expandedDrift = if (expandedDrift == "fractal") null else "fractal"
+                            }
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            DriftModeChoice("CRYSTAL SINGING BOWLS", expandedDrift == "crystal", Color(0xFFB7D9E3), Modifier.fillMaxWidth()) {
+                                audio.playUiClick()
+                                selectedDrift = "crystal"
+                                prefs.edit().putString("selected_drift", "crystal").apply()
+                                expandedDrift = if (expandedDrift == "crystal") null else "crystal"
                             }
                         }
                     }
