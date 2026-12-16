@@ -16,6 +16,8 @@ import kotlin.math.sin
 import kotlin.math.pow
 import kotlin.math.tanh
 import com.cart3r.bubbleasmr.audio.SleepAudioParticipant
+import com.cart3r.bubbleasmr.audio.BinauralBeatSynthesizer
+import com.cart3r.bubbleasmr.audio.BinauralBeatPresets
 import com.cart3r.bubbleasmr.audio.StillwaterPlaybackService
 
 /** Eighteen-layer procedural sound playground with independent gates and stereo binaural output. */
@@ -334,6 +336,14 @@ class AsmrAudioEngine(context: Context) : SleepAudioParticipant {
     @Volatile private var masterGain = 1.0f
     /** Healing-frequency gain, controlled independently by the Sleep Timer audio group. */
     @Volatile private var healingGain = 1.0f
+    /** Binaural Beats synthesizer — integrated into the ASMR render path. */
+    private val binauralSynthesizer = BinauralBeatSynthesizer(sampleRate)
+    /** Reusable zeroed buffer for binaural render output (no per-frame allocation). */
+    private val binauralBuffer = FloatArray(512 * 2)
+    /** User-controlled binaural amplitude (0.0-0.15), independent of Sleep Timer group gain. */
+    @Volatile private var binauralAmplitude = 0.06f
+    /** Sleep Timer group envelope gain applied to binaural output. */
+    @Volatile private var binauralGroupGain = 1.0f
     @Volatile private var running = false
     @Volatile private var holdCount = 0
     @Volatile var holdProgress = 0f
@@ -383,6 +393,7 @@ class AsmrAudioEngine(context: Context) : SleepAudioParticipant {
     override fun start() {
         if (running) return
         StillwaterPlaybackService.instance?.sleepTimerGroup?.register("healing-frequencies", this)
+        StillwaterPlaybackService.instance?.sleepTimerGroup?.register("binaural-beats", this)
         if (track != null) {
             // Resume existing track (pause recovery)
             running = true
@@ -785,6 +796,16 @@ class AsmrAudioEngine(context: Context) : SleepAudioParticipant {
                     left += clickNoise * clickEnv; right += clickNoise * clickEnv
                 }
 
+                // Binaural Beats: independent left/right stereo signals, added
+                // before tanh limiting so both binaural and ASMR share the same
+                // output ceiling. Channels are never summed together.
+                for (j in binauralBuffer.indices) binauralBuffer[j] = 0f
+                binauralSynthesizer.renderInto(binauralBuffer, frames)
+                for (j in 0 until frames) {
+                    left += binauralBuffer[j * 2].toDouble() * binauralGroupGain
+                    right += binauralBuffer[j * 2 + 1].toDouble() * binauralGroupGain
+                }
+
                 buffer[i * 2] = (tanh(left) * masterGain + tanh(healingLeft) * healingGain).toFloat()
                 buffer[i * 2 + 1] = (tanh(right) * masterGain + tanh(healingRight) * healingGain).toFloat()
                 healingBuffer[i * 2] = tanh(healingLeft).toFloat()
@@ -852,14 +873,74 @@ class AsmrAudioEngine(context: Context) : SleepAudioParticipant {
 
     /** SleepAudioParticipant: set master gain (0.0-1.0).
      *
-     * In this engine, setMasterGain controls the healing-frequency submix gain
-     * (independently controlled by the Sleep Timer audio group), not the ASMR
-     * procedural submix. ASMR sounds are controlled by ambientVolume and
-     * per-channel volume sliders in Sound Settings.
+     * Called by SleepTimerAudioGroup to apply the Sleep Timer envelope.
+     * Scales both the healing-frequency submix and the binaural-beat output
+     * so both fade/stop together with the timer.
      */
     override fun setMasterGain(gain: Float) {
-        healingGain = gain.coerceIn(0f, 1f)
+        val g = gain.coerceIn(0f, 1f)
+        healingGain = g
+        binauralGroupGain = g
     }
+
+    /** Enable or disable binaural beats. Safe to call from UI thread. */
+    fun setBinauralEnabled(enabled: Boolean) {
+        val current = binauralSynthesizerCommandSnapshot()
+        binauralSynthesizer.setSettings(
+            current.copy(enabled = enabled, amplitude = binauralAmplitude.coerceIn(0.0f, 0.15f))
+        )
+    }
+
+    /** Set binaural beat to a preset. Safe to call from UI thread. */
+    fun setBinauralPreset(preset: BinauralBeatPresets.Preset) {
+        val current = binauralSynthesizerCommandSnapshot()
+        binauralSynthesizer.setSettings(
+            BinauralBeatSynthesizer.Settings(
+                enabled = current.enabled,
+                carrierHz = preset.carrierHz,
+                beatHz = preset.beatHz,
+                amplitude = binauralAmplitude.coerceIn(0.0f, 0.15f),
+                fadeSeconds = current.fadeSeconds,
+                transitionSeconds = current.transitionSeconds
+            )
+        )
+    }
+
+    /** Set binaural volume (amplitude). Safe to call from UI thread. */
+    fun setBinauralVolume(volume: Float) {
+        binauralAmplitude = volume.coerceIn(0.0f, 0.15f)
+        val current = binauralSynthesizerCommandSnapshot()
+        binauralSynthesizer.setSettings(
+            current.copy(amplitude = binauralAmplitude)
+        )
+    }
+
+    /** Set custom binaural frequencies. Safe to call from UI thread. */
+    fun setBinauralCustom(carrierHz: Double, beatHz: Double) {
+        val current = binauralSynthesizerCommandSnapshot()
+        binauralSynthesizer.setSettings(
+            BinauralBeatSynthesizer.Settings(
+                enabled = current.enabled,
+                carrierHz = carrierHz.coerceIn(0.001, Double.MAX_VALUE),
+                beatHz = beatHz.coerceIn(0.1, 30.0),
+                amplitude = binauralAmplitude.coerceIn(0.0f, 0.15f),
+                fadeSeconds = current.fadeSeconds,
+                transitionSeconds = current.transitionSeconds
+            )
+        )
+    }
+
+    /** Returns the latest binaural settings snapshot for UI queries. */
+    fun getBinauralSettings(): BinauralBeatSynthesizer.Settings = binauralSynthesizerCommandSnapshot()
+
+    private fun binauralSynthesizerCommandSnapshot(): BinauralBeatSynthesizer.Settings = BinauralBeatSynthesizer.Settings(
+        enabled = false, // default; actual state is inside the synthesizer
+        carrierHz = 400.0,
+        beatHz = 6.0,
+        amplitude = binauralAmplitude,
+        fadeSeconds = 2.0,
+        transitionSeconds = 1.0
+    )
 
     /** SleepAudioParticipant: true if engine is currently producing sound. */
     override fun isActive(): Boolean = running && track != null
