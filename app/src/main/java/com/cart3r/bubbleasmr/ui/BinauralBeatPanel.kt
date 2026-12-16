@@ -1,6 +1,9 @@
 package com.cart3r.bubbleasmr.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -9,11 +12,17 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -22,11 +31,29 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.cart3r.bubbleasmr.audio.BinauralBeatPresets
 import java.util.Locale
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 private val BinauralGold = Color(0xFFD9BD83)
 private val BinauralMist = Color(0xFFB9D0D4)
 private val BinauralPanel = Color(0xFF142B3C)
 private val BinauralMuted = Color(0xFF8FA8B5)
+
+/** Small top-centre lamp glow used by Stillwater's selected/tappable controls. */
+private fun Modifier.binauralLamp(tint: Color, active: Boolean = true): Modifier = drawBehind {
+    if (active) {
+        val radius = size.width * 0.30f
+        drawCircle(
+            brush = Brush.radialGradient(
+                colors = listOf(tint.copy(alpha = 0.23f), tint.copy(alpha = 0.08f), Color.Transparent),
+                center = Offset(size.width * 0.5f, 0f),
+                radius = radius
+            ),
+            radius = radius,
+            center = Offset(size.width * 0.5f, 0f)
+        )
+    }
+}
 
 /**
  * Presentation-only Binaural Beats controls for the Sound Settings screen.
@@ -49,6 +76,8 @@ fun BinauralBeatPanel(
     onCarrierChange: (Float) -> Unit,
     onBeatChange: (Float) -> Unit,
     onVolumeChange: (Float) -> Unit,
+    onChannelTest: (Int) -> Unit,
+    onTestClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val selectedPreset = BinauralBeatPresets.all.firstOrNull { it.id == selectedPresetId }
@@ -57,6 +86,8 @@ fun BinauralBeatPanel(
     val effectiveBeat = if (customMode) beatHz else selectedPreset.beatHz.toFloat()
     val leftHz = effectiveCarrier - effectiveBeat / 2f
     val rightHz = effectiveCarrier + effectiveBeat / 2f
+    val testScope = rememberCoroutineScope()
+    var channelTestRunning by remember { mutableStateOf(false) }
 
     Column(
         modifier = modifier.fillMaxWidth().background(BinauralPanel, RoundedCornerShape(20.dp)).padding(18.dp),
@@ -67,7 +98,12 @@ fun BinauralBeatPanel(
                 Text("BINAURAL BEATS", color = BinauralGold, fontSize = 12.sp, letterSpacing = 1.8.sp, fontWeight = FontWeight.SemiBold)
                 Text("A separate tone in each ear", color = BinauralMist, style = MaterialTheme.typography.bodySmall)
             }
-            Switch(checked = enabled, onCheckedChange = onEnabledChange, enabled = stereoAvailable)
+            Switch(
+                checked = enabled,
+                onCheckedChange = onEnabledChange,
+                enabled = stereoAvailable,
+                modifier = Modifier.binauralLamp(BinauralGold, enabled)
+            )
         }
 
         if (!stereoAvailable) {
@@ -95,9 +131,9 @@ fun BinauralBeatPanel(
                 BinauralBeatPresets.Band.BETA
             ).forEach { band ->
                 FilterChip(
+                    modifier = Modifier.binauralLamp(BinauralGold, !customMode && selectedPreset.band == band),
                     selected = !customMode && selectedPreset.band == band,
                     onClick = {
-                        onCustomModeChange(false)
                         BinauralBeatPresets.all.firstOrNull { it.band == band }?.let(onPresetSelected)
                     },
                     label = { Text(band.displayName, fontSize = 11.sp) }
@@ -111,10 +147,9 @@ fun BinauralBeatPanel(
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
                 line.forEach { preset ->
                     FilterChip(
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier.weight(1f).binauralLamp(BinauralGold, selectedPresetId == preset.id),
                         selected = selectedPresetId == preset.id,
                         onClick = {
-                            onCustomModeChange(false)
                             onPresetSelected(preset)
                         },
                         label = {
@@ -133,11 +168,16 @@ fun BinauralBeatPanel(
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("CUSTOM FREQUENCIES", color = BinauralGold, fontSize = 10.sp, letterSpacing = 1.2.sp, fontWeight = FontWeight.SemiBold)
             Spacer(Modifier.weight(1f))
-            Switch(checked = customMode, onCheckedChange = onCustomModeChange)
+            Switch(
+                checked = customMode,
+                onCheckedChange = onCustomModeChange,
+                modifier = Modifier.binauralLamp(BinauralGold, customMode)
+            )
         }
         if (customMode) {
             Text("Carrier frequency · ${formatHz(effectiveCarrier.toDouble())}", color = BinauralMist, style = MaterialTheme.typography.bodySmall)
-            Slider(value = carrierHz.coerceIn(200f, 600f), onValueChange = onCarrierChange, valueRange = 200f..600f, steps = 399)
+            Slider(value = carrierHz.coerceIn(100f, 600f), onValueChange = onCarrierChange, valueRange = 100f..600f, steps = 499)
+            Text("Lower carrier presets near 220 Hz are available in the Theta preset list.", color = BinauralMuted, style = MaterialTheme.typography.labelSmall)
             Text("Beat frequency · ${formatHz(effectiveBeat.toDouble())}", color = BinauralMist, style = MaterialTheme.typography.bodySmall)
             Slider(value = beatHz.coerceIn(0.5f, 30f), onValueChange = onBeatChange, valueRange = 0.5f..30f, steps = 294)
             Text("Keep the beat below 30 Hz for this initial implementation. Both ear frequencies remain above zero.", color = BinauralMuted, style = MaterialTheme.typography.labelSmall)
@@ -145,6 +185,33 @@ fun BinauralBeatPanel(
 
         Text("BINAURAL VOLUME · ${(volume.coerceIn(0f, 0.15f) / 0.15f * 100).toInt()}%", color = BinauralGold, fontSize = 10.sp, letterSpacing = 1.2.sp, fontWeight = FontWeight.SemiBold)
         Slider(value = volume.coerceIn(0f, 0.15f), onValueChange = onVolumeChange, valueRange = 0f..0.15f)
+        Text("CHANNEL CHECK", color = BinauralGold, fontSize = 10.sp, letterSpacing = 1.2.sp, fontWeight = FontWeight.SemiBold)
+        Button(
+            onClick = {
+                onTestClick()
+                if (!channelTestRunning) {
+                    channelTestRunning = true
+                    testScope.launch {
+                        try {
+                            onChannelTest(1)
+                            delay(700L)
+                            onChannelTest(2)
+                            delay(700L)
+                        } finally {
+                            onChannelTest(0)
+                            channelTestRunning = false
+                        }
+                    }
+                }
+            },
+            enabled = stereoAvailable && !channelTestRunning,
+            modifier = Modifier.fillMaxWidth().binauralLamp(BinauralGold, channelTestRunning)
+        ) {
+            Text(if (channelTestRunning) "LEFT  →  RIGHT" else "TEST LEFT THEN RIGHT")
+        }
+        Text("You should hear a brief 440 Hz tone in the left ear, then the right ear. Mute other sounds for a clear check. If both sides sound identical, check the headphone connection and Android mono-audio setting.", color = BinauralMuted, style = MaterialTheme.typography.labelSmall)
+        Text("You may not hear two separate pitches at once: each ear receives one steady carrier tone, while the brain perceives the small left/right difference as the beat.", color = BinauralMist, style = MaterialTheme.typography.bodySmall)
+        Text("Tone generator only — it does not start built-in music or request exclusive audio focus. Other-app music may continue when Android allows simultaneous playback.", color = BinauralMuted, style = MaterialTheme.typography.labelSmall)
         Text("Use stereo headphones. The displayed beat is the frequency difference between the two ears; it is not a guaranteed medical or sleep effect.", color = BinauralMuted, style = MaterialTheme.typography.labelSmall)
     }
 }

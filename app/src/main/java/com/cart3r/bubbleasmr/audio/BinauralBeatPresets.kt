@@ -66,6 +66,21 @@ object BinauralBeatPresets {
             description = "Default theta preset"
         ),
         Preset(
+            "theta_5_low_220", "Theta 5 Hz · 220 Hz carrier", Band.THETA, 5.0,
+            carrierHz = 220.0,
+            description = "Lower carrier tone"
+        ),
+        Preset(
+            "theta_6_low_220", "Theta 6 Hz · 220 Hz carrier", Band.THETA, 6.0,
+            carrierHz = 220.0,
+            description = "Lower carrier tone"
+        ),
+        Preset(
+            "theta_7_low_220", "Theta 7 Hz · 220 Hz carrier", Band.THETA, 7.0,
+            carrierHz = 220.0,
+            description = "Lower carrier tone"
+        ),
+        Preset(
             "theta_65", "Theta 6.5 Hz", Band.THETA, 6.5,
             description = "Theta"
         ),

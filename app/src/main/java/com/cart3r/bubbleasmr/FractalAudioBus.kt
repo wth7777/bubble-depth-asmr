@@ -65,6 +65,8 @@ object FractalAudioBus {
         }
     }
 
+    fun isEnabled(): Boolean = enabled
+
     fun setEnabled(value: Boolean) {
         // This is the shared renderer/legacy-output gate, not the MediaPlayer gate.
         // MediaPlayer Visualizers own their lifecycle and must survive External Audio OFF.

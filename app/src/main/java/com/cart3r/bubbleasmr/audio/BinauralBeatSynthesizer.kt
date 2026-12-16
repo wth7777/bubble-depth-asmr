@@ -55,6 +55,8 @@ class BinauralBeatSynthesizer(
     private var seenRevision = -1L
     private var leftPhase = 0.0
     private var rightPhase = 0.0
+    @Volatile private var channelTestMode = 0 // 0=off, 1=left-only, 2=right-only
+    private var channelTestPhase = 0.0
 
     private var currentLeftHz = 397.0
     private var currentRightHz = 403.0
@@ -95,6 +97,11 @@ class BinauralBeatSynthesizer(
     /** Returns the last settings submitted via setSettings(). Safe to call from any thread. */
     fun currentSettings(): Settings = command.get().settings
 
+    /** Brief diagnostic tone: 1 sends left only, 2 sends right only, 0 disables it. */
+    fun setChannelTest(mode: Int) {
+        channelTestMode = mode.coerceIn(0, 2)
+    }
+
     /**
      * Adds stereo sine signals to the caller's interleaved Float buffer.
      *
@@ -115,6 +122,7 @@ class BinauralBeatSynthesizer(
         require(end <= buffer.size)
 
         val latest = command.get()
+        val channelTestAmplitude = minOf(latest.settings.amplitude.toDouble(), 0.03)
 
         if (latest.revision != seenRevision) {
             seenRevision = latest.revision
@@ -171,12 +179,18 @@ class BinauralBeatSynthesizer(
                 }
             }
 
-            buffer[index] +=
-                (sin(leftPhase) * currentGain).toFloat()
+            val testMode = channelTestMode
+            if (testMode == 1) {
+                buffer[index] += (sin(channelTestPhase) * channelTestAmplitude).toFloat()
+            } else if (testMode == 2) {
+                buffer[index + 1] += (sin(channelTestPhase) * channelTestAmplitude).toFloat()
+            } else {
+                buffer[index] += (sin(leftPhase) * currentGain).toFloat()
+                buffer[index + 1] += (sin(rightPhase) * currentGain).toFloat()
+            }
 
-            buffer[index + 1] +=
-                (sin(rightPhase) * currentGain).toFloat()
-
+            channelTestPhase += 2.0 * PI * 440.0 / sampleRate
+            if (channelTestPhase >= 2.0 * PI) channelTestPhase -= 2.0 * PI
             leftPhase += 2.0 * PI * currentLeftHz / sampleRate
             rightPhase += 2.0 * PI * currentRightHz / sampleRate
 

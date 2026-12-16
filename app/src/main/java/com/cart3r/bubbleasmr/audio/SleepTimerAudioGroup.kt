@@ -3,7 +3,7 @@ package com.cart3r.bubbleasmr.audio
 import android.util.Log
 
 /**
- * Allow-listed audio group for the Sleep Timer.
+ * Allow-listed Sound Settings audio group for the Sleep Timer.
  *
  * The Sleep Timer controls ONLY Sound Settings audio:
  *   - healing-frequencies (healing frequency channels, including 432 Hz)
@@ -14,7 +14,7 @@ import android.util.Log
  * generic ASMR/mixed engines) are rejected and logged.
  *
  * The group maintains a master envelope gain (0.0-1.0) that multiplies each
- * eligible channel's existing user volume without overwriting it. The Sleep
+ * eligible submix's existing user volume without overwriting it. The Sleep
  * Timer drives this envelope; pause freezes it, resume restores it, stop
  * resets it to 1.0.
  */
@@ -70,7 +70,7 @@ class SleepTimerAudioGroup {
     /** Set the master envelope gain (0.0-1.0). Applied to all eligible participants. */
     fun setEnvelopeGain(gain: Float) {
         envelopeGain = gain.coerceIn(0f, 1f)
-        participants.values.forEach { it.setMasterGain(envelopeGain) }
+        participants.values.distinct().forEach { it.setMasterGain(envelopeGain) }
     }
 
     /** Current envelope gain. */
@@ -92,4 +92,13 @@ class SleepTimerAudioGroup {
 
     /** All registered eligible IDs. */
     fun registeredIds(): Set<String> = participants.keys
+
+    /** Release unique participants only when the owning service is actually destroyed. */
+    fun releaseAll() {
+        participants.values.distinct().forEach { participant ->
+            runCatching { participant.release() }
+        }
+        participants.clear()
+        eligibleIds.clear()
+    }
 }

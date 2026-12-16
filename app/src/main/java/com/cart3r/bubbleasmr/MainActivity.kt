@@ -58,6 +58,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.platform.LocalContext
 import kotlin.math.sin
+import kotlinx.coroutines.delay
 
 private tailrec fun android.content.Context.findMainActivity(): MainActivity? = when (this) {
     is MainActivity -> this
@@ -95,19 +96,27 @@ class MainActivity : ComponentActivity() {
     private val prefs by lazy { getSharedPreferences("stillwater_preferences", MODE_PRIVATE) }
     private var activeFractalDriftView: FractalDriftView? = null
     private var sleepService: StillwaterPlaybackService? = null
+    private var sleepServiceState by mutableStateOf<StillwaterPlaybackService?>(null)
     private var serviceBound = false
     private val serviceConnection = object : android.content.ServiceConnection {
         override fun onServiceConnected(name: android.content.ComponentName, binder: android.os.IBinder) {
             val serviceBinder = binder as StillwaterPlaybackService.LocalBinder
             val svc = serviceBinder.getService()
             sleepService = svc
+            sleepServiceState = svc
             serviceBound = true
-            // Register healing frequencies with the Sleep Timer audio group
+            // Register only Sound Settings audio submixes. The engine applies this
+            // envelope to healing, binaural, and OGG atmosphere outputs, never drift audio.
             svc.sleepTimerGroup.register("healing-frequencies", audio)
+            svc.sleepTimerGroup.register("binaural-beats", audio)
+            svc.sleepTimerGroup.register("sound-settings-atmosphere:all", audio)
         }
         override fun onServiceDisconnected(name: android.content.ComponentName) {
             sleepService?.sleepTimerGroup?.unregister("healing-frequencies")
+            sleepService?.sleepTimerGroup?.unregister("binaural-beats")
+            sleepService?.sleepTimerGroup?.unregister("sound-settings-atmosphere:all")
             sleepService = null
+            sleepServiceState = null
             serviceBound = false
         }
     }
@@ -131,7 +140,7 @@ class MainActivity : ComponentActivity() {
         audio.enabledSoundMask = prefs.getInt("sound_mask", 0) and 0x3FFF0
         prefs.edit().putInt("sound_mask", audio.enabledSoundMask).apply()
         audio.start()
-        setContent { StillwaterApp(audio, prefs, ::requestExternalMusicCapture, ::stopExternalMusicCapture, ::requestInternalAudioAnalysisPermission, sleepService) }
+        setContent { StillwaterApp(audio, prefs, ::requestExternalMusicCapture, ::stopExternalMusicCapture, ::requestInternalAudioAnalysisPermission, sleepServiceState) }
     }
 
     /** Preserve the user's old Summer Love and Air Pass switches/levels across the new seven-pad layout. */
@@ -382,10 +391,30 @@ private fun StillwaterApp(audio: AsmrAudioEngine, prefs: android.content.SharedP
     var binauralCarrierHz by remember { mutableStateOf(prefs.getFloat("binaural_carrier_hz", 400f)) }
     var binauralBeatHz by remember { mutableStateOf(prefs.getFloat("binaural_beat_hz", 6f)) }
     var binauralVolume by remember { mutableStateOf(prefs.getFloat("binaural_volume", 0.06f)) }
+    var stereoAvailable by remember { mutableStateOf(audio.isBinauralAvailable()) }
     val coloredNoiseNames = listOf("Brown Noise", "Pink Noise", "White Noise")
     val coloredNoiseSubtitles = listOf("Deep, exhaust-fan-like rumble", "Soft, balanced broadband wash", "Even, airy broadband hiss")
     val coloredNoiseVolumes = remember { mutableStateListOf(*(0..2).map { prefs.getFloat("luminous_noise_volume_$it", 0.42f) }.toTypedArray()) }
     val coloredNoiseEnabled = remember { mutableStateListOf(*(0..2).map { prefs.getBoolean("luminous_noise_enabled_$it", false) }.toTypedArray()) }
+    // Sleep Timer state (published from the service)
+    var sleepTimerRunning by remember { mutableStateOf(false) }
+    var sleepTimerPaused by remember { mutableStateOf(false) }
+    var sleepTimerFinished by remember { mutableStateOf(false) }
+    var sleepTimerRemaining by remember { mutableStateOf<Long?>(null) }
+    var sleepTimerDuration by remember { mutableStateOf(0) }
+    var sleepTimerFade by remember { mutableStateOf(0) }
+    // Promote the audio owner to a media-playback foreground service while a drift
+    // or any Sound Settings source is active, so screen-off playback is not throttled.
+    LaunchedEffect(
+        sleepService, playing, binauralEnabled, stereoAvailable, healingEnabledMask, sleepTimerFinished,
+        oggEnabled.toList(), coloredNoiseEnabled.toList()
+    ) {
+        sleepService?.setPlaybackActive(
+            playing || (!sleepTimerFinished &&
+                ((binauralEnabled && stereoAvailable) || healingEnabledMask != 0 ||
+                    oggEnabled.any { it } || coloredNoiseEnabled.any { it }))
+        )
+    }
     LaunchedEffect(Unit) {
         prefs.edit().putBoolean("sand_bioluminescent_night", false).apply()
         bioluminescentNightEnabled = false
@@ -402,29 +431,50 @@ private fun StillwaterApp(audio: AsmrAudioEngine, prefs: android.content.SharedP
         oggEnabled.forEachIndexed { index, enabled -> audio.setOggEnabled(index, enabled) }
         coloredNoiseVolumes.forEachIndexed { index, level -> audio.setColoredNoiseVolume(index, level) }
         coloredNoiseEnabled.forEachIndexed { index, enabled -> audio.setColoredNoiseEnabled(index, enabled) }
-        // Persist Luminous Realms sensitivity and palette across sessions.
+        // Restore the full binaural state into the DSP before any UI interaction.
+        if (binauralCustomMode) {
+            audio.setBinauralCustom(binauralCarrierHz.toDouble(), binauralBeatHz.toDouble())
+        } else {
+            val savedPreset = BinauralBeatPresets.all.firstOrNull { it.id == binauralPresetId }
+                ?: BinauralBeatPresets.default
+            audio.setBinauralPreset(savedPreset)
+        }
+        audio.setBinauralVolume(binauralVolume)
+        audio.setBinauralEnabled(binauralEnabled)
+        // Persist Luminous Realms sensitivity and palette.
         audioSensitivity = prefs.getFloat("luminous_audio_sensitivity", 1.0f)
         mood = prefs.getInt("luminous_mood", 0).coerceIn(0, 5)
     }
     LaunchedEffect(expandedSound) {
         if (expandedSound) {
             audio.refreshMonoOutput()
+            while (true) {
+                audio.refreshMonoOutput()
+                val available = audio.isBinauralAvailable()
+                if (stereoAvailable != available) stereoAvailable = available
+                delay(750L)
+            }
         }
     }
-    // Sleep Timer state (published from the service)
-    var sleepTimerRunning by remember { mutableStateOf(false) }
-    var sleepTimerPaused by remember { mutableStateOf(false) }
-    var sleepTimerRemaining by remember { mutableStateOf<Long?>(null) }
-    var sleepTimerDuration by remember { mutableStateOf(0) }
-    var sleepTimerFade by remember { mutableStateOf(0) }
     LaunchedEffect(sleepService) {
         val svc = sleepService
-        if (svc != null) {
-            sleepTimerRunning = svc.getTimerState() == SleepTimerController.State.RUNNING
-            sleepTimerPaused = svc.isPaused()
-            sleepTimerRemaining = svc.remainingMillis()
-            sleepTimerDuration = svc.selectedDurationMinutes()
-            sleepTimerFade = svc.selectedFadeSeconds()
+        if (svc == null) {
+            sleepTimerRunning = false
+            sleepTimerPaused = false
+            sleepTimerFinished = false
+            sleepTimerRemaining = null
+            sleepTimerDuration = 0
+            sleepTimerFade = 0
+        } else {
+            while (true) {
+                sleepTimerRunning = svc.getTimerState() == SleepTimerController.State.RUNNING
+                sleepTimerPaused = svc.isPaused()
+                sleepTimerFinished = svc.getTimerState() == SleepTimerController.State.FINISHED
+                sleepTimerRemaining = svc.remainingMillis()
+                sleepTimerDuration = svc.selectedDurationMinutes()
+                sleepTimerFade = svc.selectedFadeSeconds()
+                delay(1000L)
+            }
         }
     }
     BackHandler(enabled = playing || showSettings || expandedDrift != null || expandedSound) {
@@ -968,22 +1018,37 @@ private fun StillwaterApp(audio: AsmrAudioEngine, prefs: android.content.SharedP
                             val sleepGold = Color(0xFFD9BD83)
                             val sleepMist = Color(0xFFB9D0D4)
                             Text("SLEEP TIMER", color = sleepGold, fontSize = 11.sp, letterSpacing = 2.sp, fontWeight = FontWeight.SemiBold)
-                            Text("Controls healing frequencies and Sound Settings ambience only. Other drift audio is unaffected.", color = sleepMist.copy(alpha = .78f), fontSize = 10.sp)
+                            Text("Fades healing frequencies, Sound Settings ambience (including colored noise), and binaural beats only. Bubble, Sand, Luminous, and singing-bowl audio are unaffected.", color = sleepMist.copy(alpha = .78f), fontSize = 10.sp)
 
-                            if (sleepTimerRunning || sleepTimerPaused) {
+                            if (sleepTimerRunning || sleepTimerPaused || sleepTimerFinished) {
                                 Text("TIMER STATUS", color = sleepGold, style = MaterialTheme.typography.labelMedium)
-                                Text(if (sleepTimerPaused) "Paused" else "Running", color = sleepMist, style = MaterialTheme.typography.bodyMedium)
+                                Text(
+                                    when {
+                                        sleepTimerFinished -> "Finished — eligible Sound Settings audio faded to silence"
+                                        sleepTimerPaused -> "Paused"
+                                        else -> "Running"
+                                    },
+                                    color = sleepMist,
+                                    style = MaterialTheme.typography.bodyMedium
+                                )
                                 if (sleepTimerRemaining != null) {
                                     Text(formatSleepRemaining(sleepTimerRemaining!!), color = Color.White, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Light)
                                 }
-                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    if (sleepTimerPaused) {
-                                        Button(onClick = { sleepService?.resumeTimer() }, modifier = Modifier.weight(1f)) { Text("Resume") }
-                                    } else {
-                                        Button(onClick = { sleepService?.pauseTimer() }, modifier = Modifier.weight(1f)) { Text("Pause") }
+                                if (sleepTimerFinished) {
+                                    Button(
+                                        onClick = { audio.playUiClick(); sleepService?.stopTimer() },
+                                        modifier = Modifier.fillMaxWidth().topCenterIllumination(sleepGold)
+                                    ) { Text("Restore Sound Settings Audio") }
+                                } else {
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        if (sleepTimerPaused) {
+                                            Button(onClick = { audio.playUiClick(); sleepService?.resumeTimer() }, modifier = Modifier.weight(1f).topCenterIllumination(sleepGold)) { Text("Resume") }
+                                        } else {
+                                            Button(onClick = { audio.playUiClick(); sleepService?.pauseTimer() }, modifier = Modifier.weight(1f).topCenterIllumination(sleepGold)) { Text("Pause") }
+                                        }
+                                        Button(onClick = { audio.playUiClick(); sleepService?.addFifteenMinutes() }, modifier = Modifier.weight(1f).topCenterIllumination(sleepGold)) { Text("+15 min") }
+                                        Button(onClick = { audio.playUiClick(); sleepService?.stopTimer() }, modifier = Modifier.weight(1f).topCenterIllumination(sleepGold), colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF593D43), contentColor = Color.White)) { Text("Stop") }
                                     }
-                                    Button(onClick = { sleepService?.addFifteenMinutes() }, modifier = Modifier.weight(1f)) { Text("+15 min") }
-                                    Button(onClick = { sleepService?.stopTimer() }, modifier = Modifier.weight(1f), colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF593D43), contentColor = Color.White)) { Text("Stop") }
                                 }
                             } else {
                                 Text("DURATION", color = sleepGold, style = MaterialTheme.typography.labelMedium)
@@ -1008,20 +1073,31 @@ private fun StillwaterApp(audio: AsmrAudioEngine, prefs: android.content.SharedP
                                     listOf(30, 60, 300).forEach { seconds ->
                                         FilterChip(
                                             selected = timerFade == seconds,
-                                            onClick = { timerFade = seconds },
+                                            onClick = { audio.playUiClick(); timerFade = seconds },
+                                            modifier = Modifier.topCenterIllumination(sleepGold),
                                             label = { Text(when (seconds) { 30 -> "30 sec"; 60 -> "1 min"; else -> "5 min" }) }
                                         )
                                     }
                                 }
                                 Button(
                                     onClick = {
-                                        sleepService?.startTimer(timerDuration.toLong(), timerFade.toLong() / 60)
+                                        audio.playUiClick()
+                                        sleepService?.startTimer(timerDuration.toLong(), timerFade.toLong())
                                     },
-                                    modifier = Modifier.fillMaxWidth(),
+                                    modifier = Modifier.fillMaxWidth().topCenterIllumination(sleepGold),
+                                    enabled = sleepService != null,
                                     colors = ButtonDefaults.buttonColors(containerColor = sleepGold, contentColor = Color(0xFF091522))
                                 ) { Text("Start Sleep Timer") }
                             }
-                            TextButton(onClick = {}, modifier = Modifier.align(Alignment.End)) { Text("Close", color = sleepMist) }
+                            Text(
+                                "Close",
+                                color = sleepMist,
+                                modifier = Modifier.align(Alignment.End)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .topCenterIllumination(sleepMist)
+                                    .clickable { audio.playUiClick(); expandedSound = false }
+                                    .padding(horizontal = 12.dp, vertical = 8.dp)
+                            )
                         }
                     }
                     GlassPanel {
@@ -1029,7 +1105,6 @@ private fun StillwaterApp(audio: AsmrAudioEngine, prefs: android.content.SharedP
                             val binauralGold = Color(0xFFD9BD83)
                             val binauralMist = Color(0xFFB9D0D4)
                             Text("BINAURAL BEATS", color = binauralGold, fontSize = 11.sp, letterSpacing = 2.sp, fontWeight = FontWeight.SemiBold)
-                            val stereoAvailable = audio.isBinauralAvailable()
                             BinauralBeatPanel(
                                 enabled = binauralEnabled,
                                 selectedPresetId = binauralPresetId,
@@ -1039,19 +1114,27 @@ private fun StillwaterApp(audio: AsmrAudioEngine, prefs: android.content.SharedP
                                 volume = binauralVolume,
                                 stereoAvailable = stereoAvailable,
                                 onEnabledChange = { enabled ->
+                                    audio.playUiClick()
                                     binauralEnabled = enabled
                                     prefs.edit().putBoolean("binaural_enabled", enabled).apply()
                                     audio.setBinauralEnabled(enabled)
                                 },
                                 onPresetSelected = { preset ->
+                                    audio.playUiClick()
                                     binauralPresetId = preset.id
                                     binauralCustomMode = false
                                     prefs.edit().putString("binaural_preset_id", preset.id).putBoolean("binaural_custom_mode", false).apply()
                                     audio.setBinauralPreset(preset)
                                 },
                                 onCustomModeChange = { custom ->
+                                    audio.playUiClick()
                                     binauralCustomMode = custom
                                     prefs.edit().putBoolean("binaural_custom_mode", custom).apply()
+                                    if (!custom) {
+                                        val preset = BinauralBeatPresets.all.firstOrNull { it.id == binauralPresetId }
+                                            ?: BinauralBeatPresets.default
+                                        audio.setBinauralPreset(preset)
+                                    }
                                 },
                                 onCarrierChange = { carrier ->
                                     binauralCarrierHz = carrier
@@ -1067,9 +1150,19 @@ private fun StillwaterApp(audio: AsmrAudioEngine, prefs: android.content.SharedP
                                     binauralVolume = vol
                                     prefs.edit().putFloat("binaural_volume", vol).apply()
                                     audio.setBinauralVolume(vol)
-                                }
+                                },
+                                onChannelTest = { channel -> audio.setBinauralChannelTest(channel) },
+                                onTestClick = { audio.playUiClick() }
                             )
-                            TextButton(onClick = {}, modifier = Modifier.align(Alignment.End)) { Text("Close", color = binauralMist) }
+                            Text(
+                                "Close",
+                                color = binauralMist,
+                                modifier = Modifier.align(Alignment.End)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .topCenterIllumination(binauralMist)
+                                    .clickable { audio.playUiClick(); expandedSound = false }
+                                    .padding(horizontal = 12.dp, vertical = 8.dp)
+                            )
                         }
                     }
                     }

@@ -4,6 +4,12 @@ import android.media.AudioAttributes
 import android.media.AudioManager
 import android.media.AudioFormat
 import android.media.AudioTrack
+import android.media.AudioDeviceInfo
+import android.media.AudioRouting
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.provider.Settings
 import android.media.MediaPlayer
 import android.net.Uri
 import android.util.Log
@@ -20,12 +26,18 @@ import com.cart3r.bubbleasmr.audio.BinauralBeatSynthesizer
 import com.cart3r.bubbleasmr.audio.BinauralBeatPresets
 import com.cart3r.bubbleasmr.audio.StillwaterPlaybackService
 
-/** Eighteen-layer procedural sound playground with independent gates and stereo binaural output. */
+/** Eighteen-layer procedural sound playground with an independent stereo binaural generator. */
 class AsmrAudioEngine(context: Context) : SleepAudioParticipant {
     private val appContext = context.applicationContext
     private val audioManager = appContext.getSystemService(Context.AUDIO_SERVICE) as AudioManager
-    /** True when the current output route is mono (e.g. accessibility mono-audio, single-speaker). Binaural beats are disabled on mono routes. */
-    @Volatile private var monoOutput = false
+    /** True unless the active route is a stereo headphone endpoint with mono-audio disabled. */
+    @Volatile private var monoOutput = true
+    @Volatile private var binauralRouteGain = 0.0f
+    @Volatile private var lastBinauralRouteSignature = ""
+    private val routingHandler = Handler(Looper.getMainLooper())
+    private val routingListener = AudioRouting.OnRoutingChangedListener {
+        detectMonoOutput()
+    }
     // All internal OGG MediaPlayers share this private session.
     // One Visualizer can therefore analyze simultaneous ambience layers and
     // gapless standby-player handoffs without one effect per player.
@@ -49,6 +61,8 @@ class AsmrAudioEngine(context: Context) : SleepAudioParticipant {
     private val ambientLoops = Array(7) { AmbientLoop() }
     private val ambientEnabled = BooleanArray(7)
     private val ambientVolumes = FloatArray(7) { 0.72f }
+    /** Sleep Timer gain for Sound Settings OGG atmosphere only. */
+    @Volatile private var ambientGroupGain = 1.0f
     private val ambientLock = Any()
     private val mediaAttributes = AudioAttributes.Builder()
         .setUsage(AudioAttributes.USAGE_MEDIA)
@@ -60,6 +74,7 @@ class AsmrAudioEngine(context: Context) : SleepAudioParticipant {
     // Index order is Brown, Pink, White; the renderer fades each bed in/out.
     @Volatile private var coloredNoiseEnabled = BooleanArray(3)
     @Volatile private var coloredNoiseVolumes = FloatArray(3) { 0.42f }
+    @Volatile private var coloredNoiseGroupGain = 1.0f
 
     fun setColoredNoiseEnabled(index: Int, enabled: Boolean) {
         if (index !in 0..2) return
@@ -169,7 +184,7 @@ class AsmrAudioEngine(context: Context) : SleepAudioParticipant {
                     .onFailure { Log.w("StillwaterAudio", "Shared MediaPlayer session rejected for ${ambientResourceNames[index]}", it) }
             }
             player.isLooping = false
-            val gain = (ambientVolumes[index] * ambientVolume.coerceIn(0f, 1f)).coerceIn(0f, 1f)
+            val gain = (ambientVolumes[index] * ambientVolume.coerceIn(0f, 1f) * ambientGroupGain * 0.80f).coerceIn(0f, 1f)
             player.setVolume(gain, gain)
             player.setOnPreparedListener { prepared ->
                 synchronized(ambientLock) {
@@ -295,7 +310,7 @@ class AsmrAudioEngine(context: Context) : SleepAudioParticipant {
 
     private fun applyAmbientVolumeLocked(index: Int) {
         val loop = ambientLoops[index]
-        val gain = ((ambientVolumes[index] * ambientVolume.coerceIn(0f, 1f)) * 0.80f).coerceIn(0f, 1f)
+        val gain = (ambientVolumes[index] * ambientVolume.coerceIn(0f, 1f) * ambientGroupGain * 0.80f).coerceIn(0f, 1f)
         runCatching { loop.current?.setVolume(gain, gain) }
         runCatching { loop.next?.setVolume(gain, gain) }
     }
@@ -398,10 +413,12 @@ class AsmrAudioEngine(context: Context) : SleepAudioParticipant {
         detectMonoOutput()
         StillwaterPlaybackService.instance?.sleepTimerGroup?.register("healing-frequencies", this)
         StillwaterPlaybackService.instance?.sleepTimerGroup?.register("binaural-beats", this)
+        StillwaterPlaybackService.instance?.sleepTimerGroup?.register("sound-settings-atmosphere:all", this)
         if (track != null) {
             // Resume existing track (pause recovery)
             running = true
             track?.play()
+            detectMonoOutput()
             thread = Thread({ renderLoop() }, "Stillwater-ASMR-Audio").apply { priority = Thread.MAX_PRIORITY; start() }
             return
         }
@@ -414,6 +431,11 @@ class AsmrAudioEngine(context: Context) : SleepAudioParticipant {
         track = audioTrack
         running = true
         audioTrack.play()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+            runCatching { audioTrack.addOnRoutingChangedListener(routingListener, routingHandler) }
+        }
+        detectMonoOutput()
+        routingHandler.postDelayed({ detectMonoOutput() }, 500L)
         thread = Thread({ renderLoop() }, "Stillwater-ASMR-Audio").apply { priority = Thread.MAX_PRIORITY; start() }
     }
 
@@ -436,6 +458,11 @@ class AsmrAudioEngine(context: Context) : SleepAudioParticipant {
             0.012, 0.010, 0.008, 0.007, 0.006, 0.005, 0.004,
             0.026
         )
+        val chimeTimes = doubleArrayOf(0.8, 3.6, 6.2, 10.7, 14.1)
+        val chimeFreqs = doubleArrayOf(783.99, 987.77, 1174.66, 880.0, 1318.51)
+        val bongoHits = doubleArrayOf(0.18, 1.42, 2.78, 4.05)
+        val steelTimes = doubleArrayOf(0.42, 1.92, 3.08, 4.62, 6.18, 7.72)
+        val steelFreqs = doubleArrayOf(392.00, 493.88, 587.33, 523.25, 440.00, 392.00)
         val gates = DoubleArray(18)
         val phases = DoubleArray(18)
         val healingGates = DoubleArray(14)
@@ -468,8 +495,17 @@ class AsmrAudioEngine(context: Context) : SleepAudioParticipant {
         var pinkB1 = 0.0
         var pinkB2 = 0.0
         val colorNoiseGates = DoubleArray(3)
+        // Reuse PCM conversion buffers; FractalAudioBus consumes each block synchronously.
+        val healingPcm = ByteArray(healingBuffer.size * 2)
+        val proceduralPcm = ByteArray(buffer.size * 2)
 
         while (running) {
+            // Render the binaural block exactly once per audio block. The old placement
+            // inside the sample loop rendered 512 complete blocks for every 512-frame
+            // block and repeatedly summed all 512 samples into each output frame.
+            for (j in binauralBuffer.indices) binauralBuffer[j] = 0f
+            binauralSynthesizer.renderInto(binauralBuffer, frames)
+
             for (i in 0 until frames) {
                 val master = ambientVolume.coerceIn(0f, 1f).toDouble()
                 val mask = enabledSoundMask
@@ -492,13 +528,17 @@ class AsmrAudioEngine(context: Context) : SleepAudioParticipant {
                 pinkB2 = 0.57000 * pinkB2 + whiteNoise * 1.0526913
                 val pink = ((pinkB0 + pinkB1 + pinkB2 + whiteNoise * 0.1848) * 0.18).coerceIn(-1.0, 1.0)
                 val white = whiteNoise * 0.30
-                val noiseSamples = doubleArrayOf(brown, pink, white)
                 for (noiseIndex in 0..2) {
+                    val noiseSample = when (noiseIndex) {
+                        0 -> brown
+                        1 -> pink
+                        else -> white
+                    }
                     val target = if (noiseEnabled[noiseIndex]) 1.0 else 0.0
                     colorNoiseGates[noiseIndex] += (target - colorNoiseGates[noiseIndex]) *
                         if (target > colorNoiseGates[noiseIndex]) 0.00018 else 0.000075
-                    val sample = noiseSamples[noiseIndex] * 0.085 * colorNoiseGates[noiseIndex] *
-                        master * noiseVolumes[noiseIndex].coerceIn(0f, 1f)
+                    val sample = noiseSample * 0.085 * colorNoiseGates[noiseIndex] *
+                        master * noiseVolumes[noiseIndex].coerceIn(0f, 1f) * coloredNoiseGroupGain
                     left += sample
                     right += sample
                 }
@@ -570,8 +610,6 @@ class AsmrAudioEngine(context: Context) : SleepAudioParticipant {
                 val chimeTarget = if ((mask and (1 shl 5)) != 0) 1.0 else 0.0
                 gates[5] += (chimeTarget - gates[5]) * if (chimeTarget > gates[5]) 0.00016 else 0.000075
                 val phrase = clock % 18.0
-                val chimeTimes = doubleArrayOf(0.8, 3.6, 6.2, 10.7, 14.1)
-                val chimeFreqs = doubleArrayOf(783.99, 987.77, 1174.66, 880.0, 1318.51)
                 var chime = 0.0
                 for (n in chimeTimes.indices) {
                     val age = phrase - chimeTimes[n]
@@ -606,7 +644,6 @@ class AsmrAudioEngine(context: Context) : SleepAudioParticipant {
                 val bongoTarget = if ((mask and (1 shl 7)) != 0) 1.0 else 0.0
                 gates[7] += (bongoTarget - gates[7]) * if (bongoTarget > gates[7]) 0.00016 else 0.000075
                 val bongoPhase = clock % 5.2
-                val bongoHits = doubleArrayOf(0.18, 1.42, 2.78, 4.05)
                 var bongo = 0.0
                 for (h in bongoHits.indices) {
                     val age = bongoPhase - bongoHits[h]
@@ -632,21 +669,16 @@ class AsmrAudioEngine(context: Context) : SleepAudioParticipant {
                 val hatSample = hatNoise * hatEnv * gates[8] * master * 0.012
                 left += hatSample; right += hatSample
 
-                // True stereo binaural pair: 180 Hz left, 186 Hz right (6 Hz difference).
-                val binauralTarget = if ((mask and (1 shl 9)) != 0) 1.0 else 0.0
-                gates[9] += (binauralTarget - gates[9]) * if (binauralTarget > gates[9]) 0.00016 else 0.000075
-                phases[9] += 2.0 * PI * 180.0 / sampleRate
-                val binauralLeft = sin(phases[9]) * gates[9] * master * 0.022
-                val binauralRight = sin(phases[9] * (186.0 / 180.0)) * gates[9] * master * 0.022
-                left += binauralLeft; right += binauralRight
+                // Legacy fixed 180/186 Hz binaural pad intentionally removed.
+                // The only binaural source is the separately controlled, route-gated
+                // BinauralBeatSynthesizer rendered once per block below.
+                gates[9] += (0.0 - gates[9]) * 0.000075
 
                 // Steelpan voice: localized note modes, near-harmonic partials and a soft rubber-mallet strike.
                 // A steelpan note is not a generic chime: its shaped note area rings in several tuned modes.
                 val steelTarget = if ((mask and (1 shl 10)) != 0) 1.0 else 0.0
                 gates[10] += (steelTarget - gates[10]) * if (steelTarget > gates[10]) 0.00016 else 0.000075
                 val steelPhrase = clock % 9.6
-                val steelTimes = doubleArrayOf(0.42, 1.92, 3.08, 4.62, 6.18, 7.72)
-                val steelFreqs = doubleArrayOf(392.00, 493.88, 587.33, 523.25, 440.00, 392.00)
                 var steel = 0.0
                 for (n in steelTimes.indices) {
                     val age = steelPhrase - steelTimes[n]
@@ -800,15 +832,9 @@ class AsmrAudioEngine(context: Context) : SleepAudioParticipant {
                     left += clickNoise * clickEnv; right += clickNoise * clickEnv
                 }
 
-                // Binaural Beats: independent left/right stereo signals, added
-                // before tanh limiting so both binaural and ASMR share the same
-                // output ceiling. Channels are never summed together.
-                for (j in binauralBuffer.indices) binauralBuffer[j] = 0f
-                binauralSynthesizer.renderInto(binauralBuffer, frames)
-                for (j in 0 until frames) {
-                    left += binauralBuffer[j * 2].toDouble() * binauralGroupGain
-                    right += binauralBuffer[j * 2 + 1].toDouble() * binauralGroupGain
-                }
+                // Add this frame's independently generated left/right binaural samples.
+                left += binauralBuffer[i * 2].toDouble() * binauralGroupGain * binauralRouteGain
+                right += binauralBuffer[i * 2 + 1].toDouble() * binauralGroupGain * binauralRouteGain
 
                 buffer[i * 2] = (tanh(left) * masterGain + tanh(healingLeft) * healingGain).toFloat()
                 buffer[i * 2 + 1] = (tanh(right) * masterGain + tanh(healingRight) * healingGain).toFloat()
@@ -816,23 +842,22 @@ class AsmrAudioEngine(context: Context) : SleepAudioParticipant {
                 healingBuffer[i * 2 + 1] = tanh(healingRight).toFloat()
                 clock += 1.0 / sampleRate
             }
-            // Publish healing frequencies as PCM16 for dedicated analysis
-            val healingPcm = ByteArray(healingBuffer.size * 2)
-            for (i in healingBuffer.indices) {
-                val sample = (healingBuffer[i] * 32767f).coerceIn(-32768f, 32767f).toInt().toShort()
-                healingPcm[i * 2] = (sample.toInt() and 0xFF).toByte()
-                healingPcm[i * 2 + 1] = (sample.toInt() ushr 8).toByte()
-            }
-            FractalAudioBus.publishHealingPcm16("healing_mix", healingPcm, sampleRate, 2)
+            if (FractalAudioBus.isEnabled()) {
+                // Publish PCM16 only while Luminous analysis is actually enabled.
+                for (i in healingBuffer.indices) {
+                    val sample = (healingBuffer[i] * 32767f).coerceIn(-32768f, 32767f).toInt().toShort()
+                    healingPcm[i * 2] = (sample.toInt() and 0xFF).toByte()
+                    healingPcm[i * 2 + 1] = (sample.toInt() ushr 8).toByte()
+                }
+                FractalAudioBus.publishHealingPcm16("healing_mix", healingPcm, sampleRate, 2)
 
-            // Publish full procedural mix as PCM16 for analysis
-            val proceduralPcm = ByteArray(buffer.size * 2)
-            for (i in buffer.indices) {
-                val sample = (buffer[i] * 32767f).coerceIn(-32768f, 32767f).toInt().toShort()
-                proceduralPcm[i * 2] = (sample.toInt() and 0xFF).toByte()
-                proceduralPcm[i * 2 + 1] = (sample.toInt() ushr 8).toByte()
+                for (i in buffer.indices) {
+                    val sample = (buffer[i] * 32767f).coerceIn(-32768f, 32767f).toInt().toShort()
+                    proceduralPcm[i * 2] = (sample.toInt() and 0xFF).toByte()
+                    proceduralPcm[i * 2 + 1] = (sample.toInt() ushr 8).toByte()
+                }
+                FractalAudioBus.publishProceduralPcm16("main", proceduralPcm, sampleRate, 2)
             }
-            FractalAudioBus.publishProceduralPcm16("main", proceduralPcm, sampleRate, 2)
 
             if ((track?.write(buffer, 0, buffer.size, AudioTrack.WRITE_BLOCKING) ?: -1) < 0) break
         }
@@ -856,8 +881,15 @@ class AsmrAudioEngine(context: Context) : SleepAudioParticipant {
         sliderPreviewActive = false
         thread?.join(500)
         thread = null
-        track?.runCatching { pause(); flush(); release() }
+        track?.runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) removeOnRoutingChangedListener(routingListener)
+            pause()
+            flush()
+            release()
+        }
         track = null
+        monoOutput = true
+        binauralRouteGain = 0f
         FractalAudioBus.stopAllHealingSounds()
         synchronized(ambientLock) {
             ambientEnabled.indices.forEach { index ->
@@ -885,6 +917,11 @@ class AsmrAudioEngine(context: Context) : SleepAudioParticipant {
         val g = gain.coerceIn(0f, 1f)
         healingGain = g
         binauralGroupGain = g
+        ambientGroupGain = g
+        coloredNoiseGroupGain = g
+        synchronized(ambientLock) {
+            ambientLoops.indices.forEach { index -> applyAmbientVolumeLocked(index) }
+        }
     }
 
     /** Enable or disable binaural beats. Safe to call from UI thread. */
@@ -937,34 +974,58 @@ class AsmrAudioEngine(context: Context) : SleepAudioParticipant {
     /** Returns the latest binaural settings from the synthesizer. Accurate across service lifecycle changes. */
     fun getBinauralSettings(): BinauralBeatSynthesizer.Settings = binauralSynthesizer.currentSettings()
 
+    /** Diagnostic left-only/right-only 440 Hz channel test. 0 disables the test. */
+    fun setBinauralChannelTest(channel: Int) {
+        binauralSynthesizer.setChannelTest(channel)
+    }
+
     private fun binauralSynthesizerCommandSnapshot(): BinauralBeatSynthesizer.Settings = binauralSynthesizer.currentSettings()
 
     /** SleepAudioParticipant: true if engine is currently producing sound. */
     override fun isActive(): Boolean = running && track != null
 
-    /** Detects whether the current output route is mono and disables binaural beats if so. */
+    /**
+     * Binaural output is enabled only on a routed stereo headphone endpoint.
+     * AudioTrack's routedDevice is queried while the track is playing; the route
+     * callback re-evaluates this whenever Android changes the output device.
+     */
     private fun detectMonoOutput() {
-        monoOutput = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) {
-            try {
-                val method = AudioManager::class.java.getMethod("isMono")
-                method.invoke(audioManager) as Boolean
-            } catch (_: Exception) {
-                false
-            }
-        } else {
-            // Pre-API 28: mono audio accessibility was not available; assume stereo output.
-            false
-        }
-        if (monoOutput) {
-            // Fade out binaural on mono routes — left/right separation is impossible.
-            binauralGroupGain = 0f
+        val monoSetting = runCatching {
+            Settings.System.getInt(appContext.contentResolver, "master_mono", 0) == 1
+        }.getOrDefault(false)
+
+        val routed = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            runCatching { track?.routedDevice }.getOrNull()
+        } else null
+
+        val routedType = routed?.type ?: -1
+        val headphoneType = routedType in setOf(
+            AudioDeviceInfo.TYPE_WIRED_HEADSET,
+            AudioDeviceInfo.TYPE_WIRED_HEADPHONES,
+            AudioDeviceInfo.TYPE_BLUETOOTH_A2DP,
+            AudioDeviceInfo.TYPE_USB_HEADSET,
+            AudioDeviceInfo.TYPE_USB_DEVICE,
+            AudioDeviceInfo.TYPE_LINE_ANALOG,
+            AudioDeviceInfo.TYPE_LINE_DIGITAL,
+            AudioDeviceInfo.TYPE_BLE_HEADSET
+        )
+        val channelCounts = routed?.channelCounts
+        val supportsStereo = channelCounts != null &&
+            (channelCounts.isEmpty() || channelCounts.any { it >= 2 })
+
+        monoOutput = monoSetting || !headphoneType || !supportsStereo
+        binauralRouteGain = if (monoOutput) 0f else 1f
+        val routeSignature = "${!monoOutput}:${routed?.type}:${channelCounts?.contentToString()}:$monoSetting"
+        if (routeSignature != lastBinauralRouteSignature) {
+            lastBinauralRouteSignature = routeSignature
+            Log.i("StillwaterAudio", "BINAURAL_ROUTE available=${!monoOutput} type=${routed?.type} channels=${channelCounts?.contentToString()} masterMono=$monoSetting")
         }
     }
 
     /** True when binaural beats can preserve left/right separation on the current output route. */
     fun isBinauralAvailable(): Boolean = !monoOutput
 
-    /** Update mono output detection when audio focus changes or routes change. Call from UI thread. */
+    /** Refresh the current headphone/stereo route policy. Call from the UI thread. */
     fun refreshMonoOutput() {
         detectMonoOutput()
     }
