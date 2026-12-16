@@ -25,6 +25,8 @@ import com.cart3r.bubbleasmr.audio.SleepAudioParticipant
 import com.cart3r.bubbleasmr.audio.SleepTimerController
 import com.cart3r.bubbleasmr.audio.StillwaterAudioSession
 import com.cart3r.bubbleasmr.audio.StillwaterPlaybackService
+import com.cart3r.bubbleasmr.audio.BinauralBeatPresets
+import com.cart3r.bubbleasmr.ui.BinauralBeatPanel
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -372,6 +374,14 @@ private fun StillwaterApp(audio: AsmrAudioEngine, prefs: android.content.SharedP
     }
     val oggVolumes = remember { mutableStateListOf(*(0..6).map { prefs.getFloat("atmosphere_volume_$it", 0.72f) }.toTypedArray()) }
     val oggEnabled = remember { mutableStateListOf(*(0..6).map { prefs.getBoolean("atmosphere_enabled_$it", false) }.toTypedArray()) }
+
+    // Binaural Beats — Sound Settings only; persisted per handoff
+    var binauralEnabled by remember { mutableStateOf(prefs.getBoolean("binaural_enabled", false)) }
+    var binauralPresetId by remember { mutableStateOf(prefs.getString("binaural_preset_id", "theta_6") ?: "theta_6") }
+    var binauralCustomMode by remember { mutableStateOf(prefs.getBoolean("binaural_custom_mode", false)) }
+    var binauralCarrierHz by remember { mutableStateOf(prefs.getFloat("binaural_carrier_hz", 400f)) }
+    var binauralBeatHz by remember { mutableStateOf(prefs.getFloat("binaural_beat_hz", 6f)) }
+    var binauralVolume by remember { mutableStateOf(prefs.getFloat("binaural_volume", 0.06f)) }
     val coloredNoiseNames = listOf("Brown Noise", "Pink Noise", "White Noise")
     val coloredNoiseSubtitles = listOf("Deep, exhaust-fan-like rumble", "Soft, balanced broadband wash", "Even, airy broadband hiss")
     val coloredNoiseVolumes = remember { mutableStateListOf(*(0..2).map { prefs.getFloat("luminous_noise_volume_$it", 0.42f) }.toTypedArray()) }
@@ -395,6 +405,11 @@ private fun StillwaterApp(audio: AsmrAudioEngine, prefs: android.content.SharedP
         // Persist Luminous Realms sensitivity and palette across sessions.
         audioSensitivity = prefs.getFloat("luminous_audio_sensitivity", 1.0f)
         mood = prefs.getInt("luminous_mood", 0).coerceIn(0, 5)
+    }
+    LaunchedEffect(expandedSound) {
+        if (expandedSound) {
+            audio.refreshMonoOutput()
+        }
     }
     // Sleep Timer state (published from the service)
     var sleepTimerRunning by remember { mutableStateOf(false) }
@@ -1007,6 +1022,54 @@ private fun StillwaterApp(audio: AsmrAudioEngine, prefs: android.content.SharedP
                                 ) { Text("Start Sleep Timer") }
                             }
                             TextButton(onClick = {}, modifier = Modifier.align(Alignment.End)) { Text("Close", color = sleepMist) }
+                        }
+                    }
+                    GlassPanel {
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            val binauralGold = Color(0xFFD9BD83)
+                            val binauralMist = Color(0xFFB9D0D4)
+                            Text("BINAURAL BEATS", color = binauralGold, fontSize = 11.sp, letterSpacing = 2.sp, fontWeight = FontWeight.SemiBold)
+                            val stereoAvailable = audio.isBinauralAvailable()
+                            BinauralBeatPanel(
+                                enabled = binauralEnabled,
+                                selectedPresetId = binauralPresetId,
+                                customMode = binauralCustomMode,
+                                carrierHz = binauralCarrierHz,
+                                beatHz = binauralBeatHz,
+                                volume = binauralVolume,
+                                stereoAvailable = stereoAvailable,
+                                onEnabledChange = { enabled ->
+                                    binauralEnabled = enabled
+                                    prefs.edit().putBoolean("binaural_enabled", enabled).apply()
+                                    audio.setBinauralEnabled(enabled)
+                                },
+                                onPresetSelected = { preset ->
+                                    binauralPresetId = preset.id
+                                    binauralCustomMode = false
+                                    prefs.edit().putString("binaural_preset_id", preset.id).putBoolean("binaural_custom_mode", false).apply()
+                                    audio.setBinauralPreset(preset)
+                                },
+                                onCustomModeChange = { custom ->
+                                    binauralCustomMode = custom
+                                    prefs.edit().putBoolean("binaural_custom_mode", custom).apply()
+                                },
+                                onCarrierChange = { carrier ->
+                                    binauralCarrierHz = carrier
+                                    prefs.edit().putFloat("binaural_carrier_hz", carrier).apply()
+                                    audio.setBinauralCustom(carrier.toDouble(), binauralBeatHz.toDouble())
+                                },
+                                onBeatChange = { beat ->
+                                    binauralBeatHz = beat
+                                    prefs.edit().putFloat("binaural_beat_hz", beat).apply()
+                                    audio.setBinauralCustom(binauralCarrierHz.toDouble(), beat.toDouble())
+                                },
+                                onVolumeChange = { vol ->
+                                    binauralVolume = vol
+                                    prefs.edit().putFloat("binaural_volume", vol).apply()
+                                    audio.setBinauralVolume(vol)
+                                }
+                            )
+                            TextButton(onClick = {}, modifier = Modifier.align(Alignment.End)) { Text("Close", color = binauralMist) }
                         }
                     }
                     }
