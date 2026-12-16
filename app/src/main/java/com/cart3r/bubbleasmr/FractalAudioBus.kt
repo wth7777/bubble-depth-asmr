@@ -35,6 +35,7 @@ object FractalAudioBus {
     @Volatile private var externalMids = 0f
     @Volatile private var externalHighs = 0f
     @Volatile private var lastExternalDiagnosticNs = 0L
+    @Volatile private var lastExternalSignalNs = 0L
 
     // PCM analyzers for procedural and healing audio (per-stream)
     private val pcmAnalyzers = ConcurrentHashMap<String, PcmBandAnalyzer>()
@@ -50,20 +51,25 @@ object FractalAudioBus {
     fun setExternalCaptureActive(value: Boolean) {
         externalCaptureActive = value
         LuminousSpectrumBus.setExternalActive(value)
-        if (!value) {
-            externalSpectrumAnalyzer = null
-            externalSpectrumSampleRate = 0
-        }
+        LuminousSpectrumBus.clearExternal()
+        // A new AudioRecord session must establish its own fresh signal before it
+        // suppresses the output-mix fallback. Never carry stale Bluetooth-route data.
+        lastExternalSignalNs = 0L
+        externalSpectrumAnalyzer = null
+        externalSpectrumSampleRate = 0
+        externalBass = 0f
+        externalMids = 0f
+        externalHighs = 0f
         if (value) {
             outputMixBass = 0f
             outputMixMids = 0f
             outputMixHighs = 0f
-        } else {
-            externalBass = 0f
-            externalMids = 0f
-            externalHighs = 0f
         }
     }
+
+    private fun hasFreshExternalSignal(nowNs: Long = System.nanoTime()): Boolean =
+        externalCaptureActive && lastExternalSignalNs > 0L &&
+            nowNs - lastExternalSignalNs in 0L..400_000_000L
 
     fun isEnabled(): Boolean = enabled
 
@@ -77,10 +83,12 @@ object FractalAudioBus {
             internalBass = 0f; internalMids = 0f; internalHighs = 0f
             outputMixBass = 0f; outputMixMids = 0f; outputMixHighs = 0f
             externalBass = 0f; externalMids = 0f; externalHighs = 0f
+            lastExternalSignalNs = 0L
+            LuminousSpectrumBus.setExternalActive(false)
+            LuminousSpectrumBus.clearExternal()
             pcmAnalyzers.keys.forEach { key -> LuminousSpectrumBus.removeInternal("fractal:$key") }
             externalSpectrumAnalyzer = null
             externalSpectrumSampleRate = 0
-            LuminousSpectrumBus.setExternalActive(false)
             // Intentionally preserve the independent MediaPlayer bands.
         }
     }
@@ -155,7 +163,9 @@ object FractalAudioBus {
 
     /** Android output-mix FFT: built-in MediaPlayer tracks plus app AudioTrack output. */
     fun publishOutputMix(bass: Float, mids: Float, highs: Float) {
-        if (!enabled || externalCaptureActive) return
+        // Keep the Android output-mix analyzer as a fallback while external capture
+        // is active but delivering silence or has gone stale after a route change.
+        if (!enabled || hasFreshExternalSignal()) return
         outputMixBass = smooth(outputMixBass, bass.coerceIn(0f, 1f), if (bass > outputMixBass) 0.42f else 0.085f)
         outputMixMids = smooth(outputMixMids, mids.coerceIn(0f, 1f), if (mids > outputMixMids) 0.34f else 0.075f)
         outputMixHighs = smooth(outputMixHighs, highs.coerceIn(0f, 1f), if (highs > outputMixHighs) 0.46f else 0.10f)
@@ -205,6 +215,13 @@ object FractalAudioBus {
         // Reassert selection after app lifecycle pauses/resumes while capture remains active.
         externalCaptureActive = true
         LuminousSpectrumBus.setExternalActive(true)
+        var energy = 0.0
+        for (i in 0 until min(count, samples.size)) {
+            val sample = samples[i].toDouble() / 32768.0
+            energy += sample * sample
+        }
+        val rms = sqrt(energy / min(count, samples.size).coerceAtLeast(1)).toFloat()
+        if (rms >= EXTERNAL_SIGNAL_RMS) lastExternalSignalNs = System.nanoTime()
         var spectrumAnalyzer = externalSpectrumAnalyzer
         if (spectrumAnalyzer == null || externalSpectrumSampleRate != sampleRate) {
             synchronized(this) {
@@ -234,7 +251,8 @@ object FractalAudioBus {
                     "bass=${"%.3f".format(java.util.Locale.US, externalBass)} " +
                     "mids=${"%.3f".format(java.util.Locale.US, externalMids)} " +
                     "highs=${"%.3f".format(java.util.Locale.US, externalHighs)} " +
-                    "samples=$count rate=$sampleRate"
+                    "rms=${"%.6f".format(java.util.Locale.US, rms)} " +
+                    "signalFresh=${hasFreshExternalSignal(now)} samples=$count rate=$sampleRate"
             )
         }
     }
@@ -242,11 +260,12 @@ object FractalAudioBus {
     fun snapshot(): Snapshot {
         // Internal MediaPlayer audio remains active independently of the renderer gate.
         // External capture is combined with internal audio, not substituted for it.
-        // The app output-mix analyzer is suppressed during external capture to avoid
+        // The app output-mix analyzer is used only while external PCM is absent or
+        // stale; once fresh external music arrives, it is suppressed to avoid
         // duplicating the app's own playback in the external-priority mode.
         val useInternal = enabled
-        val useOutputMix = enabled && !externalCaptureActive
-        val useExternal = enabled && externalCaptureActive
+        val useExternal = enabled && hasFreshExternalSignal()
+        val useOutputMix = enabled && !useExternal
 
         val bass = combine(
             combine(
@@ -281,6 +300,8 @@ object FractalAudioBus {
         outputMixBass = 0f; outputMixMids = 0f; outputMixHighs = 0f
         externalBass = 0f; externalMids = 0f; externalHighs = 0f
     }
+
+    private const val EXTERNAL_SIGNAL_RMS = 0.000025f
 
     private fun smooth(current: Float, target: Float, amount: Float): Float =
         (current + (target.coerceIn(0f, 1f) - current) * amount).coerceIn(0f, 1f)

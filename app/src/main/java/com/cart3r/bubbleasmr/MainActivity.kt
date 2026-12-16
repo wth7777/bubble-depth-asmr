@@ -1116,15 +1116,6 @@ private fun StillwaterApp(audio: AsmrAudioEngine, prefs: android.content.SharedP
                                     colors = ButtonDefaults.buttonColors(containerColor = sleepGold, contentColor = Color(0xFF091522))
                                 ) { Text("Start Sleep Timer") }
                             }
-                            Text(
-                                "Close",
-                                color = sleepMist,
-                                modifier = Modifier.align(Alignment.End)
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .topCenterIllumination(sleepMist)
-                                    .clickable { audio.playUiClick(); expandedSoundSection = null }
-                                    .padding(horizontal = 12.dp, vertical = 8.dp)
-                            )
                         }
                     }
                     }
@@ -1182,15 +1173,6 @@ private fun StillwaterApp(audio: AsmrAudioEngine, prefs: android.content.SharedP
                                 },
                                 onChannelTest = { channel -> audio.setBinauralChannelTest(channel) },
                                 onTestClick = { audio.playUiClick() }
-                            )
-                            Text(
-                                "Close",
-                                color = binauralMist,
-                                modifier = Modifier.align(Alignment.End)
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .topCenterIllumination(binauralMist)
-                                    .clickable { audio.playUiClick(); expandedSoundSection = null }
-                                    .padding(horizontal = 12.dp, vertical = 8.dp)
                             )
                         }
                     }

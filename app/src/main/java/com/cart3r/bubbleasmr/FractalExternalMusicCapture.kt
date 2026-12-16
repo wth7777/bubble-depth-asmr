@@ -9,8 +9,12 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.media.AudioAttributes
+import android.media.AudioDeviceCallback
+import android.media.AudioDeviceInfo
 import android.media.AudioFormat
+import android.media.AudioManager
 import android.media.AudioRecord
+import android.media.AudioRecordingConfiguration
 import android.media.projection.MediaProjection
 import android.media.projection.MediaProjectionManager
 import android.os.Build
@@ -18,8 +22,11 @@ import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.os.Process
+import android.os.SystemClock
 import android.util.Log
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
+import kotlin.math.sqrt
 
 /** Launch only after explicit MediaProjection consent AND runtime RECORD_AUDIO permission. */
 object FractalExternalMusicCapture {
@@ -27,7 +34,8 @@ object FractalExternalMusicCapture {
     const val EXTRA_RESULT_DATA = "fractal_projection_result_data"
 
     fun hasCapturePermission(context: Context): Boolean =
-        Build.VERSION.SDK_INT < 23 || context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+        Build.VERSION.SDK_INT < 23 ||
+            context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
 
     fun start(context: Context, resultCode: Int, resultData: Intent): Boolean {
         if (Build.VERSION.SDK_INT < 29 || !hasCapturePermission(context)) return false
@@ -38,7 +46,7 @@ object FractalExternalMusicCapture {
             if (Build.VERSION.SDK_INT >= 26) context.startForegroundService(intent) else context.startService(intent)
             true
         } catch (t: Throwable) {
-            Log.w("FractalDrift", "Unable to start playback capture service", t)
+            Log.w(TAG, "Unable to start playback capture service", t)
             false
         }
     }
@@ -46,6 +54,8 @@ object FractalExternalMusicCapture {
     fun stop(context: Context) {
         runCatching { context.stopService(Intent(context, FractalPlaybackCaptureService::class.java)) }
     }
+
+    private const val TAG = "FractalDrift"
 }
 
 /** Foreground service for opt-in Android 10+ playback capture; never records the microphone. */
@@ -54,12 +64,63 @@ class FractalPlaybackCaptureService : Service() {
     private var recorder: AudioRecord? = null
     private var worker: Thread? = null
     private val running = AtomicBoolean(false)
+    private val captureGeneration = AtomicInteger(0)
+    private val restartInProgress = AtomicBoolean(false)
     private val mainHandler = Handler(Looper.getMainLooper())
+    private val audioManager by lazy { getSystemService(Context.AUDIO_SERVICE) as AudioManager }
+
+    @Volatile private var routeCallbackRegistered = false
+    @Volatile private var recordingCallbackRegistered = false
+    @Volatile private var lastOutputSignature = ""
+    @Volatile private var pendingRestartReason = "unspecified"
+    @Volatile private var restartAttempts = 0
+    @Volatile private var silenceRecoveryAttempted = false
+
     private val projectionCallback = object : MediaProjection.Callback() {
         override fun onStop() {
-            Log.i("FractalDrift", "External playback capture permission was revoked")
+            Log.i(TAG, "External playback capture permission was revoked")
             stopCaptureResources(stopProjection = false)
             stopSelf()
+        }
+    }
+
+    private val recorderRestartRunnable = Runnable {
+        restartCaptureRecorder(pendingRestartReason)
+    }
+
+    /** Output route changes can invalidate an AudioRecord's underlying capture track on some devices. */
+    private val outputDeviceCallback = object : AudioDeviceCallback() {
+        override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>) {
+            onOutputDevicesChanged("added")
+        }
+
+        override fun onAudioDevicesRemoved(removedDevices: Array<out AudioDeviceInfo>) {
+            onOutputDevicesChanged("removed")
+        }
+    }
+
+    /** Reports framework-side capture silencing and negotiated format changes. */
+    private val recordingCallback = object : AudioManager.AudioRecordingCallback() {
+        override fun onRecordingConfigChanged(configs: MutableList<AudioRecordingConfiguration>) {
+            val activeRecorder = recorder ?: return
+            val sessionId = runCatching { activeRecorder.audioSessionId }.getOrDefault(0)
+            val config = configs.firstOrNull { it.clientAudioSessionId == sessionId } ?: return
+            val inputType = runCatching { config.audioDevice.type }.getOrDefault(-1)
+            val clientRate = runCatching { config.clientFormat.sampleRate }.getOrDefault(0)
+            val deviceRate = runCatching { config.format.sampleRate }.getOrDefault(0)
+            val silenced = runCatching { config.isClientSilenced }.getOrDefault(false)
+            Log.i(
+                TAG,
+                "EXTERNAL_CAPTURE_CONFIG silenced=$silenced session=$sessionId " +
+                    "inputType=$inputType clientRate=$clientRate deviceRate=$deviceRate " +
+                    "route=$lastOutputSignature"
+            )
+            if (silenced && !silenceRecoveryAttempted) {
+                silenceRecoveryAttempted = true
+                scheduleRecorderRestart("recording-client-silenced", SILENCE_RECOVERY_DELAY_MS)
+            } else if (!silenced) {
+                silenceRecoveryAttempted = false
+            }
         }
     }
 
@@ -83,7 +144,6 @@ class FractalPlaybackCaptureService : Service() {
         }
 
         try {
-            // Promote immediately; Android requires a foreground service for this capture type.
             val notification = makeNotification()
             if (Build.VERSION.SDK_INT >= 29) {
                 startForeground(
@@ -103,7 +163,7 @@ class FractalPlaybackCaptureService : Service() {
             mediaProjection.registerCallback(projectionCallback, mainHandler)
             beginCapture(mediaProjection)
         } catch (t: Throwable) {
-            Log.e("FractalDrift", "External playback capture failed to initialize", t)
+            Log.e(TAG, "External playback capture failed to initialize", t)
             stopCaptureResources(stopProjection = true)
             stopSelf(startId)
         }
@@ -111,67 +171,247 @@ class FractalPlaybackCaptureService : Service() {
     }
 
     private fun beginCapture(mediaProjection: MediaProjection) {
-        val rate = 44100
+        startRecorder(mediaProjection, reason = "initial-start")
+        registerOutputDeviceCallback()
+    }
+
+    private fun createPlaybackRecorder(mediaProjection: MediaProjection): Pair<AudioRecord, Int> {
+        val rate = SAMPLE_RATE
         val minBytes = AudioRecord.getMinBufferSize(
             rate,
             AudioFormat.CHANNEL_IN_MONO,
             AudioFormat.ENCODING_PCM_16BIT
         )
         check(minBytes > 0) { "AudioRecord returned invalid minimum buffer size: $minBytes" }
+        val bufferBytes = maxOf(minBytes * 2, 8192)
         val format = AudioFormat.Builder()
             .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
             .setSampleRate(rate)
             .setChannelMask(AudioFormat.CHANNEL_IN_MONO)
             .build()
         val config = android.media.AudioPlaybackCaptureConfiguration.Builder(mediaProjection)
+            // Android permits UNKNOWN, MEDIA and GAME. Including UNKNOWN covers eligible
+            // players that do not explicitly label their usage as MEDIA or GAME.
+            .addMatchingUsage(AudioAttributes.USAGE_UNKNOWN)
             .addMatchingUsage(AudioAttributes.USAGE_MEDIA)
             .addMatchingUsage(AudioAttributes.USAGE_GAME)
             .build()
         val record = AudioRecord.Builder()
             .setAudioFormat(format)
-            .setBufferSizeInBytes(maxOf(minBytes * 2, 8192))
+            .setBufferSizeInBytes(bufferBytes)
             .setAudioPlaybackCaptureConfig(config)
             .build()
-        check(record.state == AudioRecord.STATE_INITIALIZED) {
+        if (record.state != AudioRecord.STATE_INITIALIZED) {
             record.release()
-            "AudioRecord initialization failed"
+            error("AudioRecord initialization failed")
         }
+        return record to bufferBytes
+    }
+
+    private fun startRecorder(mediaProjection: MediaProjection, reason: String) {
+        val (record, bufferBytes) = createPlaybackRecorder(mediaProjection)
         recorder = record
-        FractalAudioBus.setExternalCaptureActive(true)
-        running.set(true)
-        record.startRecording()
-        check(record.recordingState == AudioRecord.RECORDSTATE_RECORDING) {
-            "AudioRecord did not enter recording state"
+        try {
+            // Register before startRecording so route/recording configuration changes
+            // are visible from the first capture frame.
+            if (Build.VERSION.SDK_INT >= 29) {
+                record.registerAudioRecordingCallback(mainExecutor, recordingCallback)
+                recordingCallbackRegistered = true
+            }
+            record.startRecording()
+            check(record.recordingState == AudioRecord.RECORDSTATE_RECORDING) {
+                "AudioRecord did not enter recording state"
+            }
+        } catch (t: Throwable) {
+            if (Build.VERSION.SDK_INT >= 29) {
+                runCatching { record.unregisterAudioRecordingCallback(recordingCallback) }
+            }
+            recordingCallbackRegistered = false
+            runCatching { record.release() }
+            recorder = null
+            throw t
         }
 
+        val generation = captureGeneration.incrementAndGet()
+        running.set(true)
+        FractalAudioBus.setExternalCaptureActive(true)
         Log.i(
-            "FractalDrift",
-            "EXTERNAL_CAPTURE_STARTED rate=$rate bufferBytes=${maxOf(minBytes * 2, 8192)}"
+            TAG,
+            "EXTERNAL_CAPTURE_STARTED reason=$reason generation=$generation rate=$SAMPLE_RATE " +
+                "bufferBytes=$bufferBytes outputs=$lastOutputSignature"
         )
 
         worker = Thread {
             Process.setThreadPriority(Process.THREAD_PRIORITY_AUDIO)
             val buffer = ShortArray(2048)
-            while (running.get()) {
+            var reportAtMs = SystemClock.elapsedRealtime()
+            var samplesSinceReport = 0L
+            var nonZeroSinceReport = 0L
+            var energySinceReport = 0.0
+            var peakSinceReport = 0
+
+            while (running.get() && captureGeneration.get() == generation) {
                 val count = try {
                     record.read(buffer, 0, buffer.size, AudioRecord.READ_BLOCKING)
                 } catch (t: Throwable) {
-                    Log.w("FractalDrift", "Playback capture read failed", t)
-                    -1
+                    Log.w(TAG, "External playback capture read threw ${t.javaClass.simpleName}: ${t.message}")
+                    AudioRecord.ERROR_DEAD_OBJECT
                 }
-                if (count > 0 && running.get()) {
-                    FractalAudioBus.publishPcm(buffer, count, rate)
+
+                if (count > 0 && running.get() && captureGeneration.get() == generation) {
+                    FractalAudioBus.publishPcm(buffer, count, SAMPLE_RATE)
+                    for (i in 0 until count) {
+                        val sample = buffer[i].toInt()
+                        val magnitude = kotlin.math.abs(sample)
+                        if (magnitude > peakSinceReport) peakSinceReport = magnitude
+                        if (sample != 0) nonZeroSinceReport++
+                        val normalized = sample.toDouble() / 32768.0
+                        energySinceReport += normalized * normalized
+                    }
+                    samplesSinceReport += count
+
+                    val nowMs = SystemClock.elapsedRealtime()
+                    if (nowMs - reportAtMs >= DIAGNOSTIC_INTERVAL_MS) {
+                        val rms = if (samplesSinceReport == 0L) 0.0
+                            else sqrt(energySinceReport / samplesSinceReport)
+                        Log.i(
+                            TAG,
+                            "EXTERNAL_CAPTURE_PCM generation=$generation rms=${"%.6f".format(java.util.Locale.US, rms)} " +
+                                "peak=$peakSinceReport nonZero=$nonZeroSinceReport/$samplesSinceReport " +
+                                "route=$lastOutputSignature"
+                        )
+                        reportAtMs = nowMs
+                        samplesSinceReport = 0L
+                        nonZeroSinceReport = 0L
+                        energySinceReport = 0.0
+                        peakSinceReport = 0
+                    }
                 } else if (count < 0) {
-                    Log.w("FractalDrift", "Playback capture stopped with AudioRecord error $count")
+                    Log.w(TAG, "EXTERNAL_CAPTURE_READ_ERROR code=$count generation=$generation; recovery queued")
+                    if (running.get() && captureGeneration.get() == generation) {
+                        mainHandler.post {
+                            if (captureGeneration.get() == generation) {
+                                scheduleRecorderRestart("read-error:$count", nextRecoveryDelay())
+                            }
+                        }
+                    }
                     break
                 }
             }
-            running.set(false)
+
+            if (captureGeneration.get() == generation) running.set(false)
         }.apply {
             name = "Stillwater-FractalCapture"
             isDaemon = true
             start()
         }
+    }
+
+    private fun registerOutputDeviceCallback() {
+        if (routeCallbackRegistered) return
+        lastOutputSignature = outputDeviceSignature()
+        audioManager.registerAudioDeviceCallback(outputDeviceCallback, mainHandler)
+        routeCallbackRegistered = true
+        Log.i(TAG, "EXTERNAL_CAPTURE_OUTPUT_ROUTE_INITIAL outputs=$lastOutputSignature")
+    }
+
+    private fun onOutputDevicesChanged(event: String) {
+        val nextSignature = outputDeviceSignature()
+        if (nextSignature == lastOutputSignature) return
+        val previous = lastOutputSignature
+        lastOutputSignature = nextSignature
+        restartAttempts = 0
+        silenceRecoveryAttempted = false
+        Log.i(TAG, "EXTERNAL_CAPTURE_OUTPUT_ROUTE_CHANGED event=$event old=$previous new=$nextSignature")
+        scheduleRecorderRestart("output-route-$event", ROUTE_RESTART_DELAY_MS)
+    }
+
+    private fun outputDeviceSignature(): String = runCatching {
+        audioManager.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
+            .filter { it.isSink }
+            .map { deviceTypeLabel(it.type) }
+            .distinct()
+            .sorted()
+            .joinToString(",")
+    }.getOrDefault("unavailable")
+
+    private fun deviceTypeLabel(type: Int): String = when (type) {
+        AudioDeviceInfo.TYPE_BLUETOOTH_A2DP -> "bluetooth-a2dp"
+        AudioDeviceInfo.TYPE_BLUETOOTH_SCO -> "bluetooth-sco"
+        AudioDeviceInfo.TYPE_BLE_HEADSET -> "bluetooth-le-headset"
+        AudioDeviceInfo.TYPE_WIRED_HEADSET -> "wired-headset"
+        AudioDeviceInfo.TYPE_WIRED_HEADPHONES -> "wired-headphones"
+        AudioDeviceInfo.TYPE_USB_HEADSET -> "usb-headset"
+        AudioDeviceInfo.TYPE_BUILTIN_SPEAKER -> "built-in-speaker"
+        AudioDeviceInfo.TYPE_BUILTIN_EARPIECE -> "built-in-earpiece"
+        else -> "type-$type"
+    }
+
+    private fun scheduleRecorderRestart(reason: String, delayMs: Long) {
+        if (projection == null) return
+        pendingRestartReason = reason
+        mainHandler.removeCallbacks(recorderRestartRunnable)
+        mainHandler.postDelayed(recorderRestartRunnable, delayMs)
+    }
+
+    private fun nextRecoveryDelay(): Long {
+        val delay = (250L shl restartAttempts.coerceIn(0, 4)).coerceAtMost(MAX_RECOVERY_DELAY_MS)
+        restartAttempts = (restartAttempts + 1).coerceAtMost(4)
+        return delay
+    }
+
+    private fun restartCaptureRecorder(reason: String) {
+        val activeProjection = projection ?: return
+        if (!restartInProgress.compareAndSet(false, true)) return
+        try {
+            Log.i(TAG, "EXTERNAL_CAPTURE_RESTART reason=$reason")
+            stopRecorderOnly()
+            try {
+                startRecorder(activeProjection, reason)
+                restartAttempts = 0
+                Log.i(TAG, "EXTERNAL_CAPTURE_RECOVERED reason=$reason")
+            } catch (t: Throwable) {
+                FractalAudioBus.setExternalCaptureActive(false)
+                if (restartAttempts >= MAX_RECOVERY_ATTEMPTS) {
+                    Log.e(TAG, "EXTERNAL_CAPTURE_GIVE_UP attempts=$restartAttempts reason=$reason", t)
+                    return
+                }
+                val delay = nextRecoveryDelay()
+                Log.e(TAG, "EXTERNAL_CAPTURE_RESTART_FAILED retryMs=$delay reason=$reason", t)
+                scheduleRecorderRestart("restart-failed", delay)
+            }
+        } finally {
+            restartInProgress.set(false)
+        }
+    }
+
+    private fun stopRecorderOnly() {
+        captureGeneration.incrementAndGet()
+        running.set(false)
+        val activeRecorder = recorder
+        recorder = null
+        if (activeRecorder != null) {
+            if (recordingCallbackRegistered) {
+                if (Build.VERSION.SDK_INT >= 29) {
+                    runCatching { activeRecorder.unregisterAudioRecordingCallback(recordingCallback) }
+                }
+                recordingCallbackRegistered = false
+            }
+            runCatching { activeRecorder.stop() }
+            runCatching { activeRecorder.release() }
+        }
+        val activeWorker = worker
+        worker = null
+        activeWorker?.interrupt()
+        if (activeWorker != null && activeWorker !== Thread.currentThread()) {
+            runCatching { activeWorker.join(WORKER_JOIN_TIMEOUT_MS) }
+        }
+    }
+
+    private fun unregisterOutputDeviceCallback() {
+        if (!routeCallbackRegistered) return
+        runCatching { audioManager.unregisterAudioDeviceCallback(outputDeviceCallback) }
+        routeCallbackRegistered = false
     }
 
     private fun makeNotification(): Notification {
@@ -180,35 +420,23 @@ class FractalPlaybackCaptureService : Service() {
             manager.createNotificationChannel(
                 NotificationChannel(
                     CHANNEL_ID,
-                    "Fractal Drift audio response",
+                    "Luminous Realms music response",
                     NotificationManager.IMPORTANCE_LOW
                 )
             )
         }
         val builder = if (Build.VERSION.SDK_INT >= 26) Notification.Builder(this, CHANNEL_ID) else Notification.Builder(this)
-        return builder.setContentTitle("Stillwater · Fractal Drift")
-            .setContentText("Responding to music from other apps")
+        return builder.setContentTitle("Stillwater · Luminous Realms")
+            .setContentText("Responding to eligible music from other apps")
             .setSmallIcon(android.R.drawable.ic_media_play)
             .setOngoing(true)
             .build()
     }
 
     private fun stopCaptureResources(stopProjection: Boolean) {
-        // Stop the producer before changing source arbitration. Otherwise one final
-        // blocking read could publish after OFF and reassert external-source priority.
-        running.set(false)
-        val activeRecorder = recorder
-        recorder = null
-        if (activeRecorder != null) {
-            runCatching { activeRecorder.stop() }
-            runCatching { activeRecorder.release() }
-        }
-        val activeWorker = worker
-        activeWorker?.interrupt()
-        if (activeWorker != null && activeWorker !== Thread.currentThread()) {
-            runCatching { activeWorker.join(350) }
-        }
-        worker = null
+        mainHandler.removeCallbacks(recorderRestartRunnable)
+        stopRecorderOnly()
+        unregisterOutputDeviceCallback()
         FractalAudioBus.setExternalCaptureActive(false)
         val activeProjection = projection
         projection = null
@@ -225,7 +453,15 @@ class FractalPlaybackCaptureService : Service() {
     }
 
     companion object {
+        private const val TAG = "FractalDrift"
         private const val CHANNEL_ID = "fractal_drift_capture"
         private const val NOTIFICATION_ID = 4317
+        private const val SAMPLE_RATE = 44_100
+        private const val DIAGNOSTIC_INTERVAL_MS = 5_000L
+        private const val ROUTE_RESTART_DELAY_MS = 550L
+        private const val SILENCE_RECOVERY_DELAY_MS = 900L
+        private const val MAX_RECOVERY_DELAY_MS = 4_000L
+        private const val MAX_RECOVERY_ATTEMPTS = 6
+        private const val WORKER_JOIN_TIMEOUT_MS = 450L
     }
 }

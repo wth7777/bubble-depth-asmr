@@ -33,12 +33,22 @@ object LuminousSpectrumBus {
         external = Entry(frame, 1f)
     }
 
+    /** Clears stale frames when the external AudioRecord is rebuilt or stopped. */
+    @Synchronized fun clearExternal() {
+        external = Entry(LuminousSpectrumFrame(), 1f)
+    }
+
     @Synchronized fun setExternalActive(active: Boolean) { externalActive = active }
 
     /** Sensitivity is applied once here, after source selection and temporal smoothing. */
     @Synchronized fun snapshot(sensitivity: Float, nowNanos: Long = System.nanoTime()): LuminousSpectrumFrame {
         internal.entries.removeAll { !fresh(it.value.frame, nowNanos) }
-        val useExternal = externalActive && fresh(external.frame, nowNanos)
+        // Do not let an active-but-silent external capture mask a healthy internal
+        // source. This is important during Bluetooth route handoffs and when the
+        // source app does not permit playback capture.
+        val useExternal = externalActive &&
+            fresh(external.frame, nowNanos) &&
+            external.frame.rms >= EXTERNAL_SIGNAL_RMS
         val selected = if (useExternal) external.frame else aggregateInternal(nowNanos)
         if (lastExternal != useExternal) {
             smoothBands.fill(0f)
@@ -110,6 +120,8 @@ object LuminousSpectrumBus {
 
     private fun fresh(frame: LuminousSpectrumFrame, now: Long) =
         frame.timestampNanos > 0L && now - frame.timestampNanos in 0..350_000_000L
+
+    private const val EXTERNAL_SIGNAL_RMS = 0.000025f
 
     private fun drive(value: Float, sensitivity: Float): Float {
         val s = sensitivity.coerceIn(0f, 1f)
