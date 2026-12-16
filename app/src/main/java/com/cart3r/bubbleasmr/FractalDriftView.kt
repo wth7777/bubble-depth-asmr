@@ -40,35 +40,20 @@ import com.cart3r.bubbleasmr.audio.LuminousSpectrumBus
 private data class LuminousSessionSeed(
     val seed: Float,
     val openingSpecies: Int,
-    val openingFamily: Int,
-    val familyOrder: IntArray,
     val initialMood: Int
 )
 
 private fun nextLuminousSessionSeed(context: Context): LuminousSessionSeed {
     val prefs = context.getSharedPreferences("luminous_realms_session", Context.MODE_PRIVATE)
     val previousSpecies = prefs.getInt("last_opening_species", -1)
-    val previousFamily = prefs.getInt("last_opening_family", -1)
     val settings = context.getSharedPreferences("stillwater_preferences", Context.MODE_PRIVATE)
     val mood = settings.getInt("luminous_mood", 0).coerceIn(0, 5)
     val seed = Random.nextFloat()
     var species = Random.nextInt(0, 4)
-    val familyOrder = LuminousFractalCatalog.weightedOrder(mood, (seed * Int.MAX_VALUE).toInt())
     if (species == previousSpecies) species = (species + Random.nextInt(1, 4)) % 4
-    if (familyOrder[0] == previousFamily) {
-        val swap = familyOrder[0]
-        familyOrder[0] = familyOrder[1]
-        familyOrder[1] = swap
-    }
-    val family = familyOrder[0]
-    // Commit synchronously: this is a tiny preference record and guarantees
-    // the next renderer session can reject the previous opening combination.
-    val saved = prefs.edit()
-        .putInt("last_opening_species", species)
-        .putInt("last_opening_family", family)
-        .commit()
-    if (!saved) Log.w("FractalDrift", "Could not persist the previous opening selection")
-    return LuminousSessionSeed(seed, species, family, familyOrder, mood)
+    val saved = prefs.edit().putInt("last_opening_species", species).commit()
+    if (!saved) Log.w("FractalDrift", "Could not persist the previous opening palette species")
+    return LuminousSessionSeed(seed, species, mood)
 }
 
 /**
@@ -77,49 +62,75 @@ private fun nextLuminousSessionSeed(context: Context): LuminousSessionSeed {
  * repeat within twelve 25-second appearances), gives every appearance a fresh
  * structural seed, and schedules only occasional low-opacity pairings.
  */
-private data class AtlasDirectorFrame(
-    val activeFamily: Int,
+private data class LuminousSceneFrame(
+    val cycle: Int,
+    val sceneType: Int, // 0 fractal, 1 kaleidoscope, 2 neural, 3 mathematical Atlas
+    val familyId: Int,
     val visibility: Float,
     val structuralVariant: Float
 )
 
 /**
- * Single-owner scene scheduler for the twelve mathematical families.
- * It keeps the last eleven primary families out of the next selection and
- * provides a clean fade-to-background / fade-in boundary. It never schedules
- * simultaneous secondary compositions or crossfades between two families.
+ * Single-owner director for every original and new Luminous Realms scene.
+ * Each four-scene shuffled bag contains all four scene engines exactly once,
+ * in randomized order. Family histories prevent quick visual repeats within
+ * each engine. Only one scene engine is active for any 25-second appearance.
  */
-private class LuminousAtlasDirector(seed: Float) {
-    private val random = Random((seed * 2_147_483_647f).toInt() xor 0x51A7C3)
-    private val recentFamilies = mutableListOf<Int>()
+private class LuminousSceneDirector(seed: Float) {
+    private val random = Random((seed * 2_147_483_647f).toInt() xor 0x6D31A27)
+    private val sceneBag = mutableListOf<Int>()
+    private val recentSceneTypes = mutableListOf<Int>()
+    private val recentFamilies = Array(4) { mutableListOf<Int>() }
     private var cycle = -1
+    private var currentType = 0
     private var currentFamily = 0
-    private var nextFamily = 0
     private var currentVariant = 0f
-    private var nextVariant = 0f
 
-    private fun chooseFamily(excluded: Set<Int>): Int {
-        val candidates = (0 until 12).filterNot { it in excluded }
-        return if (candidates.isEmpty()) random.nextInt(12) else candidates[random.nextInt(candidates.size)]
+    private fun familyCount(type: Int): Int = when (type) {
+        0 -> 67 // Original fractal preset catalog
+        1, 2 -> 16 // Original kaleidoscope and neural collections
+        else -> 12 // New mathematical Atlas families
     }
 
-    private fun advanceTo(targetCycle: Int) {
-        if (cycle < 0) {
-            currentFamily = random.nextInt(12)
-            currentVariant = random.nextFloat()
-            nextFamily = chooseFamily(setOf(currentFamily))
-            nextVariant = random.nextFloat()
-            cycle = 0
+    private fun chooseSceneType(): Int {
+        if (sceneBag.isEmpty()) {
+            val previous = recentSceneTypes.lastOrNull()
+            val nextBag = (0..3).shuffled(random).toMutableList()
+            if (previous != null && nextBag[0] == previous) {
+                val swapIndex = 1 + random.nextInt(3)
+                val first = nextBag[0]
+                nextBag[0] = nextBag[swapIndex]
+                nextBag[swapIndex] = first
+            }
+            sceneBag.addAll(nextBag)
         }
-        while (cycle < targetCycle) {
-            recentFamilies.add(currentFamily)
-            while (recentFamilies.size > 10) recentFamilies.removeAt(0)
-            currentFamily = nextFamily
-            currentVariant = nextVariant
-            nextFamily = chooseFamily(recentFamilies.toSet() + currentFamily)
-            nextVariant = random.nextFloat()
-            cycle++
+        return sceneBag.removeAt(0)
+    }
+
+    private fun chooseFamily(type: Int): Int {
+        val count = familyCount(type)
+        val history = recentFamilies[type]
+        val historyWindow = when (type) {
+            0 -> 11 // 12 fractal appearances before a preset can repeat
+            1, 2 -> 7
+            else -> 7
         }
+        val excluded = history.takeLast(historyWindow).toSet()
+        val candidates = (0 until count).filterNot { it in excluded }
+        val selected = if (candidates.isEmpty()) random.nextInt(count)
+            else candidates[random.nextInt(candidates.size)]
+        history.add(selected)
+        while (history.size > historyWindow + 1) history.removeAt(0)
+        return selected
+    }
+
+    private fun advance() {
+        currentType = chooseSceneType()
+        currentFamily = chooseFamily(currentType)
+        currentVariant = random.nextFloat()
+        recentSceneTypes.add(currentType)
+        while (recentSceneTypes.size > 4) recentSceneTypes.removeAt(0)
+        cycle++
     }
 
     private fun smoothstep(edge0: Float, edge1: Float, value: Float): Float {
@@ -127,17 +138,19 @@ private class LuminousAtlasDirector(seed: Float) {
         return x * x * (3f - 2f * x)
     }
 
-    fun sample(timeSeconds: Float): AtlasDirectorFrame {
+    fun sample(timeSeconds: Float): LuminousSceneFrame {
         val safeTime = timeSeconds.coerceAtLeast(0f)
         val targetCycle = (safeTime / 25f).toInt()
-        advanceTo(targetCycle)
+        while (cycle < targetCycle) advance()
         val phase = (safeTime / 25f) - targetCycle
-        // Fade out during the final 1.375 s, hold a clean background gap until
-        // the cycle boundary, then fade in the new family over the first 1.375 s.
+        // Preserve the proven sequential fade: outgoing scene fully disappears,
+        // clean gap at the boundary, then one incoming scene appears.
         val fadeOut = smoothstep(0.91f, 0.965f, phase)
         val fadeIn = smoothstep(0.0f, 0.055f, phase)
         val visibility = if (phase < 0.055f) fadeIn else 1f - fadeOut
-        return AtlasDirectorFrame(currentFamily, visibility.coerceIn(0f, 1f), currentVariant)
+        return LuminousSceneFrame(
+            cycle, currentType, currentFamily, visibility.coerceIn(0f, 1f), currentVariant
+        )
     }
 }
 
@@ -511,16 +524,9 @@ private class FractalRenderer(
     @Volatile var colorScheme = 0
     @Volatile var thermalStatus = PowerManager.THERMAL_STATUS_NONE
     @Volatile var mood = sessionSeed.initialMood
-    private var familyOrder = sessionSeed.familyOrder.copyOf()
-    private var familyOrderMood = sessionSeed.initialMood
-    private var lastFamilyCycle = -1
-    private var lastKaleidoVisit = -1
-    private var lastNeuralVisit = -1
-    private var familyOrderStartCycle = 0
-    private var activeFamilyId = sessionSeed.openingFamily
+    private var lastSceneDirectorCycle = -1
     private var program = 0
     private var startNs = 0L
-    @Volatile private var sceneTimeSeconds = 0f
     private var width = 1
     private var height = 1
     private val seeds = ArrayList<Seed>(12)
@@ -543,7 +549,7 @@ private class FractalRenderer(
     // A new seed is generated for each renderer/session so the opening 2D fractal
     // family, destination sequence, parameters and palette vary between launches.
     private val worldSeed = sessionSeed.seed
-    private val atlasDirector = LuminousAtlasDirector(worldSeed)
+    private val sceneDirector = LuminousSceneDirector(worldSeed)
     private var lastAudioSampleNs = 0L
     private var smoothBass = 0f
     private var smoothMids = 0f
@@ -581,7 +587,7 @@ private class FractalRenderer(
             val glError = GLES30.glGetError()
             check(glError == GLES30.GL_NO_ERROR) { "OpenGL error after shader setup: 0x${glError.toString(16)}" }
             startNs = System.nanoTime()
-            Log.i("FractalDrift", "REALM_SESSION seed=${sessionSeed.seed} openingSpecies=${sessionSeed.openingSpecies} openingFamily=${sessionSeed.openingFamily}")
+            Log.i("FractalDrift", "REALM_SESSION seed=${sessionSeed.seed} openingSpecies=${sessionSeed.openingSpecies}")
         } catch (t: Throwable) {
             program = 0
             val detail = "Fractal initialization failed during $stage: ${t.javaClass.simpleName}: ${t.message ?: "no exception message"}"
@@ -611,47 +617,16 @@ private class FractalRenderer(
             if (program == 0) return
         val nowNs = System.nanoTime()
         val t = (nowNs - startNs) / 1_000_000_000f
-        sceneTimeSeconds = t
-        // Mirror the shader's post-fade family clocks in the host log so device
-        // testing can confirm the scene changes only after each camera arrival.
-        val kaleidoVisit = kotlin.math.floor((t + 50.0f) / 75.0f).toInt()
-        if (kaleidoVisit != lastKaleidoVisit) {
-            val seedOffset = kotlin.math.floor(worldSeed * 997.0f).toInt() % 16
-            val style = (kaleidoVisit + 2 + seedOffset) % 16
-            Log.i("FractalDrift", "KALEIDO_FAMILY postFadeVisit=$kaleidoVisit style=$style/16 variant=${kaleidoVisit % 3}")
-            lastKaleidoVisit = kaleidoVisit
-        }
-        val neuralVisit = kotlin.math.floor((t + 25.0f) / 75.0f).toInt()
-        if (neuralVisit != lastNeuralVisit) {
-            val seedOffset = kotlin.math.floor(worldSeed * 997.0f).toInt() % 16
-            val style = (neuralVisit + 1 + seedOffset) % 16
-            Log.i("FractalDrift", "NEURAL_FAMILY postFadeVisit=$neuralVisit style=$style/16 variant=${neuralVisit % 3}")
-            lastNeuralVisit = neuralVisit
-        }
-        val realmCycle = kotlin.math.floor(t / 25.0f).toInt()
-        if (realmCycle != lastFamilyCycle) {
-            val requestedMood = mood.coerceIn(0, 5)
-            if (realmCycle == 0) {
-                activeFamilyId = sessionSeed.openingFamily
-            } else if (requestedMood != familyOrderMood) {
-                familyOrder = LuminousFractalCatalog.weightedOrder(
-                    requestedMood,
-                    (sessionSeed.seed * Int.MAX_VALUE).toInt() xor (realmCycle * 7919)
-                )
-                if (familyOrder[0] == activeFamilyId) {
-                    val first = familyOrder[0]
-                    familyOrder[0] = familyOrder[1]
-                    familyOrder[1] = first
-                }
-                familyOrderMood = requestedMood
-                familyOrderStartCycle = realmCycle
-                activeFamilyId = familyOrder[0]
-            } else {
-                val orderIndex = (realmCycle - familyOrderStartCycle) % LuminousFractalCatalog.COUNT
-                activeFamilyId = familyOrder[orderIndex]
+        val sceneFrame = sceneDirector.sample(t)
+        if (sceneFrame.cycle != lastSceneDirectorCycle) {
+            val sceneName = when (sceneFrame.sceneType) {
+                0 -> "FRACTAL"
+                1 -> "KALEIDOSCOPE"
+                2 -> "NEURAL"
+                else -> "MATHEMATICAL_ATLAS"
             }
-            lastFamilyCycle = realmCycle
-            Log.i("FractalDrift", "REALM_FAMILY cycle=$realmCycle preset=$activeFamilyId mood=$requestedMood catalog=${LuminousFractalCatalog.COUNT}")
+            Log.i("FractalDrift", "SCENE_DIRECTOR cycle=${sceneFrame.cycle} type=$sceneName family=${sceneFrame.familyId} variant=${sceneFrame.structuralVariant}")
+            lastSceneDirectorCycle = sceneFrame.cycle
         }
         val audio = if (audioReactive) FractalAudioBus.snapshot()
             else FractalAudioBus.Snapshot(0f, 0f, 0f, 0f)
@@ -729,17 +704,14 @@ private class FractalRenderer(
         uniform1f("uBeat", beatEnvelope)
         uniform1f("uPalette", colorScheme.toFloat())
         uniform1f("uWorldSeed", worldSeed)
-        val atlasFrame = atlasDirector.sample(t)
         uniform4f(
             "uAtlasScene",
-            atlasFrame.activeFamily.toFloat(),
-            0f,
-            atlasFrame.visibility,
-            atlasFrame.structuralVariant
+            sceneFrame.sceneType.toFloat(),
+            sceneFrame.familyId.toFloat(),
+            sceneFrame.visibility,
+            sceneFrame.structuralVariant
         )
         uniform1f("uOpeningSpecies", sessionSeed.openingSpecies.toFloat())
-        uniform1f("uOpeningFamily", sessionSeed.openingFamily.toFloat())
-        uniform1f("uActiveFamily", activeFamilyId.toFloat())
         uniform1f("uThermalLevel", thermalStatus.toFloat())
         uniform1f("uMood",mood.toFloat())
         uniform4f(
@@ -852,34 +824,19 @@ private class FractalRenderer(
                 sculptDragY = 0f
                 sculptHeld = true
                 sculptReleaseNs = 0L
-                // Tag every event with the realm that was active when the finger
-                // landed. The low decimal digit is reserved for realm identity:
-                // 0 = Fractal Exploration, 1 = Kaleidoscope Corridor, 2 = Neural Cosmos.
-                // This keeps touch events from being reinterpreted by a later scene.
-                val journeyTime = ((sceneTimeSeconds % 75f) + 75f) % 75f
-                val touchRealm = when {
-                    journeyTime >= 48f && journeyTime < 73f -> 2
-                    journeyTime >= 23f && journeyTime < 48f -> 1
-                    else -> 0
-                }
-                val eventKind = when (touchRealm) {
-                    1 -> 6f // Kaleidoscope facet/radial excitation; never a fractal.
-                    2 -> 7f // Neural node/branch activation; never a fractal.
-                    else -> {
-                        // Preserve the original ten-species fractal touch behavior.
-                        val choice = Random.nextFloat()
-                        when {
-                            choice < 0.58f -> 2f
-                            choice < 0.77f -> 4f
-                            choice < 0.94f -> 5f
-                            choice < 0.98f -> 1f
-                            else -> 0f
-                        }
-                    }
+                // Every scene uses the same original ten-species touch-fractal system.
+                // The event tag carries only event kind and fractal species; there is
+                // deliberately no realm-specific gate that can turn touches into circles.
+                val choice = Random.nextFloat()
+                val eventKind = when {
+                    choice < 0.58f -> 2f
+                    choice < 0.77f -> 4f
+                    choice < 0.94f -> 5f
+                    choice < 0.98f -> 1f
+                    else -> 0f
                 }
                 val touchVariant = Random.nextInt(10)
-                val encodedTouchKind = eventKind +
-                    (touchVariant + 1) * 0.01f + touchRealm * 0.001f
+                val encodedTouchKind = eventKind + (touchVariant + 1) * 0.01f
                 enqueueSeed(x, y, encodedTouchKind)
 
                 // Directional surprises remain, but happen less often
@@ -1021,12 +978,10 @@ private class FractalRenderer(
             uniform float uBeat;
             uniform float uWorldSeed;
             uniform float uOpeningSpecies;
-            uniform float uOpeningFamily;
-            uniform float uActiveFamily;
             uniform float uThermalLevel;
             uniform float uMood;
             uniform float uPalette;
-            uniform vec4 uAtlasScene;  // active family, reserved, scene visibility, structural seed
+            uniform vec4 uAtlasScene;  // scene type, family id, scene visibility, structural variant
             uniform vec4 uSeeds[10];
             uniform vec4 uCamera;
             uniform vec4 uCreation;
@@ -1130,12 +1085,6 @@ private class FractalRenderer(
                 return float(preset);
             }
 
-            int familyForCycle(int cycle){
-                int opening=int(uOpeningFamily+0.5);
-                if(cycle==0)return opening;
-                int step=int(floor(worldHash(71.9)*66.0))+1;
-                return (opening+cycle*step)%67;
-            }
             int speciesForCycle(int cycle){
                 int opening=int(uOpeningSpecies+0.5);
                 if(cycle==0)return opening;
@@ -1788,18 +1737,18 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
             }
             void main(){
                 float t=uTime;
-                float journeyTime=mod(t,75.0);
-                // Legacy realm engines are retained in source for rollback/reference,
-                // but they no longer participate in visible composition. The Atlas
-                // director below is the sole owner of the full-screen scene.
-                float fractalWeight=0.0;
-                float kaleidoWeight=0.0;
-                float neuralWeight=0.0;
+                // One director owns all visual families. Scene type selects exactly
+                // one retained engine; there is never a blended multi-engine backdrop.
+                int sceneType=int(uAtlasScene.x+0.5);
+                int sceneFamily=int(uAtlasScene.y+0.5);
+                float sceneVisibility=clamp(uAtlasScene.z,0.0,1.0);
+                float fractalWeight=sceneType==0?1.0:0.0;
+                float kaleidoWeight=sceneType==1?1.0:0.0;
+                float neuralWeight=sceneType==2?1.0:0.0;
                 float leg=25.0;
-                float cycleF=floor(t/leg);
-                int cycle=int(cycleF);
+                int cycle=int(floor(t/leg));
                 float lrPhaseLeg=fract(t/leg);
-                int family=int(uActiveFamily+0.5);
+                int family=sceneFamily;
                 int species=speciesForCycle(cycle);
                 float realmSeed=worldHash(float(cycle)*7.13+3.7);
                 float realmVariant=worldHash(float(cycle)*19.73+realmSeed*41.17+2.9);
@@ -1986,106 +1935,8 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
                 vec3 signatureColor=mix(moodPrimary(phase),moodAccent(phase+1.7),0.16);
                 col+=signatureColor*signature*(0.075+highs*0.10+mids*0.025);
 
-                // Original touch-fractal renderer is needed only in the original fractal realm.
-                // The kaleidoscope and neural realms receive their own lower-cost touch fractals below.
-                if(fractalWeight>0.001){
-                for(int i=0;i<10;i++){
-                    vec4 s=uSeeds[i];
-                    if(s.z<0.0||s.z>15.0)continue;
-                    int touchRealm=int(mod(floor(s.w*1000.0+0.5),10.0));
-                    if(touchRealm!=0)continue;
-                    float age=s.z;
-                    float fade=1.0-smoothstep(10.0,15.0,age);
-                    vec2 center=(vec2(s.x,1.0-s.y)-0.5)*aspect;
-                    vec2 delta=lrScreenUv-center;
-                    float radius=length(delta);
-                    float eventKind=floor(s.w+0.5);
-                    float touchVariant=worldHash(s.x*173.1+s.y*91.7+(uTime-age)*13.37+float(i)*7.91);
-                    int touchFamily=(family+1+int(floor(touchVariant*66.0)))%67;
-                    float touchPhase=phase+touchVariant*6.28318;
-                    float ringRadius=0.10+age*0.075;
-                    float ring=exp(-abs(radius-ringRadius)*42.0)*fade;
-                    float localInfluence=exp(-dot(delta,delta)*12.5)*fade;
-                    vec3 eventColor=palette(age*0.09+s.w*0.17+touchPhase,float(species)+eventKind+touchVariant*2.0+1.0,float(touchFamily)+2.0);
-                    float dedicatedTouch=moodTouchPattern(delta,age,moodId,touchPhase);
-                    vec3 dedicatedTouchColor=mix(moodPrimary(touchPhase+age*0.12),moodAccent(touchPhase),0.12);
-                    col+=dedicatedTouchColor*dedicatedTouch*(0.62+0.10*lrBass);
-                    float petal=abs(sin(atan(delta.y,delta.x)*(4.0+eventKind*2.0)+age*1.4+touchPhase));
-                    float miniFractal=exp(-abs(petal-radius*5.0)*13.0)*localInfluence;
-                    float trueMini=0.0;
-                    // Let the inexpensive ripple/filament answer immediately. Defer the
-                    // heavier local mini-fractal sampling for the first 180 ms of a touch
-                    // so the first interaction does not stack every effect on one frame.
-                    if(localInfluence>0.012 && age>0.18){
-                        float touchScale=mix(3.1,6.2,worldHash(touchVariant*31.7+float(i)*0.17));
-                        vec2 miniCoord=rot2(delta*touchScale, (touchVariant-0.5)*2.4)+
-                            vec2(0.12*sin(age+touchPhase),0.10*cos(age*0.7-touchPhase));
-                        vec2 mini=miniFractalField(miniCoord,touchFamily,touchPhase+age*0.22);
-                        trueMini=(1.0-smoothstep(0.16,0.82,mini.x))*exp(-mini.y*13.0)*localInfluence;
-                        int touchType=int(floor(fract(s.w)*100.0))-1;
-                        if(touchType<0) touchType=int(floor(touchVariant*10.0));
-                        vec2 dedicatedMini=touchFractalField(miniCoord*0.88,touchType,touchPhase+age*0.22);
-                        float dedicatedGlow=(1.0-smoothstep(0.12,0.82,dedicatedMini.x))*
-                            exp(-dedicatedMini.y*12.0)*localInfluence;
-                        trueMini=max(trueMini,dedicatedGlow*1.18);
-                        trueMini*=smoothstep(0.18,0.48,age);
-                    }
-                    col+=eventColor*(ring*0.34+miniFractal*0.24+trueMini*0.82+localInfluence*0.07);
-                    if(eventKind<1.0) col+=eventColor*localInfluence*0.13;
-                    else if(eventKind<2.0) col+=eventColor*ring*0.20;
-                    else if(eventKind<3.0) col+=eventColor*(miniFractal*0.28+trueMini*0.76);
-                    else if(eventKind<4.0) col+=eventColor*exp(-abs(radius-(0.08+0.04*sin(age*1.8)))*32.0)*fade*0.24;
+                // Touch-fractal rendering is performed once after the active scene is selected.
 
-                    // Tesla-coil touch: a fast branching bolt shoots away from the finger.
-                    // Five short segments keep the effect vivid without a costly raymarch.
-                    if(eventKind>3.5 && eventKind<4.5 && age<1.65 && radius<1.30){
-                        float travel=smoothstep(0.015,0.48,age);
-                        float boltAngle=touchVariant*6.28318+touchPhase*0.23;
-                        vec2 boltDir=vec2(cos(boltAngle),sin(boltAngle));
-                        vec2 boltSide=vec2(-boltDir.y,boltDir.x);
-                        vec2 boltEnd=boltDir*(0.10+0.78*travel);
-                        float boltDist=2.0;
-                        vec2 previous=vec2(0.0);
-                        for(int k=1;k<=6;k++){
-                            float q=float(k)/6.0;
-                            float jitter=(worldHash(touchVariant*91.7+float(k)*13.1)-0.5)*0.25;
-                            vec2 nextPoint=boltDir*(q*length(boltEnd))+boltSide*jitter*sin(3.14159*q);
-                            boltDist=min(boltDist,segmentDistance(delta,previous,nextPoint));
-                            previous=nextPoint;
-                        }
-                        float bolt=exp(-boltDist*175.0)*travel*(1.0-smoothstep(0.80,1.65,age));
-                        vec2 branchStart=boltDir*length(boltEnd)*0.48+boltSide*0.025;
-                        vec2 branchEnd=branchStart+rot2(boltDir,0.92)*length(boltEnd)*0.31;
-                        float branch=exp(-segmentDistance(delta,branchStart,branchEnd)*125.0)*travel*(1.0-smoothstep(0.64,1.38,age));
-                        vec2 branch2Start=boltDir*length(boltEnd)*0.70-boltSide*0.018;
-                        vec2 branch2End=branch2Start+rot2(boltDir,-0.78)*length(boltEnd)*0.24;
-                        float branch2=exp(-segmentDistance(delta,branch2Start,branch2End)*118.0)*travel*(1.0-smoothstep(0.56,1.32,age));
-                        vec3 electricColor=mix(vec3(0.24,0.72,1.0),vec3(0.82,0.94,1.0),touchVariant);
-                        // Slightly restrained peak output; preserve the historical bolt shape and color.
-                        col+=electricColor*(bolt*1.785+branch*0.8075+branch2*0.612);
-                        col+=vec3(0.82,0.94,1.0)*(bolt*0.765+branch*0.2125+branch2*0.17);
-                        col+=electricColor*exp(-boltDist*16.0)*bolt*0.17;
-                    }
-
-                    // Cosmic dust: a soft spiral cloud of individually twinkling grains.
-                    // The hash is stable for each touch, so particles drift rather than flicker.
-                    if(eventKind>4.5 && radius<1.45 && age<15.0){
-                        float dustLife=(1.0-smoothstep(10.0,15.0,age));
-                        float dustAngle=atan(delta.y,delta.x)-age*0.22+touchPhase;
-                        float spiralRadius=0.16+age*0.035+0.11*sin(dustAngle*2.0+touchVariant*6.28318);
-                        vec2 dustUv=delta*vec2(74.0,92.0)+vec2(touchVariant*37.0,touchPhase*11.0);
-                        vec2 dustCell=floor(dustUv);
-                        float grainHash=hash21(dustCell+vec2(touchVariant*17.0,touchPhase));
-                        vec2 grain=fract(dustUv)-0.5;
-                        float grainShape=1.0-smoothstep(0.07,0.27,length(grain));
-                        float cloud=exp(-abs(radius-spiralRadius)*5.5)*exp(-radius*0.48);
-                        float grains=step(0.68,grainHash)*grainShape*cloud*dustLife;
-                        vec3 dustColor=mix(vec3(0.42,0.30,0.92),vec3(0.28,0.82,1.0),grainHash);
-                        col+=dustColor*(grains*0.92+cloud*dustLife*0.028);
-                    }
-                }
-
-                }
                 // LUMINOUS THREE-REALM JOURNEY V3 — 16 kaleidoscope families + 16 neural topologies.
                 // Existing 24-band spectrum and single camera are retained. Thermal status
                 // reduces frame cadence and neural edge count before reducing visual brightness.
@@ -2114,10 +1965,8 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
                 // and structural variant together only when the camera arrives at 25s.
                 // The previous version began morphing to another family during the
                 // outgoing fade, making a new design visible before the camera arrived.
-                int kVisitCycle=int(floor((t+50.0)/75.0));
-                int kSeedOffset=int(mod(floor(uWorldSeed*997.0),16.0));
-                int kFamily=(kVisitCycle+2+kSeedOffset)%16;
-                float kVariation=worldHash(float(kVisitCycle)*37.71+float(kFamily)*9.31+uWorldSeed*113.7);
+                int kFamily=sceneFamily;
+                float kVariation=uAtlasScene.w;
                 vec3 kFields=vec3(0.0);
                 if(kaleidoWeight>0.001){
                     kFields=kaleidoFamilyFields(kaleidoCamera,kFamily,t,kBass,kMid,kTreble,kAir,kVariation);
@@ -2194,10 +2043,8 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
                 // Hold the incoming topology through the 46–50s camera fade. Switch
                 // family and structural variant together only when the camera arrives at 50s;
                 // hold that selection for the full Neural Cosmos visit.
-                int nVisitCycle=int(floor((t+25.0)/75.0));
-                int nSeedOffset=int(mod(floor(uWorldSeed*997.0),16.0));
-                int nFamily=(nVisitCycle+1+nSeedOffset)%16;
-                float nVariation=worldHash(float(nVisitCycle)*41.17+float(nFamily)*7.31+uWorldSeed*127.9);
+                int nFamily=sceneFamily;
+                float nVariation=uAtlasScene.w;
                 vec2 neuralUv=rot2(plane*0.72,cameraYaw*0.18);
                 neuralUv+=vec2(uCamera.x*0.12,uCamera.y*0.08);
                 neuralUv.x+=sin(t*0.12+neuralUv.y*1.7)*0.035;
@@ -2355,39 +2202,125 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
                 float cornerNeutralCut=cornerOrbMask*cornerWhiteGate*0.52;
                 col=max(col-vec3(cornerWhiteExcess*cornerNeutralCut),vec3(0.0));
 
-                // SINGLE VISIBLE COMPOSITION:
-                // The old fractal/kaleidoscope/neural blend is intentionally discarded.
-                // Exactly one mathematical family is evaluated for the visible scene.
-                // The director's visibility envelope fades that family fully to sky,
-                // holds a short clean gap across the cycle boundary, then reveals the
-                // next family. No second family or legacy realm can bleed through.
-                int atlasMode=int(uAtlasScene.x+0.5);
-                float atlasVisibility=clamp(uAtlasScene.z,0.0,1.0);
-                vec3 atlasColor=mathematicalAtlas(
-                    plane*0.62,t,uWorldSeed,lrBass,mids,highs,atlasMode,uAtlasScene.w
-                );
-                col=mix(sky,atlasColor,atlasVisibility);
-
-                // Independent touch-born mathematical ripples are screen-anchored and
-                // deliberately ignore the current realm/family tag. The fixed ten-entry
-                // loop is cheap and bounded, including on the first touch.
-                vec3 touchTint=vec3(0.0);
-                for(int ti=0;ti<10;ti++){
-                    vec4 touchSeed=uSeeds[ti];
-                    if(touchSeed.z<0.0 || touchSeed.z>7.0) continue;
-                    float touchAge=touchSeed.z;
-                    vec2 touchDelta=(vUv-touchSeed.xy)*aspect;
-                    float touchRadius=length(touchDelta);
-                    float touchRing=exp(-abs(touchRadius-(0.035+touchAge*0.105))*85.0);
-                    float touchAngle=atan(touchDelta.y,touchDelta.x);
-                    float touchFilament=0.62+0.38*sin(touchAngle*(3.0+mod(floor(touchSeed.w*100.0),6.0))+touchAge*2.1);
-                    float touchFade=(1.0-smoothstep(4.8,7.0,touchAge))*touchFilament;
-                    float touchEnergy=touchRing*touchFade*0.34;
-                    touchTint+=palette(touchAge*0.17+touchSeed.w*0.31,mod(touchSeed.w*13.0,12.0)+1.0,touchSeed.w*7.0)*touchEnergy;
+                // SINGLE ACTIVE ENGINE: the director selects exactly one of the
+                // original fractal, kaleidoscope, neural, or new mathematical Atlas
+                // compositions. The other three are not blended underneath it.
+                vec3 selectedSceneColor=col;
+                if(sceneType==1){
+                    selectedSceneColor=kaleidoColor;
+                }else if(sceneType==2){
+                    selectedSceneColor=neuralColor;
+                }else if(sceneType==3){
+                    selectedSceneColor=mathematicalAtlas(
+                        plane*0.62,t,uWorldSeed,lrBass,mids,highs,sceneFamily,uAtlasScene.w
+                    );
                 }
-                // Touch marks remain independent of the selected family, but respect
-                // the scene's clean fade gap so they cannot resemble a second design.
-                col+=touchTint*(0.28+0.16*lrBass)*atlasVisibility;
+                col=mix(sky,selectedSceneColor,sceneVisibility);
+
+                // Restore the original rich, finger-positioned touch fractals as an
+                // independent foreground interaction for ALL four scene engines.
+                // It retains ten touch species, miniature fractal fields, Tesla bolts,
+                // and cosmic dust; only the three newest seeds are evaluated per pixel.
+                vec3 touchTint=vec3(0.0);
+                for(int i=0;i<3;i++){
+                    vec4 s=uSeeds[i];
+                    if(s.z<0.0||s.z>15.0)continue;
+                    float age=s.z;
+                    float fade=1.0-smoothstep(10.0,15.0,age);
+                    vec2 center=(vec2(s.x,1.0-s.y)-0.5)*aspect;
+                    vec2 delta=lrScreenUv-center;
+                    float radius=length(delta);
+                    float eventKind=floor(s.w+0.5);
+                    float touchVariant=worldHash(s.x*173.1+s.y*91.7+(uTime-age)*13.37+float(i)*7.91);
+                    int touchFamily=(family+1+int(floor(touchVariant*66.0)))%67;
+                    float touchPhase=phase+touchVariant*6.28318+lrBass*0.16+mids*0.07;
+                    float ringRadius=0.10+age*0.075+lrBass*0.018*sin(age*2.1+touchPhase);
+                    float ring=exp(-abs(radius-ringRadius)*42.0)*fade;
+                    float localInfluence=exp(-dot(delta,delta)*12.5)*fade;
+                    vec3 eventColor=palette(age*0.09+s.w*0.17+touchPhase,float(species)+eventKind+touchVariant*2.0+1.0,float(touchFamily)+2.0);
+                    float dedicatedTouch=moodTouchPattern(delta,age,moodId,touchPhase);
+                    vec3 dedicatedTouchColor=mix(moodPrimary(touchPhase+age*0.12),moodAccent(touchPhase),0.12);
+                    touchTint+=dedicatedTouchColor*dedicatedTouch*(0.62+0.10*lrBass);
+                    float petal=abs(sin(atan(delta.y,delta.x)*(4.0+eventKind*2.0)+age*1.4+touchPhase));
+                    float miniFractal=exp(-abs(petal-radius*5.0)*13.0)*localInfluence;
+                    float trueMini=0.0;
+                    // Let the inexpensive ripple/filament answer immediately. Defer the
+                    // heavier local mini-fractal sampling for the first 180 ms of a touch
+                    // so the first interaction does not stack every effect on one frame.
+                    if(localInfluence>0.012 && age>0.18){
+                        float touchScale=mix(3.1,6.2,worldHash(touchVariant*31.7+float(i)*0.17))*(1.0+lrBass*0.075);
+                        vec2 miniCoord=rot2(delta*touchScale, (touchVariant-0.5)*2.4+mids*0.12)+
+                            vec2(0.12*sin(age+touchPhase)+mids*0.025,0.10*cos(age*0.7-touchPhase)+lrBass*0.02);
+                        vec2 mini=miniFractalField(miniCoord,touchFamily,touchPhase+age*0.22);
+                        trueMini=(1.0-smoothstep(0.16,0.82,mini.x))*exp(-mini.y*13.0)*localInfluence;
+                        int touchType=int(floor(fract(s.w)*100.0))-1;
+                        if(touchType<0) touchType=int(floor(touchVariant*10.0));
+                        vec2 dedicatedMini=touchFractalField(miniCoord*0.88,touchType,touchPhase+age*0.22);
+                        float dedicatedGlow=(1.0-smoothstep(0.12,0.82,dedicatedMini.x))*
+                            exp(-dedicatedMini.y*12.0)*localInfluence;
+                        trueMini=max(trueMini,dedicatedGlow*1.18);
+                        trueMini*=smoothstep(0.18,0.48,age);
+                    }
+                    float touchMusicGain=0.78+lrBass*0.18+mids*0.10+highs*0.10+spectralFlux*0.12;
+                    touchTint+=eventColor*(ring*0.34+miniFractal*0.24+trueMini*0.82+localInfluence*0.07)*touchMusicGain;
+                    if(eventKind<1.0) touchTint+=eventColor*localInfluence*0.13;
+                    else if(eventKind<2.0) touchTint+=eventColor*ring*0.20;
+                    else if(eventKind<3.0) touchTint+=eventColor*(miniFractal*0.28+trueMini*0.76);
+                    else if(eventKind<4.0) touchTint+=eventColor*exp(-abs(radius-(0.08+0.04*sin(age*1.8)))*32.0)*fade*0.24;
+
+                    // Tesla-coil touch: a fast branching bolt shoots away from the finger.
+                    // Five short segments keep the effect vivid without a costly raymarch.
+                    if(eventKind>3.5 && eventKind<4.5 && age<1.65 && radius<1.30){
+                        float travel=smoothstep(0.015,0.48,age);
+                        float boltAngle=touchVariant*6.28318+touchPhase*0.23;
+                        vec2 boltDir=vec2(cos(boltAngle),sin(boltAngle));
+                        vec2 boltSide=vec2(-boltDir.y,boltDir.x);
+                        vec2 boltEnd=boltDir*(0.10+0.78*travel);
+                        float boltDist=2.0;
+                        vec2 previous=vec2(0.0);
+                        for(int k=1;k<=6;k++){
+                            float q=float(k)/6.0;
+                            float jitter=(worldHash(touchVariant*91.7+float(k)*13.1)-0.5)*0.25;
+                            vec2 nextPoint=boltDir*(q*length(boltEnd))+boltSide*jitter*sin(3.14159*q);
+                            boltDist=min(boltDist,segmentDistance(delta,previous,nextPoint));
+                            previous=nextPoint;
+                        }
+                        float bolt=exp(-boltDist*175.0)*travel*(1.0-smoothstep(0.80,1.65,age));
+                        vec2 branchStart=boltDir*length(boltEnd)*0.48+boltSide*0.025;
+                        vec2 branchEnd=branchStart+rot2(boltDir,0.92)*length(boltEnd)*0.31;
+                        float branch=exp(-segmentDistance(delta,branchStart,branchEnd)*125.0)*travel*(1.0-smoothstep(0.64,1.38,age));
+                        vec2 branch2Start=boltDir*length(boltEnd)*0.70-boltSide*0.018;
+                        vec2 branch2End=branch2Start+rot2(boltDir,-0.78)*length(boltEnd)*0.24;
+                        float branch2=exp(-segmentDistance(delta,branch2Start,branch2End)*118.0)*travel*(1.0-smoothstep(0.56,1.32,age));
+                        vec3 electricColor=mix(vec3(0.24,0.72,1.0),vec3(0.82,0.94,1.0),touchVariant);
+                        // Slightly restrained peak output; preserve the historical bolt shape and color.
+                        touchTint+=electricColor*(bolt*1.785+branch*0.8075+branch2*0.612);
+                        touchTint+=vec3(0.82,0.94,1.0)*(bolt*0.765+branch*0.2125+branch2*0.17);
+                        touchTint+=electricColor*exp(-boltDist*16.0)*bolt*0.17;
+                    }
+
+                    // Cosmic dust: a soft spiral cloud of individually twinkling grains.
+                    // The hash is stable for each touch, so particles drift rather than flicker.
+                    if(eventKind>4.5 && radius<1.45 && age<15.0){
+                        float dustLife=(1.0-smoothstep(10.0,15.0,age));
+                        float dustAngle=atan(delta.y,delta.x)-age*0.22+touchPhase;
+                        float spiralRadius=0.16+age*0.035+0.11*sin(dustAngle*2.0+touchVariant*6.28318);
+                        vec2 dustUv=delta*vec2(74.0,92.0)+vec2(touchVariant*37.0,touchPhase*11.0);
+                        vec2 dustCell=floor(dustUv);
+                        float grainHash=hash21(dustCell+vec2(touchVariant*17.0,touchPhase));
+                        vec2 grain=fract(dustUv)-0.5;
+                        float grainShape=1.0-smoothstep(0.07,0.27,length(grain));
+                        float cloud=exp(-abs(radius-spiralRadius)*5.5)*exp(-radius*0.48);
+                        float grains=step(0.68,grainHash)*grainShape*cloud*dustLife;
+                        vec3 dustColor=mix(vec3(0.42,0.30,0.92),vec3(0.28,0.82,1.0),grainHash);
+                        touchTint+=dustColor*(grains*0.92+cloud*dustLife*0.028);
+                    }
+                }
+
+                // Touch-created fractals remain screen-anchored to the exact finger
+                // coordinates and respond to the live music spectrum. They respect the
+                // scene fade envelope so they cannot appear during the clean gap.
+                col+=touchTint*sceneVisibility;
 
                 col=max(col,vec3(0.0));
                 col=col/(vec3(1.0)+col);
