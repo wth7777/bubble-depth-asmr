@@ -72,6 +72,89 @@ private fun nextLuminousSessionSeed(context: Context): LuminousSessionSeed {
 }
 
 /**
+ * Bounded scene-content scheduler for the twelve mathematical families. It keeps
+ * the last eleven primary families out of the next selection (so a family cannot
+ * repeat within twelve 25-second appearances), gives every appearance a fresh
+ * structural seed, and schedules only occasional low-opacity pairings.
+ */
+private data class AtlasDirectorFrame(
+    val outgoingFamily: Int,
+    val incomingFamily: Int,
+    val transition: Float,
+    val outgoingVariant: Float,
+    val incomingVariant: Float,
+    val pairFamily: Int,
+    val pairVariant: Float,
+    val pairMix: Float
+)
+
+private class LuminousAtlasDirector(seed: Float) {
+    private val random = Random((seed * 2_147_483_647f).toInt() xor 0x51A7C3)
+    private val recentFamilies = mutableListOf<Int>()
+    private var cycle = -1
+    private var currentFamily = 0
+    private var nextFamily = 0
+    private var currentVariant = 0f
+    private var nextVariant = 0f
+    private var pairFamily = -1
+    private var pairVariant = 0f
+    private var pairMix = 0f
+
+    private fun chooseFamily(excluded: Set<Int>): Int {
+        val candidates = (0 until 12).filterNot { it in excluded }
+        return if (candidates.isEmpty()) random.nextInt(12) else candidates[random.nextInt(candidates.size)]
+    }
+
+    private fun createPair() {
+        pairFamily = -1
+        pairMix = 0f
+        // A minority of compositions deliberately combine two mathematical systems.
+        if (random.nextFloat() < 0.18f) {
+            val excluded = recentFamilies.toSet() + currentFamily + nextFamily
+            val candidates = (0 until 12).filterNot { it in excluded }
+            if (candidates.isNotEmpty()) {
+                pairFamily = candidates[random.nextInt(candidates.size)]
+                pairVariant = random.nextFloat()
+                pairMix = 0.12f + random.nextFloat() * 0.055f
+            }
+        }
+    }
+
+    private fun advanceTo(targetCycle: Int) {
+        if (cycle < 0) {
+            currentFamily = random.nextInt(12)
+            currentVariant = random.nextFloat()
+            nextFamily = chooseFamily(setOf(currentFamily))
+            nextVariant = random.nextFloat()
+            cycle = 0
+            createPair()
+        }
+        while (cycle < targetCycle) {
+            recentFamilies.add(currentFamily)
+            while (recentFamilies.size > 10) recentFamilies.removeAt(0)
+            currentFamily = nextFamily
+            currentVariant = nextVariant
+            nextFamily = chooseFamily(recentFamilies.toSet() + currentFamily)
+            nextVariant = random.nextFloat()
+            cycle++
+            createPair()
+        }
+    }
+
+    fun sample(timeSeconds: Float): AtlasDirectorFrame {
+        val targetCycle = (timeSeconds.coerceAtLeast(0f) / 25f).toInt()
+        advanceTo(targetCycle)
+        val phase = (timeSeconds.coerceAtLeast(0f) / 25f) - targetCycle
+        val linear = ((phase - 0.86f) / 0.14f).coerceIn(0f, 1f)
+        val transition = linear * linear * (3f - 2f * linear)
+        return AtlasDirectorFrame(
+            currentFamily, nextFamily, transition, currentVariant, nextVariant,
+            pairFamily, pairVariant, pairMix
+        )
+    }
+}
+
+/**
  * Safe host for the GLES3 scene. It probes ES3 before starting GLSurfaceView's GL thread,
  * catches renderer/shader failures, and exposes explicit host lifecycle methods for Compose.
  */
@@ -473,6 +556,7 @@ private class FractalRenderer(
     // A new seed is generated for each renderer/session so the opening 2D fractal
     // family, destination sequence, parameters and palette vary between launches.
     private val worldSeed = sessionSeed.seed
+    private val atlasDirector = LuminousAtlasDirector(worldSeed)
     private var lastAudioSampleNs = 0L
     private var smoothBass = 0f
     private var smoothMids = 0f
@@ -658,6 +742,21 @@ private class FractalRenderer(
         uniform1f("uBeat", beatEnvelope)
         uniform1f("uPalette", colorScheme.toFloat())
         uniform1f("uWorldSeed", worldSeed)
+        val atlasFrame = atlasDirector.sample(t)
+        uniform4f(
+            "uAtlasScene",
+            atlasFrame.outgoingFamily.toFloat(),
+            atlasFrame.incomingFamily.toFloat(),
+            atlasFrame.transition,
+            atlasFrame.outgoingVariant
+        )
+        uniform4f(
+            "uAtlasScene2",
+            atlasFrame.incomingVariant,
+            atlasFrame.pairFamily.toFloat(),
+            atlasFrame.pairVariant,
+            atlasFrame.pairMix
+        )
         uniform1f("uOpeningSpecies", sessionSeed.openingSpecies.toFloat())
         uniform1f("uOpeningFamily", sessionSeed.openingFamily.toFloat())
         uniform1f("uActiveFamily", activeFamilyId.toFloat())
@@ -812,11 +911,11 @@ private class FractalRenderer(
                         targetYaw +
                         if (Random.nextBoolean()) 0.24f else -0.24f
                     ).coerceIn(-0.85f, 0.85f)
-                } else if (steeringChoice < 0.23f) {
+                } else if (steeringChoice < 0.30f) {
                     targetPitch = (
                         targetPitch +
-                        if (Random.nextBoolean()) 0.15f else -0.15f
-                    ).coerceIn(-0.52f, 0.52f)
+                        if (Random.nextBoolean()) 0.24f else -0.24f
+                    ).coerceIn(-0.70f, 0.70f)
                 }
             }
 
@@ -832,8 +931,8 @@ private class FractalRenderer(
                 targetYaw = (targetYaw + dx * 1.45f)
                     .coerceIn(-0.85f, 0.85f)
 
-                targetPitch = (targetPitch - dy * 1.20f)
-                    .coerceIn(-0.52f, 0.52f)
+                targetPitch = (targetPitch - dy * 1.65f)
+                    .coerceIn(-0.70f, 0.70f)
             }
 
             2 -> {
@@ -947,6 +1046,8 @@ private class FractalRenderer(
             uniform float uThermalLevel;
             uniform float uMood;
             uniform float uPalette;
+            uniform vec4 uAtlasScene;  // outgoing family, incoming family, fade, outgoing structural seed
+            uniform vec4 uAtlasScene2; // incoming seed, pairing family, pairing seed, pairing opacity
             uniform vec4 uSeeds[10];
             uniform vec4 uCamera;
             uniform vec4 uCreation;
@@ -1334,8 +1435,11 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
             // geometric construction; the three deterministic visit variants alter
             // its proportions without changing the 25-second realm cadence.
             vec3 kaleidoFamilyFields(vec2 p,int style,float t,float bass,float mid,float treble,float air,float variation){
-                p=rot2(p,variation*0.17);
-                p*=1.0+variation*0.055;
+                p=rot2(p,variation*0.42);
+                p*=0.86+variation*0.28;
+                float shapeWarp=(variation-0.5)*0.14;
+                p+=vec2(sin(p.y*(2.0+variation*5.0)+t*0.04),
+                        cos(p.x*(2.2+variation*4.0)-t*0.035))*shapeWarp;
                 float r=max(length(p),0.0001);
                 float a=atan(p.y,p.x);
                 float line=0.0,facet=0.0,ring=0.0;
@@ -1517,8 +1621,10 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
                     r=0.16+i*0.075+0.07*sin(t*0.09+i*1.4);
                     p=vec2(cos(a),sin(a))*r;
                 }
-                p=rot2(p,variation*0.13);
-                p*=1.0+variation*0.045;
+                p=rot2(p,variation*0.38);
+                p*=0.87+variation*0.26;
+                p+=vec2(sin(p.y*3.0+t*0.035+i*0.17),
+                        cos(p.x*2.8-t*0.03+i*0.13))*((variation-0.5)*0.075);
                 return p+vec2(0.035*sin(i*1.7+t*0.05),0.035*cos(i*1.3+t*0.045));
             }
 
@@ -1673,14 +1779,16 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
                 float c=sin(dot(p,vec2(7.1,-8.2))-phase*0.012);
                 return max(exp(-abs(a-b)*23.0),exp(-abs(b-c)*26.0)*0.65);
             }
-            vec3 mathematicalAtlas(vec2 p,float t,float seed,float bass,float mids,float highs){
-                float cycle=floor(t/25.0);
-                float h=worldHash(seed+cycle*17.173+3.71);
-                int mode=int(mod(cycle*5.0+floor(worldHash(seed+71.3)*12.0),12.0));
-                float variant=worldHash(seed+cycle*29.71+9.2);
-                float phase=t+seed*97.0;
-                vec2 q=rot2(p,0.10*sin(t*0.035+seed*6.28)+mids*0.045);
-                q*=1.0+0.035*sin(t*0.21+length(q)*2.0)+bass*0.035;
+            vec3 mathematicalAtlas(vec2 p,float t,float seed,float bass,float mids,float highs,int mode,float variant){
+                float phase=t+seed*97.0+variant*13.7;
+                // Music reshapes the mathematical coordinates, not just their brightness.
+                float macroDrive=clamp(bass*0.16,0.0,0.16);
+                float foldDrive=clamp(mids*0.075,0.0,0.075);
+                float fineDrive=clamp(highs*0.035,0.0,0.035);
+                vec2 q=rot2(p,0.10*sin(t*0.035+seed*6.28)+mids*0.075+macroDrive*0.22);
+                q*=1.0+0.035*sin(t*0.21+length(q)*2.0)+macroDrive;
+                q+=vec2(sin(q.y*(2.4+variant*3.0)+phase),cos(q.x*(2.1+variant*2.7)-phase))*foldDrive;
+                q+=vec2(sin(q.y*31.0+phase),cos(q.x*29.0-phase))*fineDrive;
                 float v=0.0;
                 if(mode==0) v=hyperbolicAtlas(q,phase,variant);
                 else if(mode==1) v=aperiodicAtlas(q,phase,variant);
@@ -1765,23 +1873,26 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
                 // The launch is deliberately wide; the approach has a hard upper limit.
                 float variantScale=mix(0.92,1.08,realmVariant);
                 float cameraFraming=worldHash(float(cycle)*31.71+44.2);
-                float realmCloseZoom=mix(0.38,0.68,cameraFraming);
-                float zoom=mix(0.35,realmCloseZoom,approach)*variantScale;
+                float realmCloseZoom=mix(0.34,0.78,cameraFraming);
+                float zoom=mix(0.25,realmCloseZoom,approach)*variantScale;
                 zoom += sin(t*0.105+realmSeed*6.28318)*0.010;
-                zoom=mix(zoom,0.37*variantScale,retreat);
-                zoom=clamp(zoom,0.32,0.72);
+                zoom=mix(zoom,0.27*variantScale,retreat);
+                zoom=clamp(zoom,0.22,0.82);
                 float turn=smoothstep(0.57,0.83,lrPhaseLeg);
                 // Choose a stable left/right departure direction once per realm. The
                 // seeded sign mirrors both yaw and lateral pan, so the fade-out no
                 // longer always rolls toward the viewer's right.
                 float cameraRollDirection = worldHash(float(cycle)*53.17+realmSeed*17.3) < 0.5 ? -1.0 : 1.0;
                 float cameraYaw=mix(0.0,cameraRollDirection*1.05,turn)+uCamera.x*0.16;
-                vec2 cameraDrift=vec2(sin(lrPhaseLeg*6.28318+realmSeed*6.0),cos(lrPhaseLeg*6.28318+realmSeed*4.0))*0.12;
+                vec2 cameraDrift=vec2(
+                    sin(lrPhaseLeg*6.28318+realmSeed*6.0),
+                    sin(lrPhaseLeg*6.28318*(1.0+worldHash(float(cycle)*9.7))+realmSeed*4.0)
+                )*vec2(0.12,0.21);
                 cameraDrift+=vec2(uCamera.z,uCamera.w)*0.055;
                 vec2 turnPan=mix(vec2(-0.12,0.02),vec2(cameraRollDirection*0.30,-0.08),turn);
                 vec2 plane=rot2(lrScreenUv, cameraYaw);
                 plane=(plane+cameraDrift+turnPan)/zoom;
-                plane.y+=uCamera.y*0.13;
+                plane.y+=uCamera.y*0.27;
                 // Six linked spectral systems: deep bass breathes the form; bass/low-mid flexes
                 // branches; mids fold the surface; upper-mid shapes ridges; treble shimmers
                 // edges; highest treble adds fine luminous detail.
@@ -1923,7 +2034,10 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
                     float petal=abs(sin(atan(delta.y,delta.x)*(4.0+eventKind*2.0)+age*1.4+touchPhase));
                     float miniFractal=exp(-abs(petal-radius*5.0)*13.0)*localInfluence;
                     float trueMini=0.0;
-                    if(localInfluence>0.012){
+                    // Let the inexpensive ripple/filament answer immediately. Defer the
+                    // heavier local mini-fractal sampling for the first 180 ms of a touch
+                    // so the first interaction does not stack every effect on one frame.
+                    if(localInfluence>0.012 && age>0.18){
                         float touchScale=mix(3.1,6.2,worldHash(touchVariant*31.7+float(i)*0.17));
                         vec2 miniCoord=rot2(delta*touchScale, (touchVariant-0.5)*2.4)+
                             vec2(0.12*sin(age+touchPhase),0.10*cos(age*0.7-touchPhase));
@@ -1935,6 +2049,7 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
                         float dedicatedGlow=(1.0-smoothstep(0.12,0.82,dedicatedMini.x))*
                             exp(-dedicatedMini.y*12.0)*localInfluence;
                         trueMini=max(trueMini,dedicatedGlow*1.18);
+                        trueMini*=smoothstep(0.18,0.48,age);
                     }
                     col+=eventColor*(ring*0.34+miniFractal*0.24+trueMini*0.82+localInfluence*0.07);
                     if(eventKind<1.0) col+=eventColor*localInfluence*0.13;
@@ -2023,7 +2138,7 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
                 int kVisitCycle=int(floor((t+50.0)/75.0));
                 int kSeedOffset=int(mod(floor(uWorldSeed*997.0),16.0));
                 int kFamily=(kVisitCycle+2+kSeedOffset)%16;
-                float kVariation=float(kVisitCycle%3);
+                float kVariation=worldHash(float(kVisitCycle)*37.71+float(kFamily)*9.31+uWorldSeed*113.7);
                 vec3 kFields=vec3(0.0);
                 if(kaleidoWeight>0.001){
                     kFields=kaleidoFamilyFields(kaleidoCamera,kFamily,t,kBass,kMid,kTreble,kAir,kVariation);
@@ -2040,11 +2155,12 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
                     clamp(uTouchStrength,0.0,1.0);
                 float kTouchRipple=exp(-abs(length(kLiveTouchDelta)-(0.035+fract(t*0.24)*0.55))*25.0)*kTouch;
                 float kTouchFacets=exp(-abs(sin(atan(kLiveTouchDelta.y,kLiveTouchDelta.x)*kSectors*0.5+phase))*19.0)*kTouch;
-                float tropicalMix=0.48+0.30*sin(t*0.025+phase);
-                vec3 kColorA=mix(palette(kFold*1.8+kDepth*0.55+phase*0.07,float(species)+1.0,float(family)+2.0),
-                    tropicalPrism(kFold*1.8+kDepth*0.55+phase*0.07+float(kFamily)*0.13),tropicalMix);
+                float tropicalMix=0.38+0.30*sin(t*0.025+phase+kVariation*6.28318)+kVariation*0.20;
+                vec3 kColorA=mix(palette(kFold*1.8+kDepth*0.55+phase*0.07+kVariation*1.7,
+                    float(species)+1.0+kVariation*2.0,float(family)+2.0+kVariation*7.0),
+                    tropicalPrism(kFold*1.8+kDepth*0.55+phase*0.07+float(kFamily)*0.13+kVariation*2.9),tropicalMix);
                 vec3 kColorB=mix(moodAccent(kRadius*1.3+phase+t*0.025),
-                    tropicalPrism(kRadius*1.3+phase+t*0.025+float(kFamily)*0.19+0.31),tropicalMix*0.82);
+                    tropicalPrism(kRadius*1.3+phase+t*0.025+float(kFamily)*0.19+0.31+kVariation*3.7),tropicalMix*0.82);
                 vec3 kaleidoColor=vec3(0.002,0.004,0.014);
                 kaleidoColor+=kColorA*(kLines*(0.25+kTreble*0.42)+kEdges*(0.11+kAir*0.18));
                 kaleidoColor+=kColorB*(kRings*(0.16+kMid*0.22)+kTouchRipple*0.28+kTouchFacets*0.20);
@@ -2102,7 +2218,7 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
                 int nVisitCycle=int(floor((t+25.0)/75.0));
                 int nSeedOffset=int(mod(floor(uWorldSeed*997.0),16.0));
                 int nFamily=(nVisitCycle+1+nSeedOffset)%16;
-                float nVariation=float(nVisitCycle%3);
+                float nVariation=worldHash(float(nVisitCycle)*41.17+float(nFamily)*7.31+uWorldSeed*127.9);
                 vec2 neuralUv=rot2(plane*0.72,cameraYaw*0.18);
                 neuralUv+=vec2(uCamera.x*0.12,uCamera.y*0.08);
                 neuralUv.x+=sin(t*0.12+neuralUv.y*1.7)*0.035;
@@ -2202,11 +2318,12 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
                 vec2 neuralLiveDelta=lrScreenUv-neuralTouchScreen;
                 float neuralTouchGlow=exp(-dot(neuralLiveDelta,neuralLiveDelta)*18.0)*neuralLiveStrength;
                 float neuralTouchWave=exp(-abs(length(neuralLiveDelta)-fract(t*0.28)*0.65)*24.0)*neuralTouchGlow;
-                float neuralTropical=0.34+0.26*sin(t*0.021+phase+float(nFamily));
-                vec3 neuralA=mix(palette(phase*0.13+networkEnergy*0.18,float(species)+2.0,float(family)+3.0),
-                    tropicalPrism(phase*0.13+networkEnergy*0.18+float(nFamily)*0.17),neuralTropical);
+                float neuralTropical=0.30+0.26*sin(t*0.021+phase+float(nFamily)+nVariation*6.28318)+nVariation*0.22;
+                vec3 neuralA=mix(palette(phase*0.13+networkEnergy*0.18+nVariation*1.9,
+                    float(species)+2.0+nVariation*2.0,float(family)+3.0+nVariation*7.0),
+                    tropicalPrism(phase*0.13+networkEnergy*0.18+float(nFamily)*0.17+nVariation*3.1),neuralTropical);
                 vec3 neuralB=mix(moodAccent(phase+t*0.035+nSpark*0.25),
-                    tropicalPrism(phase+t*0.035+nSpark*0.25+0.37),neuralTropical*0.75);
+                    tropicalPrism(phase+t*0.035+nSpark*0.25+0.37+nVariation*4.1),neuralTropical*0.75);
                 vec3 neuralColor=vec3(0.002,0.005,0.018);
                 neuralColor+=neuralA*(networkLines*(0.36+nBranch*0.34)+networkNodes*(0.10+nBass*0.12));
                 neuralColor+=neuralB*(networkEnergy*(0.10+nFlow*0.20)+networkNodes*(0.08+nSpark*0.20));
@@ -2260,14 +2377,48 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
                 float cornerNeutralCut=cornerOrbMask*cornerWhiteGate*0.52;
                 col=max(col-vec3(cornerWhiteExcess*cornerNeutralCut),vec3(0.0));
 
-                // Mathematical Atlas: a new continuously changing content layer across
-                // the existing journey (not a new menu/realm). Twelve distinct systems
-                // rotate on the 25-second cadence with seeded parameter variation.
-                // Growth includes Turing-like morphologies, branching L-systems and phyllotaxis.
-                float atlasMix=0.30+0.10*highs+0.06*mids;
-                vec3 atlasColor=mathematicalAtlas(plane*0.62,t,uWorldSeed,lrBass,mids,highs);
-                float atlasGate=smoothstep(0.012,0.095,max(atlasColor.r,max(atlasColor.g,atlasColor.b)));
-                col=mix(col,col+atlasColor*(0.46+0.16*lrBass),atlasMix*atlasGate);
+                // Mathematical Content Director: one dominant family at a time. The
+                // outgoing and incoming families crossfade only during the camera's
+                // final departure window; structural seeds change on every appearance.
+                int atlasOut=int(uAtlasScene.x+0.5);
+                int atlasIn=int(uAtlasScene.y+0.5);
+                float atlasFade=clamp(uAtlasScene.z,0.0,1.0);
+                vec3 atlasColor=mathematicalAtlas(plane*0.62,t,uWorldSeed,lrBass,mids,highs,atlasOut,uAtlasScene.w);
+                if(atlasFade>0.001){
+                    vec3 atlasNew=mathematicalAtlas(plane*0.62,t,uWorldSeed,lrBass,mids,highs,atlasIn,uAtlasScene2.x);
+                    atlasColor=mix(atlasColor,atlasNew,atlasFade);
+                }
+                float pairEntry=smoothstep(0.06,0.14,lrPhaseLeg);
+                float pairExit=1.0-smoothstep(0.86,1.0,lrPhaseLeg);
+                float pairWeight=clamp(uAtlasScene2.w,0.0,0.18)*pairEntry*pairExit;
+                if(pairWeight>0.001){
+                    int pairMode=int(uAtlasScene2.y+0.5);
+                    vec3 pairColor=mathematicalAtlas(plane*0.62,t,uWorldSeed,lrBass,mids,highs,pairMode,uAtlasScene2.z);
+                    atlasColor=mix(atlasColor,pairColor,pairWeight);
+                }
+                float atlasGate=smoothstep(0.010,0.075,max(atlasColor.r,max(atlasColor.g,atlasColor.b)));
+                // A strong single visual identity replaces the former always-on overlay.
+                float atlasMix=0.64+0.07*highs+0.04*mids;
+                col=mix(col,atlasColor,atlasMix*atlasGate);
+
+                // Independent touch-born mathematical ripples are screen-anchored and
+                // deliberately ignore the current realm/family tag. The fixed ten-entry
+                // loop is cheap and bounded, including on the first touch.
+                vec3 touchTint=vec3(0.0);
+                for(int ti=0;ti<10;ti++){
+                    vec4 touchSeed=uSeeds[ti];
+                    if(touchSeed.z<0.0 || touchSeed.z>7.0) continue;
+                    float touchAge=touchSeed.z;
+                    vec2 touchDelta=(vUv-touchSeed.xy)*aspect;
+                    float touchRadius=length(touchDelta);
+                    float touchRing=exp(-abs(touchRadius-(0.035+touchAge*0.105))*85.0);
+                    float touchAngle=atan(touchDelta.y,touchDelta.x);
+                    float touchFilament=0.62+0.38*sin(touchAngle*(3.0+mod(floor(touchSeed.w*100.0),6.0))+touchAge*2.1);
+                    float touchFade=(1.0-smoothstep(4.8,7.0,touchAge))*touchFilament;
+                    float touchEnergy=touchRing*touchFade*0.34;
+                    touchTint+=palette(touchAge*0.17+touchSeed.w*0.31,mod(touchSeed.w*13.0,12.0)+1.0,touchSeed.w*7.0)*touchEnergy;
+                }
+                col+=touchTint*(0.28+0.16*lrBass);
 
                 col=max(col,vec3(0.0));
                 col=col/(vec3(1.0)+col);
