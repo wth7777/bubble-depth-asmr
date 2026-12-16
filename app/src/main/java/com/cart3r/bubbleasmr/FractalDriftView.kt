@@ -529,7 +529,7 @@ private class FractalRenderer(
     private var startNs = 0L
     private var width = 1
     private var height = 1
-    private val seeds = ArrayList<Seed>(12)
+    private val seeds = ArrayList<Seed>(1)
     private val pendingSeeds = ConcurrentLinkedQueue<SeedRequest>()
     private val pendingSeedCount = AtomicInteger(0)
     @Volatile private var targetYaw = 0f
@@ -665,28 +665,22 @@ private class FractalRenderer(
         // the GL thread and creating sudden rendering stalls.
         var drainedThisFrame = 0
 
-        while (drainedThisFrame < 3) {
-            val request = pendingSeeds.poll() ?: break
-            pendingSeedCount.decrementAndGet()
-
-            synchronized(seeds) {
-                if (seeds.size >= 10) {
-                    seeds.removeAt(0)
+        while (drainedThisFrame < 1) {
+            val request = synchronized(pendingSeeds) {
+                val next = pendingSeeds.poll()
+                if (next != null) {
+                    pendingSeedCount.decrementAndGet()
+                    synchronized(seeds) {
+                        // Exactly one touch-created object may exist at a time.
+                        seeds.clear()
+                        seeds.add(Seed(next.x, next.y, t, next.kind))
+                    }
                 }
-
-                seeds.add(
-                    Seed(
-                        request.x,
-                        request.y,
-                        t,
-                        request.kind
-                    )
-                )
-            }
-
+                next
+            } ?: break
             drainedThisFrame++
         }
-        synchronized(seeds) { seeds.removeAll { t - it.born > 15.5f } }
+        synchronized(seeds) { seeds.removeAll { t - it.born > 6.2f } }
         GLES30.glUseProgram(program)
         quad.position(0)
         val pos=GLES30.glGetAttribLocation(program,"aPosition")
@@ -731,7 +725,7 @@ private class FractalRenderer(
         val packed=FloatArray(40)
         for (i in 0 until 10) packed[i*4+2] = -1f
         synchronized(seeds) {
-            seeds.asReversed().take(10).forEachIndexed { i,s -> packed[i*4]=s.x; packed[i*4+1]=s.y; packed[i*4+2]=t-s.born; packed[i*4+3]=s.kind }
+            seeds.asReversed().take(1).forEachIndexed { i,s -> packed[i*4]=s.x; packed[i*4+1]=s.y; packed[i*4+2]=t-s.born; packed[i*4+3]=s.kind }
         }
         val creation = synchronized(seeds) {
             seeds.lastOrNull {
@@ -783,31 +777,19 @@ private class FractalRenderer(
         }
     }
     fun enqueueSeed(x: Float, y: Float, kind: Float) {
-    // Keep no more than 18 requests waiting for the GL thread.
-    // Dropping excess requests is preferable to allowing an
-    // unbounded queue during fast finger movement.
-    while (true) {
-        val current = pendingSeedCount.get()
-
-        if (current >= 18) {
-            return
-        }
-
-        if (pendingSeedCount.compareAndSet(current, current + 1)) {
-            break
+        // The touch contract is one pending spawn and one live object, never a burst.
+        synchronized(pendingSeeds) {
+            if (pendingSeedCount.get() >= 1) return
+            pendingSeedCount.incrementAndGet()
+            pendingSeeds.offer(
+                SeedRequest(
+                    x.coerceIn(0f, 1f),
+                    y.coerceIn(0f, 1f),
+                    kind
+                )
+            )
         }
     }
-
-    val request = SeedRequest(
-        x.coerceIn(0f, 1f),
-        y.coerceIn(0f, 1f),
-        kind
-    )
-
-    if (!pendingSeeds.offer(request)) {
-        pendingSeedCount.decrementAndGet()
-    }
-}
 
     fun onGesture(
         x: Float,
@@ -824,6 +806,13 @@ private class FractalRenderer(
                 sculptDragY = 0f
                 sculptHeld = true
                 sculptReleaseNs = 0L
+                // Replace any prior touch object immediately. Clear both the GL-thread
+                // seed and queued requests so rapid taps can never accumulate a cluster.
+                synchronized(pendingSeeds) {
+                    pendingSeeds.clear()
+                    pendingSeedCount.set(0)
+                }
+                synchronized(seeds) { seeds.clear() }
                 // Every scene uses the same original ten-species touch-fractal system.
                 // The event tag carries only event kind and fractal species; there is
                 // deliberately no realm-specific gate that can turn touches into circles.
@@ -1775,22 +1764,22 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
                 vec2 aspect=vec2(uResolution.x/uResolution.y,1.0);
                 vec2 lrScreenUv=(vUv-0.5)*aspect;
 
-                // Finger sculpting warps the primary fractal coordinate field itself.
-                // A soft radial/tangential deformation follows the finger, accumulates
-                // with the drag direction, and relaxes smoothly after release.
+                // One shared finger-sculpt field warps the active composition regardless
+                // of whether the director selected fractals, kaleidoscope, neural, or Atlas.
+                // Touch overlays keep using the unwarped screen coordinates so their
+                // origin remains pinned to the actual point of contact.
                 vec2 sculptCenter=vec2((uTouch.x-0.5)*aspect.x,0.5-uTouch.y);
                 vec2 sculptDelta=lrScreenUv-sculptCenter;
                 float sculptRadius=length(sculptDelta);
-                float sculptFalloff=exp(-sculptRadius*sculptRadius*7.0);
+                float sculptFalloff=exp(-sculptRadius*sculptRadius*5.8);
                 vec2 sculptTangent=vec2(-sculptDelta.y,sculptDelta.x);
                 vec2 sculptRadial=normalize(sculptDelta+vec2(0.00001));
-                float sculptWave=sin(sculptRadius*24.0-uTime*2.1)*exp(-sculptRadius*3.2);
-                vec2 sculptOffset=uTouch.zw*0.24 + sculptTangent*0.58 +
-                    sculptRadial*sculptWave*0.045;
-                // Coordinate sculpting belongs only to Fractal Exploration. The
-                // newer realms receive their own direct geometric/network controls.
-                float fractalSculptStrength=clamp(uTouchStrength,0.0,1.0)*fractalWeight;
-                lrScreenUv += sculptOffset*sculptFalloff*fractalSculptStrength;
+                float sculptWave=sin(sculptRadius*(22.0+highs*5.0)-uTime*(2.1+mids*0.7)+lrBass*1.2)*
+                    exp(-sculptRadius*2.8);
+                vec2 sculptOffset=uTouch.zw*0.34 + sculptTangent*(0.62+mids*0.10) +
+                    sculptRadial*sculptWave*(0.055+lrBass*0.018);
+                float globalSculptStrength=clamp(uTouchStrength,0.0,1.0);
+                vec2 warpedScreenUv=lrScreenUv+sculptOffset*sculptFalloff*globalSculptStrength;
 
                 // A deliberately bounded 2D exploration itinerary. It transforms only the screen-space plane;
                 // the composition contains no 3D geometry, depth buffer or perspective camera.
@@ -1818,7 +1807,7 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
                 )*vec2(0.12,0.21);
                 cameraDrift+=vec2(uCamera.z,uCamera.w)*0.055;
                 vec2 turnPan=mix(vec2(-0.12,0.02),vec2(cameraRollDirection*0.30,-0.08),turn);
-                vec2 plane=rot2(lrScreenUv, cameraYaw);
+                vec2 plane=rot2(warpedScreenUv, cameraYaw);
                 plane=(plane+cameraDrift+turnPan)/zoom;
                 plane.y+=uCamera.y*0.27;
                 // Six linked spectral systems: deep bass breathes the form; bass/low-mid flexes
@@ -2219,22 +2208,24 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
 
                 // Restore the original rich, finger-positioned touch fractals as an
                 // independent foreground interaction for ALL four scene engines.
-                // It retains ten touch species, miniature fractal fields, Tesla bolts,
-                // and cosmic dust; only the three newest seeds are evaluated per pixel.
+                // One active touch object at a time; ten species remain available, with
+                // miniature fractals, Tesla branching and cosmic dust bounded to 6.2 s.
                 vec3 touchTint=vec3(0.0);
-                for(int i=0;i<3;i++){
+                for(int i=0;i<1;i++){
                     vec4 s=uSeeds[i];
-                    if(s.z<0.0||s.z>15.0)continue;
+                    if(s.z<0.0||s.z>6.2)continue;
                     float age=s.z;
-                    float fade=1.0-smoothstep(10.0,15.0,age);
+                    float fade=1.0-smoothstep(4.2,6.2,age);
                     vec2 center=(vec2(s.x,1.0-s.y)-0.5)*aspect;
                     vec2 delta=lrScreenUv-center;
                     float radius=length(delta);
                     float eventKind=floor(s.w+0.5);
                     float touchVariant=worldHash(s.x*173.1+s.y*91.7+(uTime-age)*13.37+float(i)*7.91);
                     int touchFamily=(family+1+int(floor(touchVariant*66.0)))%67;
-                    float touchPhase=phase+touchVariant*6.28318+lrBass*0.16+mids*0.07;
-                    float ringRadius=0.10+age*0.075+lrBass*0.018*sin(age*2.1+touchPhase);
+                    float touchPhase=phase+touchVariant*6.28318+lrBass*0.72+mids*0.58+
+                        highs*0.34+spectralFlux*0.48+spectralBeat*0.22;
+                    float ringRadius=0.10+age*0.060+(lrBass*0.035+mids*0.018)*
+                        sin(age*(2.1+spectralCentroid*1.8)+touchPhase);
                     float ring=exp(-abs(radius-ringRadius)*42.0)*fade;
                     float localInfluence=exp(-dot(delta,delta)*12.5)*fade;
                     vec3 eventColor=palette(age*0.09+s.w*0.17+touchPhase,float(species)+eventKind+touchVariant*2.0+1.0,float(touchFamily)+2.0);
@@ -2248,9 +2239,15 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
                     // heavier local mini-fractal sampling for the first 180 ms of a touch
                     // so the first interaction does not stack every effect on one frame.
                     if(localInfluence>0.012 && age>0.18){
-                        float touchScale=mix(3.1,6.2,worldHash(touchVariant*31.7+float(i)*0.17))*(1.0+lrBass*0.075);
-                        vec2 miniCoord=rot2(delta*touchScale, (touchVariant-0.5)*2.4+mids*0.12)+
-                            vec2(0.12*sin(age+touchPhase)+mids*0.025,0.10*cos(age*0.7-touchPhase)+lrBass*0.02);
+                        float touchScale=mix(3.1,6.2,worldHash(touchVariant*31.7+float(i)*0.17))*
+                            (1.0+lrBass*0.16+mids*0.10+spectralFlux*0.12);
+                        float musicTwist=(mids*0.30+highs*0.20+spectralCentroid*0.16);
+                        vec2 miniCoord=rot2(delta*touchScale,
+                            (touchVariant-0.5)*2.4+mids*0.32+spectralFlux*0.22)+
+                            vec2(0.12*sin(age+touchPhase)+mids*0.065+spectralFlux*0.035,
+                                 0.10*cos(age*0.7-touchPhase)+lrBass*0.055+highs*0.035);
+                        miniCoord+=vec2(sin(miniCoord.y*3.1+touchPhase),
+                            cos(miniCoord.x*2.7-touchPhase))*musicTwist*0.075;
                         vec2 mini=miniFractalField(miniCoord,touchFamily,touchPhase+age*0.22);
                         trueMini=(1.0-smoothstep(0.16,0.82,mini.x))*exp(-mini.y*13.0)*localInfluence;
                         int touchType=int(floor(fract(s.w)*100.0))-1;
@@ -2261,7 +2258,8 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
                         trueMini=max(trueMini,dedicatedGlow*1.18);
                         trueMini*=smoothstep(0.18,0.48,age);
                     }
-                    float touchMusicGain=0.78+lrBass*0.18+mids*0.10+highs*0.10+spectralFlux*0.12;
+                    float touchMusicGain=0.72+lrBass*0.30+mids*0.24+highs*0.20+
+                        spectralFlux*0.26+spectralBeat*0.12;
                     touchTint+=eventColor*(ring*0.34+miniFractal*0.24+trueMini*0.82+localInfluence*0.07)*touchMusicGain;
                     if(eventKind<1.0) touchTint+=eventColor*localInfluence*0.13;
                     else if(eventKind<2.0) touchTint+=eventColor*ring*0.20;
@@ -2301,8 +2299,8 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
 
                     // Cosmic dust: a soft spiral cloud of individually twinkling grains.
                     // The hash is stable for each touch, so particles drift rather than flicker.
-                    if(eventKind>4.5 && radius<1.45 && age<15.0){
-                        float dustLife=(1.0-smoothstep(10.0,15.0,age));
+                    if(eventKind>4.5 && radius<1.45 && age<6.2){
+                        float dustLife=(1.0-smoothstep(4.2,6.2,age));
                         float dustAngle=atan(delta.y,delta.x)-age*0.22+touchPhase;
                         float spiralRadius=0.16+age*0.035+0.11*sin(dustAngle*2.0+touchVariant*6.28318);
                         vec2 dustUv=delta*vec2(74.0,92.0)+vec2(touchVariant*37.0,touchPhase*11.0);
@@ -2317,8 +2315,8 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
                     }
                 }
 
-                // Touch-created fractals remain screen-anchored to the exact finger
-                // coordinates and respond to the live music spectrum. They respect the
+                // The single touch-created fractal remains screen-anchored to the exact
+                // finger-down coordinates, responds geometrically to music, and respects the
                 // scene fade envelope so they cannot appear during the clean gap.
                 col+=touchTint*sceneVisibility;
 

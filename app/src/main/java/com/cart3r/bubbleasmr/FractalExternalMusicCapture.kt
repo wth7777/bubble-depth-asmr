@@ -75,6 +75,8 @@ class FractalPlaybackCaptureService : Service() {
     @Volatile private var pendingRestartReason = "unspecified"
     @Volatile private var restartAttempts = 0
     @Volatile private var silenceRecoveryAttempted = false
+    @Volatile private var lastNonSilentCaptureMs = 0L
+    @Volatile private var silenceWatchGeneration = 0
 
     private val projectionCallback = object : MediaProjection.Callback() {
         override fun onStop() {
@@ -233,6 +235,8 @@ class FractalPlaybackCaptureService : Service() {
         }
 
         val generation = captureGeneration.incrementAndGet()
+        lastNonSilentCaptureMs = SystemClock.elapsedRealtime()
+        silenceWatchGeneration = generation
         running.set(true)
         FractalAudioBus.setExternalCaptureActive(true)
         Log.i(
@@ -271,6 +275,37 @@ class FractalPlaybackCaptureService : Service() {
                     samplesSinceReport += count
 
                     val nowMs = SystemClock.elapsedRealtime()
+                    var blockEnergy = 0.0
+                    for (i in 0 until count) {
+                        val normalized = buffer[i].toDouble() / 32768.0
+                        blockEnergy += normalized * normalized
+                    }
+                    val blockRms = sqrt(blockEnergy / count.coerceAtLeast(1))
+                    if (blockRms >= CAPTURE_SIGNAL_RMS) {
+                        lastNonSilentCaptureMs = nowMs
+                        silenceRecoveryAttempted = false
+                    } else if (
+                        nowMs - lastNonSilentCaptureMs >= BLUETOOTH_SILENCE_WATCH_MS &&
+                        lastOutputSignature.contains("bluetooth") &&
+                        !silenceRecoveryAttempted
+                    ) {
+                        // Some route handoffs leave a live AudioRecord delivering only
+                        // zero PCM without an ERROR_DEAD_OBJECT or isClientSilenced callback.
+                        // Rebuild it once; if it remains silent, diagnostics will expose
+                        // an Android capture-policy/offload limitation instead of looping.
+                        silenceRecoveryAttempted = true
+                        Log.w(
+                            TAG,
+                            "EXTERNAL_CAPTURE_BLUETOOTH_SILENCE generation=$generation " +
+                                "route=$lastOutputSignature rms=${"%.7f".format(java.util.Locale.US, blockRms)} " +
+                                "action=single-recorder-restart"
+                        )
+                        mainHandler.post {
+                            if (captureGeneration.get() == generation) {
+                                scheduleRecorderRestart("bluetooth-silent-pcm", ROUTE_RESTART_DELAY_MS)
+                            }
+                        }
+                    }
                     if (nowMs - reportAtMs >= DIAGNOSTIC_INTERVAL_MS) {
                         val rms = if (samplesSinceReport == 0L) 0.0
                             else sqrt(energySinceReport / samplesSinceReport)
@@ -458,6 +493,8 @@ class FractalPlaybackCaptureService : Service() {
         private const val NOTIFICATION_ID = 4317
         private const val SAMPLE_RATE = 44_100
         private const val DIAGNOSTIC_INTERVAL_MS = 5_000L
+        private const val BLUETOOTH_SILENCE_WATCH_MS = 2_500L
+        private const val CAPTURE_SIGNAL_RMS = 0.000025
         private const val ROUTE_RESTART_DELAY_MS = 550L
         private const val SILENCE_RECOVERY_DELAY_MS = 900L
         private const val MAX_RECOVERY_DELAY_MS = 4_000L
