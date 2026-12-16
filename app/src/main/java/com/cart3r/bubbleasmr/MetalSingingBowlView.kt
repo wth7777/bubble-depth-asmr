@@ -13,6 +13,7 @@ import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioTrack
 import android.os.SystemClock
+import android.os.Process
 import android.view.MotionEvent
 import android.view.View
 import kotlin.math.PI
@@ -24,24 +25,24 @@ import kotlin.math.sin
 import kotlin.math.sqrt
 
 /**
- * Crystal-only singing-bowl instrument. Presents one large quartz vessel at a time
- * in a dark, candlelit meditation scene; horizontal swipes select the next voice.
+ * Traditional metal singing-bowl instrument. Presents one hand-hammered bronze vessel at a time
+ * in a dark, warm studio scene; horizontal swipes select bowls with distinct modal voices.
  * Audio is independent of the app's existing ASMR engine.
  */
-class CrystalSingingBowlView(context: Context) : View(context) {
-    private val instrument = CrystalBowlInstrument()
+class MetalSingingBowlView(context: Context) : View(context) {
+    private val instrument = MetalBowlInstrument()
     private val bowls = arrayOf(
-        BowlSpec("ROOT", "C3", 0xFFB96C78.toInt(), "GROUND"),
-        BowlSpec("SACRAL", "D3", 0xFFE5A36B.toInt(), "FLOW"),
-        BowlSpec("SOLAR", "E3", 0xFFD9C16D.toInt(), "WARMTH"),
-        BowlSpec("HEART", "F3", 0xFF83B99A.toInt(), "BALANCE"),
-        BowlSpec("THROAT", "G3", 0xFF79B9CC.toInt(), "VOICE"),
-        BowlSpec("THIRD EYE", "A3", 0xFF898BCB.toInt(), "CLARITY"),
-        BowlSpec("CROWN", "B3", 0xFFB49AD8.toInt(), "STILLNESS")
+        BowlSpec("SMALL", "A2", 0xFFC58B52.toInt(), "BRIGHT"),
+        BowlSpec("SMALL-MED", "B2", 0xFFD2A36C.toInt(), "CLEAR"),
+        BowlSpec("MEDIUM", "D3", 0xFFB87945.toInt(), "WARM"),
+        BowlSpec("MEDIUM-LARGE", "E3", 0xFFD0A06A.toInt(), "BALANCED"),
+        BowlSpec("LARGE", "G3", 0xFF9D6844.toInt(), "FULL"),
+        BowlSpec("DEEP", "A3", 0xFFB88B5C.toInt(), "DARK"),
+        BowlSpec("GRAND", "B3", 0xFFD5B17B.toInt(), "LONG TAIL")
     )
     private val preferences = context.getSharedPreferences("stillwater_preferences", Context.MODE_PRIVATE)
-    private var selected = preferences.getInt("crystal_selected_bowl", 3).coerceIn(0, 6)
-    private var masterVolume = preferences.getFloat("crystal_master_volume", 1.0f).coerceIn(0f, 1.5f)
+    private var selected = preferences.getInt("metal_selected_bowl", 3).coerceIn(0, 6)
+    private var masterVolume = preferences.getFloat("metal_master_volume", 1.0f).coerceIn(0f, 1.5f)
     private var transitionStartMs = 0L
     private var animationStartMs = SystemClock.uptimeMillis()
 
@@ -66,9 +67,6 @@ class CrystalSingingBowlView(context: Context) : View(context) {
 
     private val backgroundPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val haloPaint = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val candleGlowPaint = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val candleFlameGlowPaint = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val candleBouncePaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val bodyPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val frontVeilPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val innerPaint = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -90,7 +88,6 @@ class CrystalSingingBowlView(context: Context) : View(context) {
     private val sliderFill = Paint(Paint.ANTI_ALIAS_FLAG).apply { strokeWidth = 5f; strokeCap = Paint.Cap.ROUND }
     private val sliderThumb = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFFF4F1E9.toInt() }
     private val bowlPath = Path()
-    private val candleWashPath = Path()
     private val highlightPath = Path()
     private val innerOval = RectF()
     private val wellOval = RectF()
@@ -98,7 +95,7 @@ class CrystalSingingBowlView(context: Context) : View(context) {
     private val rimInnerOval = RectF()
 
     init {
-        contentDescription = "One quartz singing bowl at a time. Swipe left or right to change bowls. Tap to strike or trace the rim to sustain the tone."
+        contentDescription = "One traditional metal singing bowl at a time. Swipe left or right to change bowls. Tap to strike or trace the rim to sustain the tone."
         isFocusable = true
         instrument.setMasterVolume(masterVolume)
     }
@@ -110,7 +107,7 @@ class CrystalSingingBowlView(context: Context) : View(context) {
         val hf = h.toFloat()
         bowlCx = wf * .5f
         bowlCy = hf * .455f
-        // Match the reference: an upright quartz vessel, not a shallow dish.
+        // Match the reference: a hand-hammered metal bowl with a rounded, open rim.
         bowlRx = min(wf * .315f, hf * .165f)
         sliderLeft = wf * .22f
         sliderRight = wf * .78f
@@ -147,9 +144,9 @@ class CrystalSingingBowlView(context: Context) : View(context) {
         canvas.drawCircle(bowlCx, bowlCy, bowlRx * 2.15f, haloPaint)
         textPaint.textSize = w * .055f
         textPaint.color = 0xFFF2E9D8.toInt()
-        canvas.drawText("CRYSTAL SINGING BOWLS", w * .5f, h * .095f, textPaint)
+        canvas.drawText("METAL SINGING BOWLS", w * .5f, h * .095f, textPaint)
         subTextPaint.textSize = w * .029f
-        canvas.drawText("PURE QUARTZ  ·  SEVEN RESONANT VOICES", w * .5f, h * .132f, subTextPaint)
+        canvas.drawText("HAND-HAMMERED BRONZE  ·  SEVEN DISTINCT BOWLS", w * .5f, h * .132f, subTextPaint)
 
         canvas.save()
         canvas.translate(bowlCx, bowlCy)
@@ -186,7 +183,7 @@ class CrystalSingingBowlView(context: Context) : View(context) {
         subTextPaint.textSize = w * .028f
         subTextPaint.color = 0xFFC4B9A8.toInt()
         canvas.drawText("SWIPE TO CHANGE  ·  TAP TO CHIME  ·  TRACE THE RIM TO SING", w * .5f, h * .925f, subTextPaint)
-        canvas.drawText("Lift to release · let the quartz resonance fade", w * .5f, h * .963f, subTextPaint)
+        canvas.drawText("Lift to release · let the metal resonance fade", w * .5f, h * .963f, subTextPaint)
 
         // Keep gentle tactile pulses going only while a finger is physically down
         // on the bowl. The pointer is cleared on UP, POINTER_UP, and CANCEL.
@@ -210,71 +207,23 @@ class CrystalSingingBowlView(context: Context) : View(context) {
         // No luminous ground pool: the bowl casts only a tight, nearly invisible contact shadow.
         basePaint.shader = RadialGradient(bowlCx, bottom + r * .025f, r * .72f,
             intArrayOf(0x16000000, 0x0A000000, 0x00000000), null, Shader.TileMode.CLAMP)
-        // Frosted quartz: mostly neutral milky translucence, with only a restrained
-        // warm transmission where the hidden internal light reaches the walls.
+        // Brushed bronze body: alternating warm/cool metallic reflections, not translucent glass.
         bodyPaint.shader = LinearGradient(bowlCx - r, top, bowlCx + r, bottom,
-            intArrayOf(0xD9E8E5DE.toInt(), 0xB9D5D0C5.toInt(), 0xAFC8C3B8.toInt(), 0xC9E5E0D5.toInt()),
-            floatArrayOf(0f, .28f, .70f, 1f), Shader.TileMode.CLAMP)
+            intArrayOf(0xFF6D4227.toInt(), 0xFFE0B77F.toInt(), 0xFF80502F.toInt(), 0xFFC18D56.toInt(), 0xFF4B3022.toInt()),
+            floatArrayOf(0f, .19f, .48f, .76f, 1f), Shader.TileMode.CLAMP)
         innerPaint.shader = LinearGradient(bowlCx, top, bowlCx, top + r * .48f,
-            intArrayOf(0xE7D9D5CB.toInt(), 0xAFAFA69A.toInt(), 0x7A8A8178), null, Shader.TileMode.CLAMP)
-        // The interior well is dark and non-emissive. The candle is never drawn as a dot.
+            intArrayOf(0xFFB17B4A.toInt(), 0xFF543522.toInt(), 0xFF241911.toInt()), null, Shader.TileMode.CLAMP)
         wellPaint.shader = LinearGradient(bowlCx, top, bowlCx, top + r * .34f,
-            intArrayOf(0x66534A40, 0x553B352F, 0x44332E29), null, Shader.TileMode.CLAMP)
-        rimFillPaint.color = 0x55F5F0E8
-        rimEdgePaint.color = 0x88F4F0E8.toInt()
-        rimInnerPaint.color = 0x66443E37
+            intArrayOf(0xFF302015.toInt(), 0xFF21160F.toInt(), 0xFF130E0A.toInt()), null, Shader.TileMode.CLAMP)
+        rimFillPaint.color = 0x99D6AA70.toInt()
+        rimEdgePaint.color = 0xFFE5BD84.toInt()
+        rimInnerPaint.color = 0xFF4A2F1D.toInt()
 
-        // The candle itself is deliberately occluded. Only its tiny warm source and
-        // the light transmitted through the frosted quartz should be perceived.
+        // Restrained brushed-metal reflections follow the vessel's curved surface.
         frontVeilPaint.shader = LinearGradient(bowlCx - r, top + r * .2f, bowlCx + r, bottom,
-            intArrayOf(0x0AFFFFFF, 0x12F3E9D8, 0x18F1E7D7, 0x0AFFFFFF),
+            intArrayOf(0x16FFFFFF, 0x22F2D2A1, 0x087A4A28, 0x18FFFFFF),
             floatArrayOf(0f, .35f, .68f, 1f), Shader.TileMode.CLAMP)
-        val candleX = bowlCx
-        val candleY = bottom - r * .18f
-        // Broad, directional bounce only. No bright centre, flame disc, or source radius.
-        candleGlowPaint.shader = LinearGradient(candleX - r * .35f, candleY,
-            candleX + r * .30f, top + r * .22f,
-            intArrayOf(0x00000000, 0x12D7A36A, 0x18E2B77D, 0x05C58B55),
-            floatArrayOf(0f, .28f, .72f, 1f), Shader.TileMode.CLAMP)
-        candleFlameGlowPaint.shader = null
-        candleBouncePaint.shader = LinearGradient(candleX, bottom - r * .16f,
-            candleX, top + r * .20f,
-            intArrayOf(0x0CD99A5D, 0x0DE2B77D, 0x06C58B55, 0x00000000),
-            floatArrayOf(0f, .28f, .72f, 1f), Shader.TileMode.CLAMP)
-    }
 
-    /**
-     * Candle is an occluded warm point source at the inside floor. Only broad,
-     * low-energy bounce/transmission is rendered; the source, flame, holder,
-     * circular footprint and every ray below the bowl are hidden.
-     */
-    private fun drawCandleAtmosphere(canvas: Canvas, time: Float) {
-        val r = bowlRx
-        val top = bowlCy - r * .62f
-        val bottom = bowlCy + r * .92f
-        val flicker = (0.97f + 0.012f * sin(time * 3.7f) +
-            0.006f * sin(time * 8.1f + 1.1f)).coerceIn(0.94f, 1.0f)
-        val save = canvas.save()
-        // Critical: hard-clip all bounce to the vessel silhouette. Nothing can glow
-        // through or below the rounded base onto the background.
-        canvas.clipPath(bowlPath)
-        candleGlowPaint.alpha = (255f * flicker).toInt()
-        candleBouncePaint.alpha = (255f * flicker).toInt()
-        candleWashPath.reset()
-        candleWashPath.moveTo(bowlCx - r * .62f, bottom - r * .10f)
-        candleWashPath.cubicTo(bowlCx - r * .42f, bottom - r * .60f,
-            bowlCx - r * .26f, top + r * .36f,
-            bowlCx + r * .08f, top + r * .23f)
-        candleWashPath.cubicTo(bowlCx + r * .43f, top + r * .40f,
-            bowlCx + r * .53f, bottom - r * .45f,
-            bowlCx + r * .64f, bottom - r * .10f)
-        candleWashPath.close()
-        canvas.drawPath(candleWashPath, candleGlowPaint)
-        // A vertical, upward-only bounce gradient replaces any point/radial glow.
-        // It lights the lower inner wall; the bowl floor and exterior underside stay dark.
-        canvas.drawRect(bowlCx - r * .78f, top + r * .20f,
-            bowlCx + r * .78f, bottom - r * .12f, candleBouncePaint)
-        canvas.restoreToCount(save)
     }
 
     private fun drawHeroBowl(canvas: Canvas, spec: BowlSpec, time: Float, now: Long) {
@@ -312,19 +261,17 @@ class CrystalSingingBowlView(context: Context) : View(context) {
         bowlPath.close()
 
         // Back wall/opening first. Its top edge is a single soft ellipse, with a
-        // dark cavity so the viewer reads a genuinely hollow quartz vessel.
+        // dark cavity so the viewer reads a genuinely hollow metal bowl.
         innerOval.set(left, top - r * .055f, right, top + r * .30f)
         canvas.drawOval(innerOval, innerPaint)
         wellOval.set(bowlCx - r * .72f, top + r * .045f,
             bowlCx + r * .72f, top + r * .255f)
         canvas.drawOval(wellOval, wellPaint)
 
-        // Warm bounce is clipped to the vessel. It is painted behind the frosted
-        // front shell, so the tea light itself can never be seen as a glowing ball.
+        // Solid metal body with restrained warm reflection; no crystal translucence or candle.
         canvas.drawPath(bowlPath, bodyPaint)
-        drawCandleAtmosphere(canvas, time)
 
-        // One restrained, rounded quartz lip. The outer ellipse defines the rim;
+        // One restrained, rounded metal lip. The outer ellipse defines the rim;
         // the dark inner surface defines thickness without extra decorative rings.
         rimOval.set(left - r * .008f, top - r * .055f,
             right + r * .008f, top + r * .285f)
@@ -482,7 +429,7 @@ class CrystalSingingBowlView(context: Context) : View(context) {
         rimTouch = false
         selected = next
         transitionStartMs = SystemClock.uptimeMillis()
-        preferences.edit().putInt("crystal_selected_bowl", selected).apply()
+        preferences.edit().putInt("metal_selected_bowl", selected).apply()
         updateBowlShaders()
         invalidate()
     }
@@ -501,20 +448,19 @@ class CrystalSingingBowlView(context: Context) : View(context) {
     private fun updateMasterVolume(x: Float) {
         masterVolume = (((x - sliderLeft) / (sliderRight - sliderLeft)).coerceIn(0f, 1f) * 1.5f)
         instrument.setMasterVolume(masterVolume)
-        preferences.edit().putFloat("crystal_master_volume", masterVolume).apply()
+        preferences.edit().putFloat("metal_master_volume", masterVolume).apply()
     }
 
     private data class BowlSpec(val name: String, val note: String, val color: Int, val quality: String)
 }
 
 /** Independent float-PCM output; no changes to AsmrAudioEngine or other drift buses. */
-private class CrystalBowlInstrument {
+private class MetalBowlInstrument {
     private val sampleRate = 44_100
-    private val dsp = CrystalBowlDsp(sampleRate)
+    private val dsp = MetalBowlDsp(sampleRate)
     @Volatile private var running = false
     private var track: AudioTrack? = null
     private var worker: Thread? = null
-    @Volatile private var masterGain = 1.0f
 
     fun start() {
         if (running) return
@@ -522,50 +468,39 @@ private class CrystalBowlInstrument {
         val audio = AudioTrack.Builder()
             .setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build())
             .setAudioFormat(AudioFormat.Builder().setSampleRate(sampleRate).setEncoding(AudioFormat.ENCODING_PCM_FLOAT).setChannelMask(AudioFormat.CHANNEL_OUT_STEREO).build())
-            .setBufferSizeInBytes(minBytes * 2)
+            .setBufferSizeInBytes(minBytes * 4)
             .setTransferMode(AudioTrack.MODE_STREAM).build()
         track = audio
         running = true
         audio.play()
         worker = Thread({
             val out = FloatArray(384 * 2)
+            Process.setThreadPriority(Process.THREAD_PRIORITY_AUDIO)
             while (running && audio.playState == AudioTrack.PLAYSTATE_PLAYING) {
                 dsp.render(out, 384)
-                if (audio.write(out, 0, out.size, AudioTrack.WRITE_BLOCKING) < 0) break
+                var offset = 0
+                while (running && offset < out.size) {
+                    val written = audio.write(out, offset, out.size - offset, AudioTrack.WRITE_BLOCKING)
+                    if (written < 0) { running = false; break }
+                    if (written == 0) break
+                    offset += written
+                }
             }
-        }, "Stillwater-Crystal-Bowls").apply { priority = Thread.NORM_PRIORITY + 1; start() }
+        }, "Stillwater-Metal-Bowls").apply { priority = Thread.NORM_PRIORITY + 1; start() }
     }
 
     fun strike(index: Int) = dsp.strike(index)
     fun setRim(index: Int, amount: Float) = dsp.setRim(index, amount)
     fun setMasterVolume(amount: Float) = dsp.setMasterVolume(amount)
 
-    fun pause() {
-        running = false
-        runCatching { track?.pause() }
-        worker?.join(250)
-        worker = null
-    }
-
-    fun setMasterGain(gain: Float) {
-        masterGain = gain.coerceIn(0f, 1f)
-        dsp.setMasterVolume(masterGain)
-    }
-
-    fun isActive(): Boolean = running && track != null
-
-    fun release() {
-        close()
-    }
-
     fun close() {
         running = false
         runCatching { track?.pause() }
         runCatching { track?.flush() }
         runCatching { track?.stop() }
+        runCatching { worker?.join(350) }
         runCatching { track?.release() }
         track = null
-        worker?.join(250)
         worker = null
     }
 }

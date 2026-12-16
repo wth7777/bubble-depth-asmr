@@ -347,11 +347,15 @@ private fun StillwaterApp(audio: AsmrAudioEngine, prefs: android.content.SharedP
         )
     }
     var waterUndercurrent by remember { mutableStateOf(prefs.getBoolean("water_undercurrent", false)) }
-    var selectedDrift by remember { mutableStateOf(prefs.getString("selected_drift", "bubble") ?: "bubble") }
+    var selectedDrift by remember {
+        mutableStateOf((prefs.getString("selected_drift", "bubble") ?: "bubble").let { saved ->
+            if (saved == "crystal") "metal" else saved
+        })
+    }
     // The selected mode remains the launch target; this nullable value controls
     // whether its settings accordion is currently expanded beneath the selectors.
     var expandedDrift by remember { mutableStateOf<String?>(null) }
-    var expandedSound by remember { mutableStateOf(false) }
+    var expandedSoundSection by remember { mutableStateOf<String?>(null) }
     var sandView by remember { mutableStateOf<SandDriftView?>(null) }
     var fractalDriftView by remember { mutableStateOf<FractalDriftView?>(null) }
     var sandSiftVolume by remember { mutableStateOf(prefs.getFloat("sand_sift_volume", 0.72f)) }
@@ -403,6 +407,9 @@ private fun StillwaterApp(audio: AsmrAudioEngine, prefs: android.content.SharedP
     var sleepTimerRemaining by remember { mutableStateOf<Long?>(null) }
     var sleepTimerDuration by remember { mutableStateOf(0) }
     var sleepTimerFade by remember { mutableStateOf(0) }
+    // Keep the user's next timer choices when they collapse/reopen the section.
+    var timerDuration by remember { mutableIntStateOf(prefs.getInt("sleep_timer_duration_choice", 60).coerceIn(15, 120)) }
+    var timerFade by remember { mutableIntStateOf(prefs.getInt("sleep_timer_fade_choice", 60).let { if (it in listOf(30, 60, 300)) it else 60 }) }
     // Promote the audio owner to a media-playback foreground service while a drift
     // or any Sound Settings source is active, so screen-off playback is not throttled.
     LaunchedEffect(
@@ -417,6 +424,7 @@ private fun StillwaterApp(audio: AsmrAudioEngine, prefs: android.content.SharedP
     }
     LaunchedEffect(Unit) {
         prefs.edit().putBoolean("sand_bioluminescent_night", false).apply()
+        prefs.edit().putString("selected_drift", selectedDrift).apply()
         bioluminescentNightEnabled = false
         healingVolumes.forEachIndexed { index, level -> audio.setHealingVolume(index, level) }
         for (index in healingFreqs.indices) {
@@ -445,8 +453,8 @@ private fun StillwaterApp(audio: AsmrAudioEngine, prefs: android.content.SharedP
         audioSensitivity = prefs.getFloat("luminous_audio_sensitivity", 1.0f)
         mood = prefs.getInt("luminous_mood", 0).coerceIn(0, 5)
     }
-    LaunchedEffect(expandedSound) {
-        if (expandedSound) {
+    LaunchedEffect(expandedSoundSection) {
+        if (expandedSoundSection != null) {
             audio.refreshMonoOutput()
             while (true) {
                 audio.refreshMonoOutput()
@@ -477,11 +485,11 @@ private fun StillwaterApp(audio: AsmrAudioEngine, prefs: android.content.SharedP
             }
         }
     }
-    BackHandler(enabled = playing || showSettings || expandedDrift != null || expandedSound) {
+    BackHandler(enabled = playing || showSettings || expandedDrift != null || expandedSoundSection != null) {
         if (playing) playing = false
         else if (showSettings) showSettings = false
         else if (expandedDrift != null) expandedDrift = null
-        else if (expandedSound) expandedSound = false
+        else if (expandedSoundSection != null) expandedSoundSection = null
         else showSettings = false
     }
     MaterialTheme(colorScheme = darkColorScheme(
@@ -489,10 +497,10 @@ private fun StillwaterApp(audio: AsmrAudioEngine, prefs: android.content.SharedP
         onPrimary = Night, onBackground = Pearl, onSurface = Pearl
     )) {
         Box(Modifier.fillMaxSize().background(Night)) {
-            if (playing && selectedDrift == "crystal") {
+            if (playing && selectedDrift == "metal") {
                 AndroidView(
                     modifier = Modifier.fillMaxSize(),
-                    factory = { context -> CrystalSingingBowlView(context) }
+                    factory = { context -> MetalSingingBowlView(context) }
                 )
                 Box(Modifier.fillMaxWidth().padding(16.dp), contentAlignment = Alignment.TopStart) {
                     GlassButton("‹  MENU") { playing = false }
@@ -624,11 +632,11 @@ private fun StillwaterApp(audio: AsmrAudioEngine, prefs: android.content.SharedP
                             }
                         }
                         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            DriftModeChoice("CRYSTAL SINGING BOWLS", expandedDrift == "crystal", Color(0xFFB7D9E3), Modifier.fillMaxWidth()) {
+                            DriftModeChoice("METAL SINGING BOWLS", expandedDrift == "metal", Color(0xFFB7D9E3), Modifier.fillMaxWidth()) {
                                 audio.playUiClick()
-                                selectedDrift = "crystal"
-                                prefs.edit().putString("selected_drift", "crystal").apply()
-                                expandedDrift = if (expandedDrift == "crystal") null else "crystal"
+                                selectedDrift = "metal"
+                                prefs.edit().putString("selected_drift", "metal").apply()
+                                expandedDrift = if (expandedDrift == "metal") null else "metal"
                             }
                         }
                     }
@@ -876,24 +884,33 @@ private fun StillwaterApp(audio: AsmrAudioEngine, prefs: android.content.SharedP
                         }
                     }
                     GlassPanel {
-                        Row(
-                            Modifier.fillMaxWidth()
-                                .clip(RoundedCornerShape(14.dp))
-                                .clickable {
-                                    audio.playUiClick()
-                                    expandedSound = !expandedSound
+                        Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
+                            Text("SOUND & SLEEP", color = Gold, fontSize = 11.sp, letterSpacing = 2.sp, fontWeight = FontWeight.SemiBold)
+                            Text("Choose a sound category to reveal its controls.", color = Mist.copy(alpha = .78f), fontSize = 10.sp)
+                            val soundSections = listOf(
+                                Triple("HEALING SOUNDS", "14 individual frequency controls", "healing"),
+                                Triple("ATMOSPHERIC SOUNDS", "Ambience layers and colored noise", "atmosphere"),
+                                Triple("SLEEP TIMER", "Fade eligible Sound & Sleep audio", "timer"),
+                                Triple("BINAURAL BEATS", "Stereo presets and custom tones", "binaural")
+                            )
+                            soundSections.chunked(2).forEach { row ->
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    row.forEach { item ->
+                                        SoundCategoryButton(
+                                            title = item.first,
+                                            subtitle = item.second,
+                                            selected = expandedSoundSection == item.third,
+                                            modifier = Modifier.weight(1f)
+                                        ) {
+                                            audio.playUiClick()
+                                            expandedSoundSection = if (expandedSoundSection == item.third) null else item.third
+                                        }
+                                    }
                                 }
-                                .padding(vertical = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Column(Modifier.weight(1f)) {
-                                Text("SOUND SETTINGS", color = Gold, fontSize = 11.sp, letterSpacing = 2.sp, fontWeight = FontWeight.SemiBold)
-                                Text("Shared healing frequencies and atmosphere sounds", color = Mist.copy(alpha = .78f), fontSize = 10.sp)
                             }
-                            Text(if (expandedSound) "CLOSE" else "OPEN", color = Teal, fontSize = 9.sp, letterSpacing = 1.sp)
                         }
                     }
-                    if (expandedSound) {
+                    if (expandedSoundSection == "healing") {
                     GlassPanel {
                         Text("HEALING FREQUENCIES", color = Gold, fontSize = 11.sp, letterSpacing = 2.sp, fontWeight = FontWeight.SemiBold)
                         Text("Soft tonal layers to shape your listening mood", color = Mist.copy(alpha = .82f), fontSize = 11.sp)
@@ -952,6 +969,8 @@ private fun StillwaterApp(audio: AsmrAudioEngine, prefs: android.content.SharedP
                             }
                         }
                     }
+                    }
+                    if (expandedSoundSection == "atmosphere") {
                     GlassPanel {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text("COLORED NOISE", color = Gold, fontSize = 11.sp, letterSpacing = 2.sp, fontWeight = FontWeight.SemiBold)
@@ -1013,12 +1032,14 @@ private fun StillwaterApp(audio: AsmrAudioEngine, prefs: android.content.SharedP
                             }
                         }
                     }
+                    }
+                    if (expandedSoundSection == "timer") {
                     GlassPanel {
                         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                             val sleepGold = Color(0xFFD9BD83)
                             val sleepMist = Color(0xFFB9D0D4)
                             Text("SLEEP TIMER", color = sleepGold, fontSize = 11.sp, letterSpacing = 2.sp, fontWeight = FontWeight.SemiBold)
-                            Text("Fades healing frequencies, Sound Settings ambience (including colored noise), and binaural beats only. Bubble, Sand, Luminous, and singing-bowl audio are unaffected.", color = sleepMist.copy(alpha = .78f), fontSize = 10.sp)
+                            Text("Fades Healing Sounds, Atmospheric Sounds, and Binaural Beats only. Drift and singing-bowl audio are unaffected.", color = sleepMist.copy(alpha = .78f), fontSize = 10.sp)
 
                             if (sleepTimerRunning || sleepTimerPaused || sleepTimerFinished) {
                                 Text("TIMER STATUS", color = sleepGold, style = MaterialTheme.typography.labelMedium)
@@ -1053,15 +1074,17 @@ private fun StillwaterApp(audio: AsmrAudioEngine, prefs: android.content.SharedP
                             } else {
                                 Text("DURATION", color = sleepGold, style = MaterialTheme.typography.labelMedium)
                                 val presets = listOf(15, 30, 45, 60, 90, 120)
-                                var timerDuration by remember { mutableIntStateOf(60) }
-                                var timerFade by remember { mutableIntStateOf(60) }
                                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                     presets.chunked(3).forEach { line ->
                                         Row(horizontalArrangement = Arrangement.spacedBy(7.dp), verticalAlignment = Alignment.CenterVertically) {
                                             line.forEach { minutes ->
                                                 FilterChip(
                                                     selected = timerDuration == minutes,
-                                                    onClick = { timerDuration = minutes },
+                                                    onClick = {
+                                                        audio.playUiClick()
+                                                        timerDuration = minutes
+                                                        prefs.edit().putInt("sleep_timer_duration_choice", minutes).apply()
+                                                    },
                                                     label = { Text("$minutes min") }
                                                 )
                                             }
@@ -1073,7 +1096,11 @@ private fun StillwaterApp(audio: AsmrAudioEngine, prefs: android.content.SharedP
                                     listOf(30, 60, 300).forEach { seconds ->
                                         FilterChip(
                                             selected = timerFade == seconds,
-                                            onClick = { audio.playUiClick(); timerFade = seconds },
+                                            onClick = {
+                                                audio.playUiClick()
+                                                timerFade = seconds
+                                                prefs.edit().putInt("sleep_timer_fade_choice", seconds).apply()
+                                            },
                                             modifier = Modifier.topCenterIllumination(sleepGold),
                                             label = { Text(when (seconds) { 30 -> "30 sec"; 60 -> "1 min"; else -> "5 min" }) }
                                         )
@@ -1095,11 +1122,13 @@ private fun StillwaterApp(audio: AsmrAudioEngine, prefs: android.content.SharedP
                                 modifier = Modifier.align(Alignment.End)
                                     .clip(RoundedCornerShape(12.dp))
                                     .topCenterIllumination(sleepMist)
-                                    .clickable { audio.playUiClick(); expandedSound = false }
+                                    .clickable { audio.playUiClick(); expandedSoundSection = null }
                                     .padding(horizontal = 12.dp, vertical = 8.dp)
                             )
                         }
                     }
+                    }
+                    if (expandedSoundSection == "binaural") {
                     GlassPanel {
                         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                             val binauralGold = Color(0xFFD9BD83)
@@ -1160,7 +1189,7 @@ private fun StillwaterApp(audio: AsmrAudioEngine, prefs: android.content.SharedP
                                 modifier = Modifier.align(Alignment.End)
                                     .clip(RoundedCornerShape(12.dp))
                                     .topCenterIllumination(binauralMist)
-                                    .clickable { audio.playUiClick(); expandedSound = false }
+                                    .clickable { audio.playUiClick(); expandedSoundSection = null }
                                     .padding(horizontal = 12.dp, vertical = 8.dp)
                             )
                         }
@@ -1236,6 +1265,31 @@ private fun GlassPanel(content: @Composable ColumnScope.() -> Unit) {
         .background(Brush.linearGradient(listOf(Color(0x553A6273), Color(0x33283F56), Color(0x222D405B))))
         .border(1.dp, Color(0x447FC4C2), RoundedCornerShape(24.dp)).padding(18.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp), content = content)
+}
+
+@Composable
+private fun SoundCategoryButton(
+    title: String,
+    subtitle: String,
+    selected: Boolean,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    val accent = if (selected) Gold else Teal
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(14.dp))
+            .background(if (selected) Color(0x332C5260) else Color(0x22172B3B))
+            .border(1.dp, accent.copy(alpha = if (selected) .82f else .42f), RoundedCornerShape(14.dp))
+            .topCenterIllumination(accent)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 11.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        Text(title, color = accent, fontSize = 10.sp, letterSpacing = 1.1.sp, fontWeight = FontWeight.SemiBold)
+        Text(subtitle, color = Mist.copy(alpha = .78f), fontSize = 9.sp, lineHeight = 12.sp)
+        Text(if (selected) "OPEN" else "TAP TO OPEN", color = accent.copy(alpha = .86f), fontSize = 8.sp, letterSpacing = .8.sp)
+    }
 }
 
 @Composable
