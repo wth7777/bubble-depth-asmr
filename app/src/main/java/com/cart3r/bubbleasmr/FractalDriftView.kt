@@ -1695,7 +1695,7 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
                 else if(mode==10) v=cellularAtlas(q,phase,variant);
                 else v=interferenceAtlas(q,phase,variant);
                 float shimmer=0.82+0.18*sin(t*0.7+phase*0.03+v*8.0)+highs*0.22;
-                vec3 c1=palette(v*2.8+phase*0.018,mode+1.0,variant*7.0);
+                vec3 c1=palette(v*2.8+phase*0.018,float(mode)+1.0,variant*7.0);
                 vec3 c2=moodAccent(v*3.2+phase*0.027+variant);
                 return (c1*0.72+c2*0.28)*clamp(v*shimmer,0.0,1.25);
             }
