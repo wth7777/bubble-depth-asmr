@@ -78,16 +78,17 @@ private fun nextLuminousSessionSeed(context: Context): LuminousSessionSeed {
  * structural seed, and schedules only occasional low-opacity pairings.
  */
 private data class AtlasDirectorFrame(
-    val outgoingFamily: Int,
-    val incomingFamily: Int,
-    val transition: Float,
-    val outgoingVariant: Float,
-    val incomingVariant: Float,
-    val pairFamily: Int,
-    val pairVariant: Float,
-    val pairMix: Float
+    val activeFamily: Int,
+    val visibility: Float,
+    val structuralVariant: Float
 )
 
+/**
+ * Single-owner scene scheduler for the twelve mathematical families.
+ * It keeps the last eleven primary families out of the next selection and
+ * provides a clean fade-to-background / fade-in boundary. It never schedules
+ * simultaneous secondary compositions or crossfades between two families.
+ */
 private class LuminousAtlasDirector(seed: Float) {
     private val random = Random((seed * 2_147_483_647f).toInt() xor 0x51A7C3)
     private val recentFamilies = mutableListOf<Int>()
@@ -96,28 +97,10 @@ private class LuminousAtlasDirector(seed: Float) {
     private var nextFamily = 0
     private var currentVariant = 0f
     private var nextVariant = 0f
-    private var pairFamily = -1
-    private var pairVariant = 0f
-    private var pairMix = 0f
 
     private fun chooseFamily(excluded: Set<Int>): Int {
         val candidates = (0 until 12).filterNot { it in excluded }
         return if (candidates.isEmpty()) random.nextInt(12) else candidates[random.nextInt(candidates.size)]
-    }
-
-    private fun createPair() {
-        pairFamily = -1
-        pairMix = 0f
-        // A minority of compositions deliberately combine two mathematical systems.
-        if (random.nextFloat() < 0.18f) {
-            val excluded = recentFamilies.toSet() + currentFamily + nextFamily
-            val candidates = (0 until 12).filterNot { it in excluded }
-            if (candidates.isNotEmpty()) {
-                pairFamily = candidates[random.nextInt(candidates.size)]
-                pairVariant = random.nextFloat()
-                pairMix = 0.12f + random.nextFloat() * 0.055f
-            }
-        }
     }
 
     private fun advanceTo(targetCycle: Int) {
@@ -127,7 +110,6 @@ private class LuminousAtlasDirector(seed: Float) {
             nextFamily = chooseFamily(setOf(currentFamily))
             nextVariant = random.nextFloat()
             cycle = 0
-            createPair()
         }
         while (cycle < targetCycle) {
             recentFamilies.add(currentFamily)
@@ -137,20 +119,25 @@ private class LuminousAtlasDirector(seed: Float) {
             nextFamily = chooseFamily(recentFamilies.toSet() + currentFamily)
             nextVariant = random.nextFloat()
             cycle++
-            createPair()
         }
     }
 
+    private fun smoothstep(edge0: Float, edge1: Float, value: Float): Float {
+        val x = ((value - edge0) / (edge1 - edge0)).coerceIn(0f, 1f)
+        return x * x * (3f - 2f * x)
+    }
+
     fun sample(timeSeconds: Float): AtlasDirectorFrame {
-        val targetCycle = (timeSeconds.coerceAtLeast(0f) / 25f).toInt()
+        val safeTime = timeSeconds.coerceAtLeast(0f)
+        val targetCycle = (safeTime / 25f).toInt()
         advanceTo(targetCycle)
-        val phase = (timeSeconds.coerceAtLeast(0f) / 25f) - targetCycle
-        val linear = ((phase - 0.86f) / 0.14f).coerceIn(0f, 1f)
-        val transition = linear * linear * (3f - 2f * linear)
-        return AtlasDirectorFrame(
-            currentFamily, nextFamily, transition, currentVariant, nextVariant,
-            pairFamily, pairVariant, pairMix
-        )
+        val phase = (safeTime / 25f) - targetCycle
+        // Fade out during the final 1.375 s, hold a clean background gap until
+        // the cycle boundary, then fade in the new family over the first 1.375 s.
+        val fadeOut = smoothstep(0.91f, 0.965f, phase)
+        val fadeIn = smoothstep(0.0f, 0.055f, phase)
+        val visibility = if (phase < 0.055f) fadeIn else 1f - fadeOut
+        return AtlasDirectorFrame(currentFamily, visibility.coerceIn(0f, 1f), currentVariant)
     }
 }
 
@@ -745,17 +732,10 @@ private class FractalRenderer(
         val atlasFrame = atlasDirector.sample(t)
         uniform4f(
             "uAtlasScene",
-            atlasFrame.outgoingFamily.toFloat(),
-            atlasFrame.incomingFamily.toFloat(),
-            atlasFrame.transition,
-            atlasFrame.outgoingVariant
-        )
-        uniform4f(
-            "uAtlasScene2",
-            atlasFrame.incomingVariant,
-            atlasFrame.pairFamily.toFloat(),
-            atlasFrame.pairVariant,
-            atlasFrame.pairMix
+            atlasFrame.activeFamily.toFloat(),
+            0f,
+            atlasFrame.visibility,
+            atlasFrame.structuralVariant
         )
         uniform1f("uOpeningSpecies", sessionSeed.openingSpecies.toFloat())
         uniform1f("uOpeningFamily", sessionSeed.openingFamily.toFloat())
@@ -1046,8 +1026,7 @@ private class FractalRenderer(
             uniform float uThermalLevel;
             uniform float uMood;
             uniform float uPalette;
-            uniform vec4 uAtlasScene;  // outgoing family, incoming family, fade, outgoing structural seed
-            uniform vec4 uAtlasScene2; // incoming seed, pairing family, pairing seed, pairing opacity
+            uniform vec4 uAtlasScene;  // active family, reserved, scene visibility, structural seed
             uniform vec4 uSeeds[10];
             uniform vec4 uCamera;
             uniform vec4 uCreation;
@@ -1810,12 +1789,12 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
             void main(){
                 float t=uTime;
                 float journeyTime=mod(t,75.0);
-                float fractalWeight=max(1.0-smoothstep(21.0,25.0,journeyTime),
-                    smoothstep(71.0,75.0,journeyTime));
-                float kaleidoWeight=smoothstep(21.0,25.0,journeyTime)*
-                    (1.0-smoothstep(46.0,50.0,journeyTime));
-                float neuralWeight=smoothstep(46.0,50.0,journeyTime)*
-                    (1.0-smoothstep(71.0,75.0,journeyTime));
+                // Legacy realm engines are retained in source for rollback/reference,
+                // but they no longer participate in visible composition. The Atlas
+                // director below is the sole owner of the full-screen scene.
+                float fractalWeight=0.0;
+                float kaleidoWeight=0.0;
+                float neuralWeight=0.0;
                 float leg=25.0;
                 float cycleF=floor(t/leg);
                 int cycle=int(cycleF);
@@ -2332,9 +2311,8 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
                 neuralColor+=neuralA*touchActivatedBranches*0.22;
                 neuralColor*=1.0+nBass*0.06;
 
-                // Crossfade the complete environments, not their cameras. This keeps
-                // the viewer's heading and travel continuous through all three realms.
-                col=col*fractalWeight+kaleidoColor*kaleidoWeight+neuralColor*neuralWeight;
+                // Legacy fractal/kaleidoscope/neural colors are intentionally not
+                // composited. The single Atlas composition is assigned below.
 
                 // Smooth musical structure response: lrBass bends broad forms, mids twist,
                 // highs illuminate fine orbit filaments. No strobing or beat bounce.
@@ -2377,29 +2355,18 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
                 float cornerNeutralCut=cornerOrbMask*cornerWhiteGate*0.52;
                 col=max(col-vec3(cornerWhiteExcess*cornerNeutralCut),vec3(0.0));
 
-                // Mathematical Content Director: one dominant family at a time. The
-                // outgoing and incoming families crossfade only during the camera's
-                // final departure window; structural seeds change on every appearance.
-                int atlasOut=int(uAtlasScene.x+0.5);
-                int atlasIn=int(uAtlasScene.y+0.5);
-                float atlasFade=clamp(uAtlasScene.z,0.0,1.0);
-                vec3 atlasColor=mathematicalAtlas(plane*0.62,t,uWorldSeed,lrBass,mids,highs,atlasOut,uAtlasScene.w);
-                if(atlasFade>0.001){
-                    vec3 atlasNew=mathematicalAtlas(plane*0.62,t,uWorldSeed,lrBass,mids,highs,atlasIn,uAtlasScene2.x);
-                    atlasColor=mix(atlasColor,atlasNew,atlasFade);
-                }
-                float pairEntry=smoothstep(0.06,0.14,lrPhaseLeg);
-                float pairExit=1.0-smoothstep(0.86,1.0,lrPhaseLeg);
-                float pairWeight=clamp(uAtlasScene2.w,0.0,0.18)*pairEntry*pairExit;
-                if(pairWeight>0.001){
-                    int pairMode=int(uAtlasScene2.y+0.5);
-                    vec3 pairColor=mathematicalAtlas(plane*0.62,t,uWorldSeed,lrBass,mids,highs,pairMode,uAtlasScene2.z);
-                    atlasColor=mix(atlasColor,pairColor,pairWeight);
-                }
-                float atlasGate=smoothstep(0.010,0.075,max(atlasColor.r,max(atlasColor.g,atlasColor.b)));
-                // A strong single visual identity replaces the former always-on overlay.
-                float atlasMix=0.64+0.07*highs+0.04*mids;
-                col=mix(col,atlasColor,atlasMix*atlasGate);
+                // SINGLE VISIBLE COMPOSITION:
+                // The old fractal/kaleidoscope/neural blend is intentionally discarded.
+                // Exactly one mathematical family is evaluated for the visible scene.
+                // The director's visibility envelope fades that family fully to sky,
+                // holds a short clean gap across the cycle boundary, then reveals the
+                // next family. No second family or legacy realm can bleed through.
+                int atlasMode=int(uAtlasScene.x+0.5);
+                float atlasVisibility=clamp(uAtlasScene.z,0.0,1.0);
+                vec3 atlasColor=mathematicalAtlas(
+                    plane*0.62,t,uWorldSeed,lrBass,mids,highs,atlasMode,uAtlasScene.w
+                );
+                col=mix(sky,atlasColor,atlasVisibility);
 
                 // Independent touch-born mathematical ripples are screen-anchored and
                 // deliberately ignore the current realm/family tag. The fixed ten-entry
@@ -2418,7 +2385,9 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
                     float touchEnergy=touchRing*touchFade*0.34;
                     touchTint+=palette(touchAge*0.17+touchSeed.w*0.31,mod(touchSeed.w*13.0,12.0)+1.0,touchSeed.w*7.0)*touchEnergy;
                 }
-                col+=touchTint*(0.28+0.16*lrBass);
+                // Touch marks remain independent of the selected family, but respect
+                // the scene's clean fade gap so they cannot resemble a second design.
+                col+=touchTint*(0.28+0.16*lrBass)*atlasVisibility;
 
                 col=max(col,vec3(0.0));
                 col=col/(vec3(1.0)+col);
