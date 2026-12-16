@@ -499,7 +499,7 @@ private class TouchGLSurfaceView(
                     (event.y / h).coerceIn(0f, 1f),
                     0f,
                     0f,
-                    2
+                    3
                 )
                 stopTouchHaptic()
                 return true
@@ -542,6 +542,8 @@ private class FractalRenderer(
     @Volatile private var sculptDragY = 0f
     @Volatile private var sculptHeld = false
     @Volatile private var sculptReleaseNs = 0L
+    // Chosen at finger-down, but deliberately not enqueued until finger-up.
+    @Volatile private var pendingTouchKind = 2.01f
     private var smoothSculptStrength = 0f
 
     private var cameraYaw = 0f
@@ -813,20 +815,11 @@ private class FractalRenderer(
                     pendingSeedCount.set(0)
                 }
                 synchronized(seeds) { seeds.clear() }
-                // Every scene uses the same original ten-species touch-fractal system.
-                // The event tag carries only event kind and fractal species; there is
-                // deliberately no realm-specific gate that can turn touches into circles.
-                val choice = Random.nextFloat()
-                val eventKind = when {
-                    choice < 0.58f -> 2f
-                    choice < 0.77f -> 4f
-                    choice < 0.94f -> 5f
-                    choice < 0.98f -> 1f
-                    else -> 0f
-                }
+                // Finger-down is exclusively a live warp gesture. Select one of the
+                // ten fractal species now, but do not create any visual object yet.
+                // The one object is enqueued only by phase 2 (ACTION_UP).
                 val touchVariant = Random.nextInt(10)
-                val encodedTouchKind = eventKind + (touchVariant + 1) * 0.01f
-                enqueueSeed(x, y, encodedTouchKind)
+                pendingTouchKind = 2f + (touchVariant + 1) * 0.01f
 
                 // Directional surprises remain, but happen less often
                 // and use smaller, gentler camera adjustments.
@@ -862,13 +855,22 @@ private class FractalRenderer(
             }
 
             2 -> {
-                // Keep the final sculpt in place briefly, then let the surface
-                // ease back rather than snapping when the finger lifts.
+                // ACTION_UP: finish the warp, then create exactly one fractal at
+                // the release point. No seed exists during the held/dragging phase.
                 sculptX = x
                 sculptY = y
                 sculptHeld = false
                 sculptReleaseNs = System.nanoTime()
+                enqueueSeed(x, y, pendingTouchKind)
                 // Preserve the current heading after release.
+            }
+
+            3 -> {
+                // ACTION_CANCEL: end the live warp without creating a fractal.
+                sculptX = x
+                sculptY = y
+                sculptHeld = false
+                sculptReleaseNs = System.nanoTime()
             }
         }
     }
@@ -2206,10 +2208,9 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
                 }
                 col=mix(sky,selectedSceneColor,sceneVisibility);
 
-                // Restore the original rich, finger-positioned touch fractals as an
-                // independent foreground interaction for ALL four scene engines.
-                // One active touch object at a time; ten species remain available, with
-                // miniature fractals, Tesla branching and cosmic dust bounded to 6.2 s.
+                // Exactly one touch-created fractal is rendered per completed gesture.
+                // No simultaneous ripple, petal, Tesla, dust-cloud or secondary mini-fractal
+                // layers are stacked on top of it. Species variation is carried by touchType.
                 vec3 touchTint=vec3(0.0);
                 for(int i=0;i<1;i++){
                     vec4 s=uSeeds[i];
@@ -2218,105 +2219,33 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
                     float fade=1.0-smoothstep(4.2,6.2,age);
                     vec2 center=(vec2(s.x,1.0-s.y)-0.5)*aspect;
                     vec2 delta=lrScreenUv-center;
-                    float radius=length(delta);
-                    float eventKind=floor(s.w+0.5);
-                    float touchVariant=worldHash(s.x*173.1+s.y*91.7+(uTime-age)*13.37+float(i)*7.91);
-                    int touchFamily=(family+1+int(floor(touchVariant*66.0)))%67;
+                    float localInfluence=exp(-dot(delta,delta)*12.5)*fade;
+                    float touchVariant=worldHash(s.x*173.1+s.y*91.7+(uTime-age)*13.37);
                     float touchPhase=phase+touchVariant*6.28318+lrBass*0.72+mids*0.58+
                         highs*0.34+spectralFlux*0.48+spectralBeat*0.22;
-                    float ringRadius=0.10+age*0.060+(lrBass*0.035+mids*0.018)*
-                        sin(age*(2.1+spectralCentroid*1.8)+touchPhase);
-                    float ring=exp(-abs(radius-ringRadius)*42.0)*fade;
-                    float localInfluence=exp(-dot(delta,delta)*12.5)*fade;
-                    vec3 eventColor=palette(age*0.09+s.w*0.17+touchPhase,float(species)+eventKind+touchVariant*2.0+1.0,float(touchFamily)+2.0);
-                    float dedicatedTouch=moodTouchPattern(delta,age,moodId,touchPhase);
-                    vec3 dedicatedTouchColor=mix(moodPrimary(touchPhase+age*0.12),moodAccent(touchPhase),0.12);
-                    touchTint+=dedicatedTouchColor*dedicatedTouch*(0.62+0.10*lrBass);
-                    float petal=abs(sin(atan(delta.y,delta.x)*(4.0+eventKind*2.0)+age*1.4+touchPhase));
-                    float miniFractal=exp(-abs(petal-radius*5.0)*13.0)*localInfluence;
-                    float trueMini=0.0;
-                    // Let the inexpensive ripple/filament answer immediately. Defer the
-                    // heavier local mini-fractal sampling for the first 180 ms of a touch
-                    // so the first interaction does not stack every effect on one frame.
-                    if(localInfluence>0.012 && age>0.18){
-                        float touchScale=mix(3.1,6.2,worldHash(touchVariant*31.7+float(i)*0.17))*
-                            (1.0+lrBass*0.16+mids*0.10+spectralFlux*0.12);
-                        float musicTwist=(mids*0.30+highs*0.20+spectralCentroid*0.16);
-                        vec2 miniCoord=rot2(delta*touchScale,
-                            (touchVariant-0.5)*2.4+mids*0.32+spectralFlux*0.22)+
-                            vec2(0.12*sin(age+touchPhase)+mids*0.065+spectralFlux*0.035,
-                                 0.10*cos(age*0.7-touchPhase)+lrBass*0.055+highs*0.035);
-                        miniCoord+=vec2(sin(miniCoord.y*3.1+touchPhase),
-                            cos(miniCoord.x*2.7-touchPhase))*musicTwist*0.075;
-                        vec2 mini=miniFractalField(miniCoord,touchFamily,touchPhase+age*0.22);
-                        trueMini=(1.0-smoothstep(0.16,0.82,mini.x))*exp(-mini.y*13.0)*localInfluence;
-                        int touchType=int(floor(fract(s.w)*100.0))-1;
-                        if(touchType<0) touchType=int(floor(touchVariant*10.0));
-                        vec2 dedicatedMini=touchFractalField(miniCoord*0.88,touchType,touchPhase+age*0.22);
-                        float dedicatedGlow=(1.0-smoothstep(0.12,0.82,dedicatedMini.x))*
-                            exp(-dedicatedMini.y*12.0)*localInfluence;
-                        trueMini=max(trueMini,dedicatedGlow*1.18);
-                        trueMini*=smoothstep(0.18,0.48,age);
-                    }
-                    float touchMusicGain=0.72+lrBass*0.30+mids*0.24+highs*0.20+
+                    float touchScale=mix(3.1,6.2,worldHash(touchVariant*31.7))*
+                        (1.0+lrBass*0.16+mids*0.10+spectralFlux*0.12);
+                    vec2 miniCoord=rot2(delta*touchScale,
+                        (touchVariant-0.5)*2.4+mids*0.32+spectralFlux*0.22)+
+                        vec2(0.12*sin(age+touchPhase)+mids*0.065+spectralFlux*0.035,
+                             0.10*cos(age*0.7-touchPhase)+lrBass*0.055+highs*0.035);
+                    float musicTwist=(mids*0.30+highs*0.20+spectralCentroid*0.16);
+                    miniCoord+=vec2(sin(miniCoord.y*3.1+touchPhase),
+                        cos(miniCoord.x*2.7-touchPhase))*musicTwist*0.075;
+                    int touchType=int(floor(fract(s.w)*100.0))-1;
+                    if(touchType<0) touchType=int(floor(touchVariant*10.0));
+                    vec2 dedicatedMini=touchFractalField(miniCoord*0.88,touchType,touchPhase+age*0.22);
+                    float fractalShape=(1.0-smoothstep(0.12,0.82,dedicatedMini.x))*
+                        exp(-dedicatedMini.y*12.0)*localInfluence;
+                    float touchMusicGain=0.82+lrBass*0.30+mids*0.24+highs*0.20+
                         spectralFlux*0.26+spectralBeat*0.12;
-                    touchTint+=eventColor*(ring*0.34+miniFractal*0.24+trueMini*0.82+localInfluence*0.07)*touchMusicGain;
-                    if(eventKind<1.0) touchTint+=eventColor*localInfluence*0.13;
-                    else if(eventKind<2.0) touchTint+=eventColor*ring*0.20;
-                    else if(eventKind<3.0) touchTint+=eventColor*(miniFractal*0.28+trueMini*0.76);
-                    else if(eventKind<4.0) touchTint+=eventColor*exp(-abs(radius-(0.08+0.04*sin(age*1.8)))*32.0)*fade*0.24;
-
-                    // Tesla-coil touch: a fast branching bolt shoots away from the finger.
-                    // Five short segments keep the effect vivid without a costly raymarch.
-                    if(eventKind>3.5 && eventKind<4.5 && age<1.65 && radius<1.30){
-                        float travel=smoothstep(0.015,0.48,age);
-                        float boltAngle=touchVariant*6.28318+touchPhase*0.23;
-                        vec2 boltDir=vec2(cos(boltAngle),sin(boltAngle));
-                        vec2 boltSide=vec2(-boltDir.y,boltDir.x);
-                        vec2 boltEnd=boltDir*(0.10+0.78*travel);
-                        float boltDist=2.0;
-                        vec2 previous=vec2(0.0);
-                        for(int k=1;k<=6;k++){
-                            float q=float(k)/6.0;
-                            float jitter=(worldHash(touchVariant*91.7+float(k)*13.1)-0.5)*0.25;
-                            vec2 nextPoint=boltDir*(q*length(boltEnd))+boltSide*jitter*sin(3.14159*q);
-                            boltDist=min(boltDist,segmentDistance(delta,previous,nextPoint));
-                            previous=nextPoint;
-                        }
-                        float bolt=exp(-boltDist*175.0)*travel*(1.0-smoothstep(0.80,1.65,age));
-                        vec2 branchStart=boltDir*length(boltEnd)*0.48+boltSide*0.025;
-                        vec2 branchEnd=branchStart+rot2(boltDir,0.92)*length(boltEnd)*0.31;
-                        float branch=exp(-segmentDistance(delta,branchStart,branchEnd)*125.0)*travel*(1.0-smoothstep(0.64,1.38,age));
-                        vec2 branch2Start=boltDir*length(boltEnd)*0.70-boltSide*0.018;
-                        vec2 branch2End=branch2Start+rot2(boltDir,-0.78)*length(boltEnd)*0.24;
-                        float branch2=exp(-segmentDistance(delta,branch2Start,branch2End)*118.0)*travel*(1.0-smoothstep(0.56,1.32,age));
-                        vec3 electricColor=mix(vec3(0.24,0.72,1.0),vec3(0.82,0.94,1.0),touchVariant);
-                        // Slightly restrained peak output; preserve the historical bolt shape and color.
-                        touchTint+=electricColor*(bolt*1.785+branch*0.8075+branch2*0.612);
-                        touchTint+=vec3(0.82,0.94,1.0)*(bolt*0.765+branch*0.2125+branch2*0.17);
-                        touchTint+=electricColor*exp(-boltDist*16.0)*bolt*0.17;
-                    }
-
-                    // Cosmic dust: a soft spiral cloud of individually twinkling grains.
-                    // The hash is stable for each touch, so particles drift rather than flicker.
-                    if(eventKind>4.5 && radius<1.45 && age<6.2){
-                        float dustLife=(1.0-smoothstep(4.2,6.2,age));
-                        float dustAngle=atan(delta.y,delta.x)-age*0.22+touchPhase;
-                        float spiralRadius=0.16+age*0.035+0.11*sin(dustAngle*2.0+touchVariant*6.28318);
-                        vec2 dustUv=delta*vec2(74.0,92.0)+vec2(touchVariant*37.0,touchPhase*11.0);
-                        vec2 dustCell=floor(dustUv);
-                        float grainHash=hash21(dustCell+vec2(touchVariant*17.0,touchPhase));
-                        vec2 grain=fract(dustUv)-0.5;
-                        float grainShape=1.0-smoothstep(0.07,0.27,length(grain));
-                        float cloud=exp(-abs(radius-spiralRadius)*5.5)*exp(-radius*0.48);
-                        float grains=step(0.68,grainHash)*grainShape*cloud*dustLife;
-                        vec3 dustColor=mix(vec3(0.42,0.30,0.92),vec3(0.28,0.82,1.0),grainHash);
-                        touchTint+=dustColor*(grains*0.92+cloud*dustLife*0.028);
-                    }
+                    vec3 fractalColor=palette(age*0.09+touchPhase,float(touchType)+1.0,float(touchType)+2.0);
+                    float halo=exp(-length(delta)*5.2)*fractalShape*0.12;
+                    touchTint+=fractalColor*(fractalShape+halo)*touchMusicGain;
                 }
 
-                // The single touch-created fractal remains screen-anchored to the exact
-                // finger-down coordinates, responds geometrically to music, and respects the
+                // The single touch-created fractal is anchored to the release point,
+                // responds geometrically to music, and respects the
                 // scene fade envelope so they cannot appear during the clean gap.
                 col+=touchTint*sceneVisibility;
 
