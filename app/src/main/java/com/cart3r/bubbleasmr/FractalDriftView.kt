@@ -1538,7 +1538,168 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
             }
 
 """
-        private const val FRAGMENT_PART_B = """            void main(){
+        private const val FRAGMENT_PART_B = """            // LUMINOUS MATHEMATICAL ATLAS V1
+            // Twelve bounded 2D mathematical-art generators. All loops have compile-time
+            // bounds; no raymarching, dynamic allocation, texture feedback or extra pass.
+            float mathLine(vec2 p, vec2 a, vec2 b, float width){
+                vec2 ab=b-a; float h=clamp(dot(p-a,ab)/max(dot(ab,ab),0.00001),0.0,1.0);
+                return exp(-length(p-(a+h*ab))/max(width,0.0001));
+            }
+            float mathHash(vec2 p){ return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453); }
+            float hyperbolicAtlas(vec2 p,float phase,float variant){
+                float r=length(p); float a=atan(p.y,p.x);
+                float disk=1.0-smoothstep(0.94,1.02,r);
+                float safeR=min(r,0.985);
+                float xh=safeR*0.94; float mapped=log((1.0+xh)/max(1.0-xh,0.0001));
+                float sides=5.0+floor(variant*5.0);
+                float sector=6.2831853/sides;
+                float folded=abs(mod(a+sector*0.5,sector)-sector*0.5);
+                float radial=abs(fract(mapped*(1.15+variant*0.65)+folded*0.42+phase*0.025)-0.5);
+                float angular=abs(sin(folded*(sides*1.5)+mapped*0.62));
+                return (exp(-radial*48.0)*0.72+exp(-angular*34.0)*0.28)*disk;
+            }
+            float aperiodicAtlas(vec2 p,float phase,float variant){
+                float field=0.0;
+                for(int i=0;i<5;i++){
+                    float a=phase*0.025+float(i)*1.2566371+variant*0.17;
+                    vec2 n=vec2(cos(a),sin(a));
+                    float f=dot(p,n)*(2.7+variant*1.2)+0.17*sin(dot(p,vec2(-n.y,n.x))*1.7);
+                    field+=exp(-abs(sin(f*3.1415926))*25.0)*0.2;
+                }
+                return field;
+            }
+            float moduloAtlas(vec2 p,float phase,float variant){
+                float result=0.0; float angle=atan(p.y,p.x); float radius=length(p);
+                float multiplier=2.0+floor(variant*8.0);
+                for(int i=0;i<24;i++){
+                    float u=float(i)/24.0;
+                    float v=fract(u*multiplier+0.013*sin(phase+u*6.28318));
+                    vec2 a=vec2(cos(u*6.28318),sin(u*6.28318))*0.78;
+                    vec2 b=vec2(cos(v*6.28318),sin(v*6.28318))*0.78;
+                    result=max(result,mathLine(p,a,b,0.0045+variant*0.001));
+                }
+                float rim=exp(-abs(radius-0.79)*42.0);
+                return max(result,rim*0.35)*(0.82+0.18*cos(angle*3.0+phase));
+            }
+            float attractorAtlas(vec2 p,float phase,float variant){
+                vec2 z=p*0.72+vec2(0.13*sin(phase*0.07),0.11*cos(phase*0.05));
+                float trap=1.0;
+                for(int i=0;i<6;i++){
+                    float fi=float(i);
+                    z=vec2(sin((1.25+variant*0.42)*z.y+phase*0.012+fi*0.11),
+                           sin((1.35+variant*0.37)*z.x-phase*0.010-fi*0.09));
+                    trap=min(trap,abs(length(z)-0.46-0.12*sin(atan(z.y,z.x)*5.0+phase*0.02)));
+                }
+                return exp(-trap*(34.0+variant*9.0));
+            }
+            float apollonianAtlas(vec2 p,float phase,float variant){
+                float d=1.0;
+                vec2 z=p*(1.1+variant*0.24);
+                for(int i=0;i<6;i++){
+                    float fi=float(i);
+                    float a=fi*2.3999632+phase*0.008;
+                    vec2 c=0.46*vec2(cos(a),sin(a));
+                    float rr=0.42/(1.0+fi*0.36);
+                    float circle=abs(length(z-c)-rr);
+                    d=min(d,circle);
+                    z=abs(z)-vec2(0.31+0.025*mod(fi,3.0));
+                    z=rot2(z,0.31+fi*0.07);
+                }
+                return exp(-d*92.0);
+            }
+            float growthAtlas(vec2 p,float phase,float variant){
+                // Analytic reaction-diffusion/Turing-like labyrinth and branching growth.
+                float r=length(p); float a=atan(p.y,p.x);
+                float feed=sin(p.x*(5.0+variant*2.0)+sin(p.y*2.1+phase*0.025)*1.7);
+                float react=cos(p.y*(5.4+variant*1.8)-sin(p.x*1.8-phase*0.021)*1.5);
+                float maze=abs(feed*react);
+                float spots=abs(sin((r*8.0+sin(a*5.0+phase*0.018)*1.7)*(1.0+variant*0.18)));
+                float branch=abs(sin(a*(5.0+floor(variant*7.0))+log(r+0.12)*4.0+phase*0.018));
+                return max(exp(-abs(maze-0.24)*19.0),max(exp(-abs(spots-0.38)*24.0),exp(-branch*24.0)*0.42));
+            }
+            float lsystemAtlas(vec2 p,float phase,float variant){
+                float best=0.0;
+                for(int i=0;i<7;i++){
+                    float fi=float(i); float y=-0.72+fi*0.22;
+                    float sway=sin(phase*0.018+fi*0.8)*0.12;
+                    vec2 a=vec2(sway,y); vec2 b=vec2(sway+(0.18+variant*0.10)*sin(fi*1.7),y+0.24);
+                    best=max(best,mathLine(p,a,b,0.009-fi*0.0007));
+                    vec2 mid=(a+b)*0.5;
+                    best=max(best,mathLine(p,mid,mid+vec2(-0.14,0.13),0.006));
+                    best=max(best,mathLine(p,mid,mid+vec2(0.14,0.13),0.006));
+                }
+                return best;
+            }
+            float phyllotaxisAtlas(vec2 p,float phase,float variant){
+                float best=0.0;
+                for(int i=0;i<24;i++){
+                    float fi=float(i);
+                    float a=fi*2.3999632+phase*0.012;
+                    float r=0.045*sqrt(fi)*(0.88+variant*0.18);
+                    vec2 c=r*vec2(cos(a),sin(a));
+                    float dotGlow=exp(-dot(p-c,p-c)*(650.0-fi*5.0));
+                    best=max(best,dotGlow);
+                }
+                return best;
+            }
+            float guillocheAtlas(vec2 p,float phase,float variant){
+                float a=atan(p.y,p.x), r=length(p);
+                float f=sin(a*(9.0+floor(variant*9.0))+sin(a*3.0+phase*0.02)*2.0);
+                float g=sin(r*(19.0+variant*13.0)+cos(a*7.0-phase*0.018)*2.4);
+                return max(exp(-abs(f)*19.0),exp(-abs(g)*24.0))*exp(-r*0.16);
+            }
+            float mobiusAtlas(vec2 p,float phase,float variant){
+                float a=atan(p.y,p.x); float r=length(p);
+                float twist=a*0.5+phase*0.018;
+                float ribbon=abs(sin((r-0.34*sin(twist*2.0+variant))*22.0+twist*4.0));
+                float crossFold=abs(sin(a*6.0+twist+r*8.0));
+                return max(exp(-ribbon*22.0),exp(-crossFold*25.0)*0.65);
+            }
+            float cellularAtlas(vec2 p,float phase,float variant){
+                vec2 q=p*(5.0+variant*2.0); vec2 cell=floor(q); vec2 f=fract(q)-0.5;
+                float nearest=2.0, second=2.0;
+                for(int y=-1;y<=1;y++) for(int x=-1;x<=1;x++){
+                    vec2 g=vec2(float(x),float(y)); vec2 id=cell+g;
+                    vec2 jitter=vec2(mathHash(id+vec2(1.7,3.1)),mathHash(id+vec2(7.2,2.4)))-0.5;
+                    vec2 d=g+jitter*0.72-f;
+                    float v=length(d);
+                    if(v<nearest){second=nearest;nearest=v;} else if(v<second){second=v;}
+                }
+                return exp(-abs(second-nearest-0.12)*34.0);
+            }
+            float interferenceAtlas(vec2 p,float phase,float variant){
+                float a=sin(dot(p,vec2(8.0,5.1))+phase*0.018);
+                float b=sin(dot(p,vec2(-3.7,9.4))+phase*0.015+variant);
+                float c=sin(dot(p,vec2(7.1,-8.2))-phase*0.012);
+                return max(exp(-abs(a-b)*23.0),exp(-abs(b-c)*26.0)*0.65);
+            }
+            vec3 mathematicalAtlas(vec2 p,float t,float seed,float bass,float mids,float highs){
+                float cycle=floor(t/25.0);
+                float h=worldHash(seed+cycle*17.173+3.71);
+                int mode=int(mod(cycle*5.0+floor(worldHash(seed+71.3)*12.0),12.0));
+                float variant=worldHash(seed+cycle*29.71+9.2);
+                float phase=t+seed*97.0;
+                vec2 q=rot2(p,0.10*sin(t*0.035+seed*6.28)+mids*0.045);
+                q*=1.0+0.035*sin(t*0.21+length(q)*2.0)+bass*0.035;
+                float v=0.0;
+                if(mode==0) v=hyperbolicAtlas(q,phase,variant);
+                else if(mode==1) v=aperiodicAtlas(q,phase,variant);
+                else if(mode==2) v=moduloAtlas(q,phase,variant);
+                else if(mode==3) v=attractorAtlas(q,phase,variant);
+                else if(mode==4) v=apollonianAtlas(q,phase,variant);
+                else if(mode==5) v=growthAtlas(q,phase,variant);
+                else if(mode==6) v=lsystemAtlas(q,phase,variant);
+                else if(mode==7) v=phyllotaxisAtlas(q,phase,variant);
+                else if(mode==8) v=guillocheAtlas(q,phase,variant);
+                else if(mode==9) v=mobiusAtlas(q,phase,variant);
+                else if(mode==10) v=cellularAtlas(q,phase,variant);
+                else v=interferenceAtlas(q,phase,variant);
+                float shimmer=0.82+0.18*sin(t*0.7+phase*0.03+v*8.0)+highs*0.22;
+                vec3 c1=palette(v*2.8+phase*0.018,mode+1.0,variant*7.0);
+                vec3 c2=moodAccent(v*3.2+phase*0.027+variant);
+                return (c1*0.72+c2*0.28)*clamp(v*shimmer,0.0,1.25);
+            }
+            void main(){
                 float t=uTime;
                 float journeyTime=mod(t,75.0);
                 float fractalWeight=max(1.0-smoothstep(21.0,25.0,journeyTime),
@@ -2098,6 +2259,15 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
                 float cornerWhiteExcess=max(cornerMin-0.10,0.0);
                 float cornerNeutralCut=cornerOrbMask*cornerWhiteGate*0.52;
                 col=max(col-vec3(cornerWhiteExcess*cornerNeutralCut),vec3(0.0));
+
+                // Mathematical Atlas: a new continuously changing content layer across
+                // the existing journey (not a new menu/realm). Twelve distinct systems
+                // rotate on the 25-second cadence with seeded parameter variation.
+                // Growth includes Turing-like morphologies, branching L-systems and phyllotaxis.
+                float atlasMix=0.30+0.10*highs+0.06*mids;
+                vec3 atlasColor=mathematicalAtlas(plane*0.62,t,uWorldSeed,lrBass,mids,highs);
+                float atlasGate=smoothstep(0.012,0.095,max(atlasColor.r,max(atlasColor.g,atlasColor.b)));
+                col=mix(col,col+atlasColor*(0.46+0.16*lrBass),atlasMix*atlasGate);
 
                 col=max(col,vec3(0.0));
                 col=col/(vec3(1.0)+col);
