@@ -945,7 +945,12 @@ class AsmrAudioEngine(context: Context) : SleepAudioParticipant {
     /** Detects whether the current output route is mono and disables binaural beats if so. */
     private fun detectMonoOutput() {
         monoOutput = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) {
-            audioManager.isMono
+            try {
+                val method = AudioManager::class.java.getMethod("isMono")
+                method.invoke(audioManager) as Boolean
+            } catch (_: Exception) {
+                false
+            }
         } else {
             // Pre-API 28: mono audio accessibility was not available; assume stereo output.
             false
