@@ -23,6 +23,9 @@ import com.cart3r.bubbleasmr.audio.StillwaterPlaybackService
 /** Eighteen-layer procedural sound playground with independent gates and stereo binaural output. */
 class AsmrAudioEngine(context: Context) : SleepAudioParticipant {
     private val appContext = context.applicationContext
+    private val audioManager = appContext.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+    /** True when the current output route is mono (e.g. accessibility mono-audio, single-speaker). Binaural beats are disabled on mono routes. */
+    @Volatile private var monoOutput = false
     // All internal OGG MediaPlayers share this private session.
     // One Visualizer can therefore analyze simultaneous ambience layers and
     // gapless standby-player handoffs without one effect per player.
@@ -392,6 +395,7 @@ class AsmrAudioEngine(context: Context) : SleepAudioParticipant {
 
     override fun start() {
         if (running) return
+        detectMonoOutput()
         StillwaterPlaybackService.instance?.sleepTimerGroup?.register("healing-frequencies", this)
         StillwaterPlaybackService.instance?.sleepTimerGroup?.register("binaural-beats", this)
         if (track != null) {
@@ -930,18 +934,33 @@ class AsmrAudioEngine(context: Context) : SleepAudioParticipant {
         )
     }
 
-    /** Returns the latest binaural settings snapshot for UI queries. */
-    fun getBinauralSettings(): BinauralBeatSynthesizer.Settings = binauralSynthesizerCommandSnapshot()
+    /** Returns the latest binaural settings from the synthesizer. Accurate across service lifecycle changes. */
+    fun getBinauralSettings(): BinauralBeatSynthesizer.Settings = binauralSynthesizer.currentSettings()
 
-    private fun binauralSynthesizerCommandSnapshot(): BinauralBeatSynthesizer.Settings = BinauralBeatSynthesizer.Settings(
-        enabled = false, // default; actual state is inside the synthesizer
-        carrierHz = 400.0,
-        beatHz = 6.0,
-        amplitude = binauralAmplitude,
-        fadeSeconds = 2.0,
-        transitionSeconds = 1.0
-    )
+    private fun binauralSynthesizerCommandSnapshot(): BinauralBeatSynthesizer.Settings = binauralSynthesizer.currentSettings()
 
     /** SleepAudioParticipant: true if engine is currently producing sound. */
     override fun isActive(): Boolean = running && track != null
+
+    /** Detects whether the current output route is mono and disables binaural beats if so. */
+    private fun detectMonoOutput() {
+        monoOutput = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) {
+            audioManager.isMono
+        } else {
+            // Pre-API 28: mono audio accessibility was not available; assume stereo output.
+            false
+        }
+        if (monoOutput) {
+            // Fade out binaural on mono routes — left/right separation is impossible.
+            binauralGroupGain = 0f
+        }
+    }
+
+    /** True when binaural beats can preserve left/right separation on the current output route. */
+    fun isBinauralAvailable(): Boolean = !monoOutput
+
+    /** Update mono output detection when audio focus changes or routes change. Call from UI thread. */
+    fun refreshMonoOutput() {
+        detectMonoOutput()
+    }
 }

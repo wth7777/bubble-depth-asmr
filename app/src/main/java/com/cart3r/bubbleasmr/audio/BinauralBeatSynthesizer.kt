@@ -92,6 +92,9 @@ class BinauralBeatSynthesizer(
         )
     }
 
+    /** Returns the last settings submitted via setSettings(). Safe to call from any thread. */
+    fun currentSettings(): Settings = command.get().settings
+
     /**
      * Adds stereo sine signals to the caller's interleaved Float buffer.
      *
