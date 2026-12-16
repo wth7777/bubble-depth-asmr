@@ -21,7 +21,6 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.shrinkVertically
 import com.cart3r.bubbleasmr.LuminousRealmControlPanel
-import com.cart3r.bubbleasmr.ui.SleepModePanel
 import com.cart3r.bubbleasmr.audio.SleepAudioParticipant
 import com.cart3r.bubbleasmr.audio.SleepTimerController
 import com.cart3r.bubbleasmr.audio.StillwaterAudioSession
@@ -95,18 +94,17 @@ class MainActivity : ComponentActivity() {
     private var activeFractalDriftView: FractalDriftView? = null
     private var sleepService: StillwaterPlaybackService? = null
     private var serviceBound = false
-    private var showSleepMode by mutableStateOf(false)
     private val serviceConnection = object : android.content.ServiceConnection {
         override fun onServiceConnected(name: android.content.ComponentName, binder: android.os.IBinder) {
             val serviceBinder = binder as StillwaterPlaybackService.LocalBinder
             val svc = serviceBinder.getService()
             sleepService = svc
             serviceBound = true
-            // Register ASMR engine with stable ID via the service
-            svc.registerParticipant("asmr-main", audio)
+            // Register healing frequencies with the Sleep Timer audio group
+            svc.sleepTimerGroup.register("healing-frequencies", audio)
         }
         override fun onServiceDisconnected(name: android.content.ComponentName) {
-            sleepService?.unregisterParticipant("asmr-main", audio)
+            sleepService?.sleepTimerGroup?.unregister("healing-frequencies")
             sleepService = null
             serviceBound = false
         }
@@ -321,12 +319,6 @@ private fun StillwaterApp(audio: AsmrAudioEngine, prefs: android.content.SharedP
     var playing by remember { mutableStateOf(false) }
     var showSettings by remember { mutableStateOf(false) }
     var hapticTestStatus by remember { mutableStateOf("Run a motor test to separate real vibration from speaker bass.") }
-    var showSleepMode by remember { mutableStateOf(false) }
-    var sleepIsPlaying by remember { mutableStateOf(false) }
-    var sleepIsPaused by remember { mutableStateOf(false) }
-    var sleepRemaining by remember { mutableStateOf<Long?>(null) }
-    var sleepDuration by remember { mutableStateOf(0) }
-    var sleepFade by remember { mutableStateOf(0) }
     val context = LocalContext.current
     var enabledSoundMask by remember { mutableStateOf(audio.enabledSoundMask) }
     var ambientVolume by remember { mutableStateOf(audio.ambientVolume) }
@@ -404,19 +396,24 @@ private fun StillwaterApp(audio: AsmrAudioEngine, prefs: android.content.SharedP
         audioSensitivity = prefs.getFloat("luminous_audio_sensitivity", 1.0f)
         mood = prefs.getInt("luminous_mood", 0).coerceIn(0, 5)
     }
+    // Sleep Timer state (published from the service)
+    var sleepTimerRunning by remember { mutableStateOf(false) }
+    var sleepTimerPaused by remember { mutableStateOf(false) }
+    var sleepTimerRemaining by remember { mutableStateOf<Long?>(null) }
+    var sleepTimerDuration by remember { mutableStateOf(0) }
+    var sleepTimerFade by remember { mutableStateOf(0) }
     LaunchedEffect(sleepService) {
         val svc = sleepService
         if (svc != null) {
-            sleepIsPlaying = svc.isPlaying()
-            sleepIsPaused = svc.isPaused()
-            sleepRemaining = svc.remainingMillis()
-            sleepDuration = svc.selectedDurationMinutes()
-            sleepFade = svc.selectedFadeSeconds()
+            sleepTimerRunning = svc.getTimerState() == SleepTimerController.State.RUNNING
+            sleepTimerPaused = svc.isPaused()
+            sleepTimerRemaining = svc.remainingMillis()
+            sleepTimerDuration = svc.selectedDurationMinutes()
+            sleepTimerFade = svc.selectedFadeSeconds()
         }
     }
-    BackHandler(enabled = playing || showSettings || expandedDrift != null || expandedSound || showSleepMode) {
-        if (showSleepMode) showSleepMode = false
-        else if (playing) playing = false
+    BackHandler(enabled = playing || showSettings || expandedDrift != null || expandedSound) {
+        if (playing) playing = false
         else if (showSettings) showSettings = false
         else if (expandedDrift != null) expandedDrift = null
         else if (expandedSound) expandedSound = false
@@ -427,30 +424,7 @@ private fun StillwaterApp(audio: AsmrAudioEngine, prefs: android.content.SharedP
         onPrimary = Night, onBackground = Pearl, onSurface = Pearl
     )) {
         Box(Modifier.fillMaxSize().background(Night)) {
-            if (showSleepMode) {
-                SleepModePanel(
-                    visible = showSleepMode,
-                    isPlaying = sleepIsPlaying,
-                    isPaused = sleepIsPaused,
-                    remainingMillis = sleepRemaining,
-                    selectedDurationMinutes = sleepDuration,
-                    selectedFadeSeconds = sleepFade,
-                    onDismiss = { showSleepMode = false },
-                    onStart = { durationMinutes, fadeSeconds ->
-                        sleepService?.startPlayback(durationMinutes, fadeSeconds)
-                    },
-                    onPause = {
-                        sleepService?.pausePlayback()
-                    },
-                    onResume = {
-                        sleepService?.resumeTimer()
-                    },
-                    onStop = {
-                        sleepService?.stopPlayback()
-                        showSleepMode = false
-                    }
-                )
-            } else if (playing && selectedDrift == "crystal") {
+            if (playing && selectedDrift == "crystal") {
                 AndroidView(
                     modifier = Modifier.fillMaxSize(),
                     factory = { context -> CrystalSingingBowlView(context) }
@@ -590,12 +564,6 @@ private fun StillwaterApp(audio: AsmrAudioEngine, prefs: android.content.SharedP
                                 selectedDrift = "crystal"
                                 prefs.edit().putString("selected_drift", "crystal").apply()
                                 expandedDrift = if (expandedDrift == "crystal") null else "crystal"
-                            }
-                        }
-                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            DriftModeChoice("SLEEP MODE", expandedDrift == "sleep", Gold, Modifier.fillMaxWidth()) {
-                                audio.playUiClick()
-                                showSleepMode = true
                             }
                         }
                     }
@@ -980,6 +948,67 @@ private fun StillwaterApp(audio: AsmrAudioEngine, prefs: android.content.SharedP
                             }
                         }
                     }
+                    GlassPanel {
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            val sleepGold = Color(0xFFD9BD83)
+                            val sleepMist = Color(0xFFB9D0D4)
+                            Text("SLEEP TIMER", color = sleepGold, fontSize = 11.sp, letterSpacing = 2.sp, fontWeight = FontWeight.SemiBold)
+                            Text("Controls healing frequencies and Sound Settings ambience only. Other drift audio is unaffected.", color = sleepMist.copy(alpha = .78f), fontSize = 10.sp)
+
+                            if (sleepTimerRunning || sleepTimerPaused) {
+                                Text("TIMER STATUS", color = sleepGold, style = MaterialTheme.typography.labelMedium)
+                                Text(if (sleepTimerPaused) "Paused" else "Running", color = sleepMist, style = MaterialTheme.typography.bodyMedium)
+                                if (sleepTimerRemaining != null) {
+                                    Text(formatSleepRemaining(sleepTimerRemaining!!), color = Color.White, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Light)
+                                }
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    if (sleepTimerPaused) {
+                                        Button(onClick = { sleepService?.resumeTimer() }, modifier = Modifier.weight(1f)) { Text("Resume") }
+                                    } else {
+                                        Button(onClick = { sleepService?.pauseTimer() }, modifier = Modifier.weight(1f)) { Text("Pause") }
+                                    }
+                                    Button(onClick = { sleepService?.addFifteenMinutes() }, modifier = Modifier.weight(1f)) { Text("+15 min") }
+                                    Button(onClick = { sleepService?.stopTimer() }, modifier = Modifier.weight(1f), colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF593D43), contentColor = Color.White)) { Text("Stop") }
+                                }
+                            } else {
+                                Text("DURATION", color = sleepGold, style = MaterialTheme.typography.labelMedium)
+                                val presets = listOf(15, 30, 45, 60, 90, 120)
+                                var timerDuration by remember { mutableIntStateOf(60) }
+                                var timerFade by remember { mutableIntStateOf(60) }
+                                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    presets.chunked(3).forEach { line ->
+                                        Row(horizontalArrangement = Arrangement.spacedBy(7.dp), verticalAlignment = Alignment.CenterVertically) {
+                                            line.forEach { minutes ->
+                                                FilterChip(
+                                                    selected = timerDuration == minutes,
+                                                    onClick = { timerDuration = minutes },
+                                                    label = { Text("$minutes min") }
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                                Text("FADE", color = sleepGold, style = MaterialTheme.typography.labelMedium)
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    listOf(30, 60, 300).forEach { seconds ->
+                                        FilterChip(
+                                            selected = timerFade == seconds,
+                                            onClick = { timerFade = seconds },
+                                            label = { Text(when (seconds) { 30 -> "30 sec"; 60 -> "1 min"; else -> "5 min" }) }
+                                        )
+                                    }
+                                }
+                                Button(
+                                    onClick = {
+                                        sleepService?.startTimer(timerDuration.toLong(), timerFade.toLong() / 60)
+                                    },
+                                    modifier = Modifier.fillMaxWidth(),
+                                    colors = ButtonDefaults.buttonColors(containerColor = sleepGold, contentColor = Color(0xFF091522))
+                                ) { Text("Start Sleep Timer") }
+                            }
+                            TextButton(onClick = {}, modifier = Modifier.align(Alignment.End)) { Text("Close", color = sleepMist) }
+                        }
+                    }
                     }
                     if (expandedDrift != null) {
                     GlassPanel {
@@ -1173,4 +1202,12 @@ private fun VolumeControl(
             thumbColor=Pearl, activeTrackColor=Teal, inactiveTrackColor=Color(0x447C9BA7)
         ))
     }
+}
+
+private fun formatSleepRemaining(millis: Long): String {
+    val totalSeconds = (millis.coerceAtLeast(0L) + 999L) / 1000L
+    val hours = totalSeconds / 3600L
+    val minutes = (totalSeconds % 3600L) / 60L
+    val seconds = totalSeconds % 60L
+    return if (hours > 0) "%d:%02d:%02d".format(hours, minutes, seconds) else "%02d:%02d".format(minutes, seconds)
 }

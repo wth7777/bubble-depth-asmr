@@ -8,11 +8,9 @@ import android.util.Log
 import kotlin.math.PI
 import kotlin.math.sin
 import kotlin.random.Random
-import com.cart3r.bubbleasmr.audio.SleepAudioParticipant
-import com.cart3r.bubbleasmr.audio.StillwaterPlaybackService
 
 /** Lazily starts an audible granular sand bed only while the user is moving a finger. */
-internal class SandDriftAudioEngine : SleepAudioParticipant {
+internal class SandDriftAudioEngine {
     private val sampleRate = 24000
     private val blockFrames = 512
     @Volatile private var volume = 0.82f
@@ -23,6 +21,8 @@ internal class SandDriftAudioEngine : SleepAudioParticipant {
     @Volatile private var track: AudioTrack? = null
     @Volatile private var writer: Thread? = null
     private val lock = Any()
+    /** Master gain for the sand audio track (not controlled by Sleep Timer). */
+    @Volatile private var masterGain = 1.0f
 
     fun setVolume(value: Float) {
         volume = value.coerceIn(0f, 1f)
@@ -289,7 +289,7 @@ internal class SandDriftAudioEngine : SleepAudioParticipant {
         }
     }
 
-    override fun release() {
+    fun release() {
         synchronized(lock) {
             stopping = true
             targetIntensity = 0f
@@ -305,15 +305,13 @@ internal class SandDriftAudioEngine : SleepAudioParticipant {
         }
     }
 
-    override val participantName: String = "SandDriftAudioEngine"
-    @Volatile private var masterGain = 1.0f
+    val participantName: String = "SandDriftAudioEngine"
 
-    override fun start() {
-        StillwaterPlaybackService.instance?.registerParticipant("sand-main", this)
+    fun start() {
         startOrUpdate(0.5f)
     }
 
-    override fun pause() {
+    fun pause() {
         fadeOut()
         runCatching {
             track?.setVolume(0f)
@@ -321,9 +319,9 @@ internal class SandDriftAudioEngine : SleepAudioParticipant {
         }
     }
 
-    override fun setMasterGain(gain: Float) {
+    fun setMasterGain(gain: Float) {
         masterGain = gain.coerceIn(0f, 1f)
     }
 
-    override fun isActive(): Boolean = track != null && writer?.isAlive == true && targetIntensity > 0f
+    fun isActive(): Boolean = track != null && writer?.isAlive == true && targetIntensity > 0f
 }

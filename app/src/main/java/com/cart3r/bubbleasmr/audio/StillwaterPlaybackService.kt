@@ -10,34 +10,36 @@ import android.media.AudioManager
 import android.os.Binder
 import android.os.IBinder
 import android.os.PowerManager
-import android.os.SystemClock
 import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import com.cart3r.bubbleasmr.R
 import com.cart3r.bubbleasmr.MainActivity
-import com.cart3r.bubbleasmr.audio.SleepAudioParticipant
-import com.cart3r.bubbleasmr.audio.SleepParticipantRegistry
 import kotlin.math.cos
 
 /**
- * Foreground service that owns all Stillwater audio playback during Sleep Mode.
+ * Foreground service that owns the Sleep Timer countdown and the Sound Settings
+ * audio group envelope during sleep sessions.
  *
- * The service retains every active audio engine through the shared session,
- * so playback continues when the Activity is backgrounded, the screen is off,
- * or the user switches apps. It owns the audio focus, master gain fade, and
- * sleep timer, and exposes Play/Pause/Stop through a media session and
- * persistent notification.
+ * The service owns the timer deadline (SystemClock.elapsedRealtime-based), the
+ * SleepTimerAudioGroup master envelope gain, audio focus, and headphone
+ * disconnect handling. It does NOT control Bubble, Sand, Luminous gameplay,
+ * crystal bowls, or any non-Sound-Settings audio.
+ *
+ * The timer runs even when no eligible audio source is playing. When eligible
+ * sources are active, the group envelope gain is applied to them only.
  */
 class StillwaterPlaybackService : Service(), AudioManager.OnAudioFocusChangeListener {
 
     private val logTag = "StillwaterSleep"
 
-    private lateinit var audioSession: StillwaterAudioSessionImpl
     private lateinit var timerController: SleepTimerController
     private lateinit var audioManager: AudioManager
     private lateinit var powerManager: PowerManager
     private lateinit var wakeLock: PowerManager.WakeLock
+
+    /** Allow-listed Sound Settings audio group (healing + atmosphere only). */
+    val sleepTimerGroup = SleepTimerAudioGroup()
 
     private val notificationManager: NotificationManagerCompat by lazy {
         NotificationManagerCompat.from(this)
@@ -45,29 +47,22 @@ class StillwaterPlaybackService : Service(), AudioManager.OnAudioFocusChangeList
 
     private val binder = LocalBinder()
 
-    /** Local mirror of ID -> participant, so we can unregister by ID without re-entering the registry. */
-    private val participantsById = HashMap<String, SleepAudioParticipant>()
-
     private var isHeadphoneRoute = false
     private var audioFocusGranted = false
 
-    // Fade state: target gain, current gain, fade start time, fade duration ms
+    // Fade state for timer expiry fade-out
     @Volatile private var fadeTargetGain = 1.0f
     @Volatile private var fadeStartTime = 0L
     @Volatile private var fadeDurationMs = 0L
 
-    /** Static reference for audio engines to self-register. */
-    @Volatile var instance: StillwaterPlaybackService? = null
-        private set
-
-    /** Registry callback: receives registrations from SleepParticipantRegistry. */
-    private val registryCallback = { id: String, participant: SleepAudioParticipant? ->
-        if (participant != null) {
-            this@StillwaterPlaybackService.registerParticipant(id, participant)
-        } else {
-            this@StillwaterPlaybackService.unregisterParticipant(id)
-        }
-        Unit
+    /** Static reference for the service instance. */
+    companion object {
+        const val ACTION_STOP_SERVICE = "com.cart3r.bubbleasmr.ACTION_STOP_SLEEP_SERVICE"
+        const val ACTION_PLAYBACK_PLAY = "com.cart3r.bubbleasmr.ACTION_PLAYBACK_PLAY"
+        const val ACTION_PLAYBACK_STOP = "com.cart3r.bubbleasmr.ACTION_PLAYBACK_STOP"
+        const val NOTIFICATION_ID = 1001
+        @Volatile var instance: StillwaterPlaybackService? = null
+            private set
     }
 
     inner class LocalBinder : Binder() {
@@ -79,7 +74,6 @@ class StillwaterPlaybackService : Service(), AudioManager.OnAudioFocusChangeList
         instance = this
         audioManager = getSystemService(Context.AUDIO_SERVICE) as AudioManager
         powerManager = getSystemService(Context.POWER_SERVICE) as PowerManager
-        audioSession = StillwaterAudioSessionImpl(this)
         timerController = SleepTimerController()
         timerController.addListener { onTimerStateChanged() }
 
@@ -89,12 +83,6 @@ class StillwaterPlaybackService : Service(), AudioManager.OnAudioFocusChangeList
         )
 
         registerReceiver(noisyAudioReceiver, IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY))
-
-        // Bind to the process-wide participant registry and import any existing
-        // registrations (e.g. from audio engines created before this service started).
-        SleepParticipantRegistry.bind(registryCallback).forEach { (id, participant) ->
-            registerParticipant(id, participant)
-        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -116,96 +104,22 @@ class StillwaterPlaybackService : Service(), AudioManager.OnAudioFocusChangeList
     override fun onDestroy() {
         stopForeground(true)
         releaseWakeLock()
-        audioSession.releaseAll()
         unregisterReceiver(noisyAudioReceiver)
-        // Unbind from the participant registry; do not unregister participants here,
-        // because they are owned by their owners and may outlive this service.
-        SleepParticipantRegistry.unbind(registryCallback)
         super.onDestroy()
     }
 
     // ---- Public API ----
 
-    fun isPlaying(): Boolean = audioSession.isAnyActive()
+    fun isPlaying(): Boolean = sleepTimerGroup.size() > 0
 
     fun isPaused(): Boolean = timerController.isPaused()
     fun remainingMillis(): Long? = timerController.remainingMillis()
     fun selectedDurationMinutes(): Int = timerController.selectedDurationMinutes()
     fun selectedFadeSeconds(): Int = timerController.selectedFadeSeconds()
 
-    fun startPlayback(durationMinutes: Int = 0, fadeSeconds: Int = 0) {
-        if (audioSession.isAnyActive()) return
-        requestAudioFocus()
-        acquireWakeLock()
-        audioSession.setMasterGain(1.0f)
-        audioSession.startAll()
-        startForeground(NOTIFICATION_ID, buildNotification())
-        if (durationMinutes > 0) {
-            timerController.startTimer(durationMinutes.toLong(), fadeSeconds.toLong() / 60)
-        }
-    }
-
-    fun pausePlayback() {
-        audioSession.pauseAll()
-        releaseWakeLock()
-        stopForeground(false)
-    }
-
-    fun resumePlayback() {
-        if (!audioSession.isAnyActive()) return
-        requestAudioFocus()
-        acquireWakeLock()
-        audioSession.setMasterGain(1.0f)
-        audioSession.startAll()
-        startForeground(NOTIFICATION_ID, buildNotification())
-    }
-
-    fun stopPlayback() {
-        audioSession.pauseAll()
-        releaseAudioFocus()
-        releaseWakeLock()
-        stopForeground(true)
-        timerController.stopTimer()
-    }
-
-    fun setMasterGain(gain: Float) {
-        audioSession.setMasterGain(gain)
-    }
-
-    fun getMasterGain(): Float = audioSession.getMasterGain()
-
-    fun startTimer(durationMinutes: Long, fadeDurationMinutes: Long) {
-        timerController.startTimer(durationMinutes, fadeDurationMinutes)
-        fadeTargetGain = 1.0f
-        fadeStartTime = SystemClock.elapsedRealtime()
-        fadeDurationMs = fadeDurationMinutes * 60 * 1000
-        // Start fade loop on a background thread
-        fadeThread?.interrupt()
-        fadeThread = Thread(fadeLoop, "StillwaterSleepFade").apply { start() }
-    }
-
-    fun pauseTimer() {
-        timerController.pauseTimer()
-        audioSession.pauseAll()
-        stopForeground(false)
-        fadeThread?.interrupt()
-        fadeThread = null
-    }
-
-    fun resumeTimer() {
-        timerController.resumeTimer()
-        audioSession.startAll()
-        startForeground(NOTIFICATION_ID, buildNotification())
-        fadeThread?.interrupt()
-        fadeThread = Thread(fadeLoop, "StillwaterSleepFade").apply { start() }
-    }
-
-    fun stopTimer() {
-        timerController.stopTimer()
-        audioSession.pauseAll()
-        stopForeground(false)
-        fadeThread?.interrupt()
-        fadeThread = null
+    fun getGroupGain(): Float = sleepTimerGroup.getEnvelopeGain()
+    fun setGroupGain(gain: Float) {
+        sleepTimerGroup.setEnvelopeGain(gain)
     }
 
     fun getTimerState(): SleepTimerController.State = timerController.getState()
@@ -214,37 +128,59 @@ class StillwaterPlaybackService : Service(), AudioManager.OnAudioFocusChangeList
     fun getTimerDurationMinutes(): Long = timerController.getTimerDurationMinutes()
     fun getFadeDurationMinutes(): Long = timerController.getFadeDurationMinutes()
 
-    fun registerParticipant(participant: SleepAudioParticipant): Boolean {
-        return audioSession.register(participant)
+    /** Start the sleep timer countdown. Eligible audio (if any) inherits the current group gain. */
+    fun startTimer(durationMinutes: Long, fadeDurationMinutes: Long) {
+        timerController.startTimer(durationMinutes, fadeDurationMinutes)
+        sleepTimerGroup.setFading(true)
+        fadeTargetGain = 1.0f
+        fadeStartTime = System.currentTimeMillis()
+        fadeDurationMs = fadeDurationMinutes * 60 * 1000
+        requestAudioFocus()
+        acquireWakeLock()
+        startForeground(NOTIFICATION_ID, buildNotification())
     }
 
-    /** Keyed registration: idempotent by stable ID and object identity. */
-    fun registerParticipant(id: String, participant: SleepAudioParticipant): Boolean {
-        return audioSession.register(participant)
-            .also { registered ->
-                if (registered) {
-                    participantsById[id] = participant
-                    SleepParticipantRegistry.register(id, participant)
-                }
-            }
+    /** Pause the timer. Freezes remaining time and fade progression. */
+    fun pauseTimer() {
+        timerController.pauseTimer()
+        sleepTimerGroup.setFading(false)
+        releaseWakeLock()
+        stopForeground(false)
     }
 
-    /** Keyed unregistration by participant object. */
-    fun unregisterParticipant(id: String, participant: SleepAudioParticipant?) {
-        participantsById.remove(id)
-        if (participant != null) {
-            audioSession.unregister(participant)
+    /** Resume the timer. Restores remaining time and fade progression. */
+    fun resumeTimer() {
+        timerController.resumeTimer()
+        sleepTimerGroup.setFading(true)
+        requestAudioFocus()
+        acquireWakeLock()
+        startForeground(NOTIFICATION_ID, buildNotification())
+    }
+
+    /** Stop the timer and restore group gain to 1.0. */
+    fun stopTimer() {
+        timerController.stopTimer()
+        sleepTimerGroup.setFading(false)
+        sleepTimerGroup.setEnvelopeGain(1.0f)
+        releaseWakeLock()
+        releaseAudioFocus()
+        stopForeground(true)
+    }
+
+    /** Add 15 minutes to the running timer. */
+    fun addFifteenMinutes() {
+        if (timerController.getState() == SleepTimerController.State.IDLE) return
+        val current = timerController.remainingMillis()
+        if (current != null && current > 0L) {
+            val now = android.os.SystemClock.elapsedRealtime()
+            val newDeadline = now + current + (15L * 60 * 1000)
+            val remaining = (newDeadline - now) / (60 * 1000)
+            val fade = timerController.getFadeDurationMinutes()
+            timerController.stopTimer()
+            timerController.startTimer(remaining, fade)
+            sleepTimerGroup.setFading(true)
+            startForeground(NOTIFICATION_ID, buildNotification())
         }
-        SleepParticipantRegistry.unregister(id, participant)
-    }
-
-    /** Keyed unregistration by ID only. */
-    fun unregisterParticipant(id: String) {
-        val participant = participantsById.remove(id)
-        if (participant != null) {
-            audioSession.unregister(participant)
-        }
-        SleepParticipantRegistry.unregister(id)
     }
 
     // ---- Audio focus ----
@@ -266,17 +202,17 @@ class StillwaterPlaybackService : Service(), AudioManager.OnAudioFocusChangeList
     override fun onAudioFocusChange(focusChange: Int) {
         when (focusChange) {
             AudioManager.AUDIOFOCUS_LOSS, AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> {
-                pausePlayback()
+                pauseTimer()
             }
             // AUDIOFOCUS_LOSS_TRANSIENT_CAN_DOZE (API 28+) - treat as transient loss
             2 -> {
                 if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) {
-                    pausePlayback()
+                    pauseTimer()
                 }
             }
             AudioManager.AUDIOFOCUS_GAIN -> {
                 if (timerController.isRunning()) {
-                    audioSession.setMasterGain(1.0f)
+                    sleepTimerGroup.setEnvelopeGain(1.0f)
                 }
             }
         }
@@ -301,8 +237,8 @@ class StillwaterPlaybackService : Service(), AudioManager.OnAudioFocusChangeList
     private val noisyAudioReceiver = object : android.content.BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
             if (AudioManager.ACTION_AUDIO_BECOMING_NOISY == intent.action) {
-                Log.i(logTag, "Audio becoming noisy - pausing playback")
-                pausePlayback()
+                Log.i(logTag, "Audio becoming noisy - pausing timer")
+                pauseTimer()
             }
         }
     }
@@ -312,67 +248,34 @@ class StillwaterPlaybackService : Service(), AudioManager.OnAudioFocusChangeList
     private fun onTimerStateChanged() {
         if (timerController.getState() == SleepTimerController.State.FINISHED) {
             // Fade out over the configured fade duration, then stop
-            audioSession.setMasterGain(0.0f)
-            stopPlayback()
+            sleepTimerGroup.setEnvelopeGain(0.0f)
+            stopTimer()
             stopForeground(true)
         }
-    }
-
-    private var fadeThread: Thread? = null
-
-    private val fadeLoop = {
-        val startGain = 1.0f
-        val endGain = 0.0f
-        val startMs = SystemClock.elapsedRealtime()
-        val totalMs = fadeDurationMs
-        while (!Thread.currentThread().isInterrupted) {
-            val now = SystemClock.elapsedRealtime()
-            val elapsed = now - startMs
-            val progress = if (totalMs <= 0L) 1.0f else (elapsed.toFloat() / totalMs.toFloat()).coerceIn(0f, 1f)
-            // Cosine fade curve: smooth perceptual fade
-            val fadeFactor = 1f - cos(progress * kotlin.math.PI / 2f)
-            val currentGain = (startGain * (1f - fadeFactor) + endGain * fadeFactor).toFloat()
-            audioSession.setMasterGain(currentGain)
-            if (progress >= 1f) break
-            Thread.sleep(50)
-        }
-        // Ensure silence at end
-        audioSession.setMasterGain(0.0f)
-        stopPlayback()
-        stopForeground(true)
     }
 
     // ---- Notification ----
 
     private fun buildNotification(): Notification {
-        val channelId = "stillwater_sleep_mode"
+        val channelId = "stillwater_sleep_timer"
         createNotificationChannel(channelId)
 
-        val playIntent = Intent(this, MainActivity::class.java).apply {
-            action = ACTION_PLAYBACK_PLAY
-            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
-        }
         val stopIntent = Intent(this, MainActivity::class.java).apply {
             action = ACTION_PLAYBACK_STOP
             flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
         }
 
-        val playPending = PendingIntent.getActivity(
-            this, 0, playIntent,
-            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
-        )
         val stopPending = PendingIntent.getActivity(
             this, 1, stopIntent,
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
 
         return NotificationCompat.Builder(this, channelId)
-            .setSmallIcon(android.R.drawable.ic_media_play)
+            .setSmallIcon(android.R.drawable.ic_media_pause)
             .setContentTitle("Stillwater Bubble ASMR")
-            .setContentText("Sleep Mode active")
+            .setContentText("Sleep Timer active")
             .setOngoing(true)
-            .addAction(android.R.drawable.ic_media_pause, "Pause", playPending)
-            .addAction(android.R.drawable.ic_media_pause, "Stop", stopPending)
+            .addAction(android.R.drawable.ic_media_pause, "Stop Timer", stopPending)
             .setOnlyAlertOnce(true)
             .build()
     }
@@ -381,69 +284,11 @@ class StillwaterPlaybackService : Service(), AudioManager.OnAudioFocusChangeList
         if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
             val channel = android.app.NotificationChannel(
                 channelId,
-                "Stillwater Sleep Mode",
+                "Stillwater Sleep Timer",
                 android.app.NotificationManager.IMPORTANCE_LOW
             )
-            channel.description = "Sleep Mode playback controls"
+            channel.description = "Sleep Timer playback controls"
             notificationManager.createNotificationChannel(channel)
         }
     }
-
-    // ---- Actions ----
-
-    companion object {
-        const val ACTION_STOP_SERVICE = "com.cart3r.bubbleasmr.ACTION_STOP_SLEEP_SERVICE"
-        const val ACTION_PLAYBACK_PLAY = "com.cart3r.bubbleasmr.ACTION_PLAYBACK_PLAY"
-        const val ACTION_PLAYBACK_STOP = "com.cart3r.bubbleasmr.ACTION_PLAYBACK_STOP"
-        const val NOTIFICATION_ID = 1001
-        @Volatile var instance: StillwaterPlaybackService? = null
-            private set
-    }
-}
-
-/**
- * Concrete session implementation. Holds registered participants and
- * forwards session-level operations to them.
- */
-class StillwaterAudioSessionImpl(private val context: Context) : StillwaterAudioSession {
-
-    private val participants = mutableListOf<SleepAudioParticipant>()
-    @Volatile private var masterGain = 1.0f
-
-    override fun register(participant: SleepAudioParticipant): Boolean {
-        if (participant in participants) return false
-        participants.add(participant)
-        participant.setMasterGain(masterGain)
-        return true
-    }
-
-    override fun unregister(participant: SleepAudioParticipant) {
-        participants.remove(participant)
-    }
-
-    override fun startAll() {
-        participants.filter { !it.isActive() }.forEach { it.start() }
-    }
-
-    override fun pauseAll() {
-        participants.forEach { it.pause() }
-    }
-
-    override fun resumeAll() {
-        participants.filter { it.isActive() }.forEach { it.start() }
-    }
-
-    override fun releaseAll() {
-        participants.forEach { it.release() }
-        participants.clear()
-    }
-
-    override fun setMasterGain(gain: Float) {
-        masterGain = gain.coerceIn(0f, 1f)
-        participants.forEach { it.setMasterGain(masterGain) }
-    }
-
-    override fun isAnyActive(): Boolean = participants.any { it.isActive() }
-
-    override fun getMasterGain(): Float = masterGain
 }

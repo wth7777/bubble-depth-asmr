@@ -332,6 +332,8 @@ class AsmrAudioEngine(context: Context) : SleepAudioParticipant {
     private val sampleRate = 44_100
     override val participantName: String = "AsmrAudioEngine"
     @Volatile private var masterGain = 1.0f
+    /** Healing-frequency gain, controlled independently by the Sleep Timer audio group. */
+    @Volatile private var healingGain = 1.0f
     @Volatile private var running = false
     @Volatile private var holdCount = 0
     @Volatile var holdProgress = 0f
@@ -380,7 +382,7 @@ class AsmrAudioEngine(context: Context) : SleepAudioParticipant {
 
     override fun start() {
         if (running) return
-        StillwaterPlaybackService.instance?.registerParticipant("asmr-main", this)
+        StillwaterPlaybackService.instance?.sleepTimerGroup?.register("healing-frequencies", this)
         if (track != null) {
             // Resume existing track (pause recovery)
             running = true
@@ -518,7 +520,8 @@ class AsmrAudioEngine(context: Context) : SleepAudioParticipant {
 
                     val sample = (fundamental + overtone) * padGain[index] * wobble * breath *
                         healingGates[index] * master * currentHealingVolumes[index]
-                    left += sample; right += sample
+                    // Healing frequencies go to the separate healing submix only.
+                    // They are mixed with independent healingGain at the output boundary.
                     healingLeft += sample; healingRight += sample
                 }
 
@@ -782,8 +785,8 @@ class AsmrAudioEngine(context: Context) : SleepAudioParticipant {
                     left += clickNoise * clickEnv; right += clickNoise * clickEnv
                 }
 
-                buffer[i * 2] = (tanh(left) * masterGain).toFloat()
-                buffer[i * 2 + 1] = (tanh(right) * masterGain).toFloat()
+                buffer[i * 2] = (tanh(left) * masterGain + tanh(healingLeft) * healingGain).toFloat()
+                buffer[i * 2 + 1] = (tanh(right) * masterGain + tanh(healingRight) * healingGain).toFloat()
                 healingBuffer[i * 2] = tanh(healingLeft).toFloat()
                 healingBuffer[i * 2 + 1] = tanh(healingRight).toFloat()
                 clock += 1.0 / sampleRate
@@ -847,9 +850,15 @@ class AsmrAudioEngine(context: Context) : SleepAudioParticipant {
         thread = null
     }
 
-    /** SleepAudioParticipant: set master gain (0.0-1.0). */
+    /** SleepAudioParticipant: set master gain (0.0-1.0).
+     *
+     * In this engine, setMasterGain controls the healing-frequency submix gain
+     * (independently controlled by the Sleep Timer audio group), not the ASMR
+     * procedural submix. ASMR sounds are controlled by ambientVolume and
+     * per-channel volume sliders in Sound Settings.
+     */
     override fun setMasterGain(gain: Float) {
-        masterGain = gain.coerceIn(0f, 1f)
+        healingGain = gain.coerceIn(0f, 1f)
     }
 
     /** SleepAudioParticipant: true if engine is currently producing sound. */

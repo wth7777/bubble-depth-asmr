@@ -22,8 +22,6 @@ import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sin
 import kotlin.math.sqrt
-import com.cart3r.bubbleasmr.audio.SleepAudioParticipant
-import com.cart3r.bubbleasmr.audio.StillwaterPlaybackService
 
 /**
  * Crystal-only singing-bowl instrument. Presents one large quartz vessel at a time
@@ -510,18 +508,16 @@ class CrystalSingingBowlView(context: Context) : View(context) {
 }
 
 /** Independent float-PCM output; no changes to AsmrAudioEngine or other drift buses. */
-private class CrystalBowlInstrument : SleepAudioParticipant {
+private class CrystalBowlInstrument {
     private val sampleRate = 44_100
     private val dsp = CrystalBowlDsp(sampleRate)
     @Volatile private var running = false
     private var track: AudioTrack? = null
     private var worker: Thread? = null
-    override val participantName: String = "CrystalSingingBowlView"
     @Volatile private var masterGain = 1.0f
 
-    override fun start() {
+    fun start() {
         if (running) return
-        StillwaterPlaybackService.instance?.registerParticipant("crystal-bowls", this)
         val minBytes = AudioTrack.getMinBufferSize(sampleRate, AudioFormat.CHANNEL_OUT_STEREO, AudioFormat.ENCODING_PCM_FLOAT).coerceAtLeast(4096)
         val audio = AudioTrack.Builder()
             .setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build())
@@ -544,21 +540,21 @@ private class CrystalBowlInstrument : SleepAudioParticipant {
     fun setRim(index: Int, amount: Float) = dsp.setRim(index, amount)
     fun setMasterVolume(amount: Float) = dsp.setMasterVolume(amount)
 
-    override fun pause() {
+    fun pause() {
         running = false
         runCatching { track?.pause() }
         worker?.join(250)
         worker = null
     }
 
-    override fun setMasterGain(gain: Float) {
+    fun setMasterGain(gain: Float) {
         masterGain = gain.coerceIn(0f, 1f)
         dsp.setMasterVolume(masterGain)
     }
 
-    override fun isActive(): Boolean = running && track != null
+    fun isActive(): Boolean = running && track != null
 
-    override fun release() {
+    fun release() {
         close()
     }
 
