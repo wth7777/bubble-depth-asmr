@@ -7,6 +7,7 @@ import android.media.AudioTrack
 import android.media.AudioDeviceInfo
 import android.media.AudioRouting
 import android.os.Build
+import android.os.Process
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
@@ -426,7 +427,7 @@ class AsmrAudioEngine(context: Context) : SleepAudioParticipant {
         val audioTrack = AudioTrack.Builder()
             .setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build())
             .setAudioFormat(AudioFormat.Builder().setSampleRate(sampleRate).setEncoding(AudioFormat.ENCODING_PCM_FLOAT).setChannelMask(AudioFormat.CHANNEL_OUT_STEREO).build())
-            .setBufferSizeInBytes(minBytes * 2)
+            .setBufferSizeInBytes(minBytes * 4)
             .setTransferMode(AudioTrack.MODE_STREAM).build()
         track = audioTrack
         running = true
@@ -445,6 +446,12 @@ class AsmrAudioEngine(context: Context) : SleepAudioParticipant {
     }
 
     private fun renderLoop() {
+        // Java Thread.MAX_PRIORITY is not Android's real-time audio scheduling class.
+        // Apply the platform audio priority from inside the actual render thread.
+        runCatching { Process.setThreadPriority(Process.THREAD_PRIORITY_AUDIO) }
+            .onFailure { Log.w("StillwaterAudioTiming", "Could not set audio thread priority", it) }
+        Log.i("StillwaterAudioTiming", "Render thread started with Android audio priority")
+
         val frames = 512
         val buffer = FloatArray(frames * 2)
         val healingBuffer = FloatArray(frames * 2)
@@ -498,8 +505,15 @@ class AsmrAudioEngine(context: Context) : SleepAudioParticipant {
         // Reuse PCM conversion buffers; FractalAudioBus consumes each block synchronously.
         val healingPcm = ByteArray(healingBuffer.size * 2)
         val proceduralPcm = ByteArray(buffer.size * 2)
+        val blockBudgetNs = frames.toLong() * 1_000_000_000L / sampleRate
+        var diagnosticsWindowStartNs = System.nanoTime()
+        var maxRenderNs = 0L
+        var renderOverBudgetBlocks = 0
+        var previousUnderrunCount = runCatching { track?.underrunCount ?: 0 }.getOrDefault(0)
+        var shortWriteCount = 0
 
         while (running) {
+            val blockStartNs = System.nanoTime()
             // Render the binaural block exactly once per audio block. The old placement
             // inside the sample loop rendered 512 complete blocks for every 512-frame
             // block and repeatedly summed all 512 samples into each output frame.
@@ -859,7 +873,52 @@ class AsmrAudioEngine(context: Context) : SleepAudioParticipant {
                 FractalAudioBus.publishProceduralPcm16("main", proceduralPcm, sampleRate, 2)
             }
 
-            if ((track?.write(buffer, 0, buffer.size, AudioTrack.WRITE_BLOCKING) ?: -1) < 0) break
+            val renderFinishedNs = System.nanoTime()
+            val renderDurationNs = renderFinishedNs - blockStartNs
+            if (renderDurationNs > maxRenderNs) maxRenderNs = renderDurationNs
+            if (renderDurationNs > blockBudgetNs) renderOverBudgetBlocks++
+
+            val activeTrack = track ?: break
+            var writeOffset = 0
+            while (running && writeOffset < buffer.size) {
+                val written = activeTrack.write(
+                    buffer, writeOffset, buffer.size - writeOffset, AudioTrack.WRITE_BLOCKING
+                )
+                if (written < 0) {
+                    Log.e("StillwaterAudioTiming", "AudioTrack write failed: $written")
+                    running = false
+                    break
+                }
+                if (written == 0) {
+                    shortWriteCount++
+                    Thread.yield()
+                } else {
+                    if (written < buffer.size - writeOffset) shortWriteCount++
+                    writeOffset += written
+                }
+            }
+
+            val nowNs = System.nanoTime()
+            if (nowNs - diagnosticsWindowStartNs >= 5_000_000_000L) {
+                val underruns = runCatching { activeTrack.underrunCount }.getOrDefault(previousUnderrunCount)
+                val underrunDelta = (underruns - previousUnderrunCount).coerceAtLeast(0)
+                val route = runCatching {
+                    activeTrack.routedDevice?.let { "${it.type}:${it.productName}" } ?: "unknown"
+                }.getOrDefault("unavailable")
+                Log.i(
+                    "StillwaterAudioTiming",
+                    "5s audio window: route=$route, underruns=$underrunDelta, " +
+                        "maxRenderMs=${maxRenderNs / 1_000_000.0}, " +
+                        "renderOverBudget=$renderOverBudgetBlocks, shortWrites=$shortWriteCount, " +
+                        "bufferFrames=${activeTrack.bufferSizeInFrames}/${activeTrack.bufferCapacityInFrames}, " +
+                        "blockBudgetMs=${blockBudgetNs / 1_000_000.0}"
+                )
+                previousUnderrunCount = underruns
+                diagnosticsWindowStartNs = nowNs
+                maxRenderNs = 0L
+                renderOverBudgetBlocks = 0
+                shortWriteCount = 0
+            }
         }
     }
 
