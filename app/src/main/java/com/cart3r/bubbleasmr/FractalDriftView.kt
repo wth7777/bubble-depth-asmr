@@ -2243,33 +2243,45 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
                     float localInfluence=exp(-dot(delta,delta)*12.5)*fade;
                     float touchVariant=worldHash(s.x*173.1+s.y*91.7+(uTime-age)*13.37);
                     float touchDrive=clamp(uTouchSensitivity,0.70,1.75);
-                    float touchPhase=phase+touchVariant*6.28318+
-                        (lrBass*1.10+mids*0.92+highs*0.68+spectralFlux*0.92+spectralBeat*0.72)*touchDrive;
-                    float touchScale=mix(3.1,6.2,worldHash(touchVariant*31.7))*
-                        (1.0+(lrBass*0.28+mids*0.22+spectralFlux*0.22)*touchDrive);
-                    // Outward spiral: the local coordinate frame rotates continuously while
-                    // its increasing scale makes the visible fractal contract toward nothing.
-                    float musicSpin=(spectralBeat*0.75+spectralFlux*0.55+lrBass*0.24)*touchDrive;
-                    float spinAngle=(touchVariant-0.5)*2.4+age*(1.05+musicSpin*1.25);
-                    float shrinkScale=1.0+age*(0.48+0.10*touchDrive);
+                    // Use the already-smoothed musical bands for structural response. Beat
+                    // transients and spectral flux are deliberately excluded from motion so
+                    // sensitivity never makes the fractal spin or shake erratically.
+                    float touchEnergy=clamp((lrBass*0.42+mids*0.38+highs*0.20)*touchDrive,0.0,1.35);
+                    float touchPhase=phase+touchVariant*6.28318+age*0.18+
+                        (lrBass*0.12+mids*0.10+highs*0.08)*touchDrive;
+                    float touchScale=mix(3.1,6.2,worldHash(touchVariant*31.7));
+                    // Spin and shrink are deterministic age-based animations, independent
+                    // of the sensitivity slider and beat transients.
+                    float spinAngle=(touchVariant-0.5)*2.4+age*1.05;
+                    float shrinkScale=1.0+age*0.48;
                     vec2 miniCoord=rot2(delta*touchScale*shrinkScale,spinAngle)+
-                        vec2(0.12*sin(age+touchPhase)+mids*0.095*touchDrive+spectralFlux*0.075*touchDrive,
-                             0.10*cos(age*0.7-touchPhase)+lrBass*0.085*touchDrive+highs*0.065*touchDrive);
-                    float musicTwist=(mids*0.58+highs*0.52+spectralCentroid*0.30+
-                        spectralFlux*0.62+spectralBeat*0.34)*touchDrive;
+                        vec2(0.12*sin(age+touchPhase),0.10*cos(age*0.7-touchPhase));
+                    // Music gently bends the actual fractal coordinates; only continuous,
+                    // smoothed bands participate, keeping the response fluid rather than jittery.
+                    float musicTwist=(mids*0.24+highs*0.22+spectralCentroid*0.14)*touchDrive;
                     miniCoord+=vec2(sin(miniCoord.y*3.1+touchPhase),
-                        cos(miniCoord.x*2.7-touchPhase))*musicTwist*0.13;
+                        cos(miniCoord.x*2.7-touchPhase))*musicTwist*0.20;
                     int touchType=int(floor(fract(s.w)*100.0))-1;
                     if(touchType<0) touchType=int(floor(touchVariant*11.0));
                     vec2 dedicatedMini=touchFractalField(miniCoord*0.88,touchType,touchPhase+age*0.34);
-                    float fractalShape=(1.0-smoothstep(0.12,0.82,dedicatedMini.x))*
-                        exp(-dedicatedMini.y*12.0)*localInfluence;
-                    float touchMusicGain=0.66+(lrBass*0.52+mids*0.46+highs*0.38+
-                        spectralFlux*0.62+spectralBeat*0.42)*touchDrive;
-                    touchMusicGain=clamp(touchMusicGain,0.0,2.35);
-                    vec3 fractalColor=palette(age*0.09+touchPhase,float(touchType)+1.0,float(touchType)+2.0);
-                    float halo=exp(-length(delta)*5.2)*fractalShape*(0.12+musicTwist*0.10);
-                    touchTint+=fractalColor*(fractalShape+halo)*touchMusicGain;
+                    // Sensitivity now changes visible filament width and branch reveal,
+                    // rather than rotation speed. Tesla's distance field uses y; the other
+                    // families also use x as their orbit-trap/branch detail measure.
+                    float lineWidth= mix(14.0,8.0,touchEnergy/1.35);
+                    float branchReveal=mix(0.82,0.58,touchEnergy/1.35);
+                    float fractalShape=(1.0-smoothstep(0.12,branchReveal,dedicatedMini.x))*
+                        exp(-dedicatedMini.y*lineWidth)*localInfluence;
+                    float touchMusicGain=0.48+touchEnergy*0.92+highs*0.10*touchDrive+
+                        spectralBeat*0.08*touchDrive;
+                    touchMusicGain=clamp(touchMusicGain,0.0,2.05);
+                    // High frequencies brighten and shift the colour; bass/mids lift
+                    // saturation and glow. This is a visible colour response, not spin.
+                    float touchHueShift=(mids*0.10+highs*0.22)*touchDrive;
+                    vec3 fractalColor=palette(age*0.09+phase+touchHueShift,
+                        float(touchType)+1.0,float(touchType)+2.0);
+                    vec3 musicTint=vec3(lrBass*0.10,mids*0.14,highs*0.22)*touchDrive;
+                    float halo=exp(-length(delta)*5.2)*fractalShape*(0.12+touchEnergy*0.16);
+                    touchTint+=(fractalColor+musicTint)*(fractalShape+halo)*touchMusicGain;
                 }
 
                 // The single touch-created fractal is anchored to the release point,
