@@ -825,7 +825,7 @@ private class FractalRenderer(
                 // Tesla is deliberately weighted so it is a recognizable part of
                 // the touch cycle: 24% of fractal releases, without removing any
                 // of the other eighteen fractal species.
-                val touchSpeciesCode = if (Random.nextFloat() < 0.24f) {
+                val touchSpeciesCode = if (Random.nextFloat() < 0.38f) {
                     11 // type 10 in touchFractalField = Tesla
                 } else {
                     val otherSpecies = Random.nextInt(0, 18)
@@ -1019,28 +1019,30 @@ private class FractalRenderer(
                 float h=clamp(dot(p-a,ab)/max(dot(ab,ab),0.00001),0.0,1.0);
                 return length(p-(a+ab*h));
             }
-            // Three fine Tesla leaders converge exactly at the touch point (p=0).
-            // Each leader has bounded zig-zag segments and short side branches.
-            // Fixed 3 x 6 work; no dynamic allocation or variable-length loops.
+            // Three unmistakable Tesla leaders descend from a wide corona and
+            // converge at the exact touch point. Each has a stepped zig-zag trunk,
+            // two long forks, and one short secondary fork. Fixed 3 x 7 work.
             float teslaBoltDistance(vec2 p,float seed,float age){
                 float best=10.0;
                 for(int bolt=0;bolt<3;bolt++){
                     float bf=float(bolt);
-                    float angle=seed*6.2831853+bf*2.0943951+0.11*sin(age*1.7+bf*2.1);
+                    float angle=seed*6.2831853+bf*2.0943951+0.075*sin(age*1.35+bf*2.1);
                     vec2 dir=vec2(cos(angle),sin(angle));
                     vec2 side=vec2(-dir.y,dir.x);
-                    vec2 previous=vec2(0.0);
-                    for(int stepIndex=0;stepIndex<6;stepIndex++){
+                    vec2 previous=dir*0.56;
+                    for(int stepIndex=0;stepIndex<7;stepIndex++){
                         float si=float(stepIndex+1);
-                        float t=si/6.0;
-                        float jitter=sin(si*12.73+bf*8.31+seed*19.0+age*2.4)*0.030*t;
-                        float jitter2=sin(si*7.17+bf*5.91+seed*11.0-age*1.8)*0.014*t;
-                        vec2 nextPoint=dir*(0.46*t+jitter2)+side*jitter;
+                        float t=1.0-si/7.0;
+                        float jitter=sin(si*12.73+bf*8.31+seed*19.0+age*1.7)*0.052*(1.0-t*0.30);
+                        float jitter2=sin(si*7.17+bf*5.91+seed*11.0-age*1.25)*0.026*(1.0-t*0.25);
+                        vec2 nextPoint=dir*(0.56*t+jitter2)+side*jitter;
                         best=min(best,segmentDistance(p,previous,nextPoint));
-                        if(stepIndex==2||stepIndex==4){
+                        if(stepIndex==1||stepIndex==3||stepIndex==5){
                             float branchSign=sin(si*4.7+bf*3.1+seed*8.0)>=0.0?1.0:-1.0;
-                            vec2 branchEnd=nextPoint+side*branchSign*0.047+dir*0.018;
-                            best=min(best,segmentDistance(p,nextPoint,branchEnd));
+                            vec2 branchMid=nextPoint+side*branchSign*0.052+dir*0.018;
+                            vec2 branchEnd=branchMid+side*branchSign*0.030-dir*0.035;
+                            best=min(best,segmentDistance(p,nextPoint,branchMid));
+                            best=min(best,segmentDistance(p,branchMid,branchEnd));
                         }
                         previous=nextPoint;
                     }
@@ -2528,12 +2530,22 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
                         // at the exact finger location. High bands sharpen the core;
                         // bass/mids gently modulate its brightness without shaking it.
                         float boltDistance=teslaBoltDistance(delta,touchVariant,age);
-                        float boltCore=exp(-boltDistance*(760.0+highs*95.0));
-                        float boltGlow=exp(-boltDistance*78.0);
-                        float boltPulse=0.82+0.18*sin(age*8.0+touchVariant*13.0)+touchEnergy*0.18;
-                        vec3 boltHue=mix(vec3(0.34,0.78,1.55),
-                            tropicalPrism(phase+touchVariant*3.0+highs*0.16),0.28);
-                        touchTint+=boltHue*(boltCore*2.45+boltGlow*0.30)*
+                        float boltCore=exp(-boltDistance*(980.0+highs*125.0));
+                        float boltGlow=exp(-boltDistance*92.0);
+                        float boltPulse=0.78+0.22*sin(age*7.2+touchVariant*13.0)+touchEnergy*0.20;
+                        vec3 boltHue=mix(vec3(0.40,0.82,1.65),
+                            tropicalPrism(phase+touchVariant*3.0+highs*0.16),0.22);
+                        // A visible three-ring induction corona and bright central
+                        // discharge make this read as a Tesla coil, not three bare lines.
+                        float coilRadius=length(delta);
+                        float coilRingA=exp(-abs(coilRadius-(0.045+0.006*sin(age*5.0)))*155.0);
+                        float coilRingB=exp(-abs(coilRadius-(0.082+0.008*sin(age*4.1+1.2)))*118.0);
+                        float coilRingC=exp(-abs(coilRadius-(0.126+0.010*sin(age*3.3+2.0)))*92.0);
+                        float coilCore=exp(-dot(delta,delta)*1850.0);
+                        float corona=(coilRingA*0.78+coilRingB*0.62+coilRingC*0.42+coilCore*1.25);
+                        touchTint+=boltHue*(boltCore*3.15+boltGlow*0.62+corona*0.92)*
+                            fractalFade*boltPulse*touchMusicGain;
+                        touchTint+=vec3(0.78,0.91,1.25)*(boltCore*1.25+coilCore*0.85)*
                             fractalFade*boltPulse*touchMusicGain;
                     }
                 }
