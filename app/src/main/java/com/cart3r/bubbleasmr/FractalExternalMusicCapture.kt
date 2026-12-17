@@ -120,12 +120,11 @@ class FractalPlaybackCaptureService : Service() {
             val deviceRate = runCatching { config.format.sampleRate }.getOrDefault(0)
             val clientChannels = runCatching { config.clientFormat.channelCount }.getOrDefault(0)
             val deviceChannels = runCatching { config.format.channelCount }.getOrDefault(0)
-            val clientPackage = runCatching { config.clientPackageName }.getOrDefault("unknown")
             val silenced = runCatching { config.isClientSilenced }.getOrDefault(false)
             Log.i(
                 TAG,
                 "EXTERNAL_CAPTURE_CONFIG silenced=$silenced session=$sessionId " +
-                    "sourcePackage=$clientPackage inputType=$inputType clientRate=$clientRate " +
+                    "inputType=$inputType clientRate=$clientRate " +
                     "deviceRate=$deviceRate clientChannels=$clientChannels deviceChannels=$deviceChannels " +
                     "availableOutputs=$lastOutputSignature"
             )
