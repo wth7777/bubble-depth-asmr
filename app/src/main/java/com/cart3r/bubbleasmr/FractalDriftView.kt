@@ -698,6 +698,8 @@ private class FractalRenderer(
             if (spectrumLive) spectrumFrame.centroid else 0f,
             if (spectrumLive) spectrumFrame.rms else 0f)
         uniform1f("uBeat", beatEnvelope)
+        // Explicitly share the user's global audio-sensitivity setting with touch effects.
+        uniform1f("uTouchSensitivity", 0.70f + spectrumSensitivity * 1.05f)
         uniform1f("uPalette", colorScheme.toFloat())
         uniform1f("uWorldSeed", worldSeed)
         uniform4f(
@@ -818,7 +820,7 @@ private class FractalRenderer(
                 // Finger-down is exclusively a live warp gesture. Select one of the
                 // ten fractal species now, but do not create any visual object yet.
                 // The one object is enqueued only by phase 2 (ACTION_UP).
-                val touchVariant = Random.nextInt(10)
+                val touchVariant = Random.nextInt(11)
                 pendingTouchKind = 2f + (touchVariant + 1) * 0.01f
 
                 // Directional surprises remain, but happen less often
@@ -967,6 +969,7 @@ private class FractalRenderer(
             uniform vec4 uSpectrum[6]; // 24 logarithmic spectral bands
             uniform vec4 uSpectrumMotion; // beat, spectral flux, centroid, PCM RMS
             uniform float uBeat;
+            uniform float uTouchSensitivity;
             uniform float uWorldSeed;
             uniform float uOpeningSpecies;
             uniform float uThermalLevel;
@@ -1299,7 +1302,7 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
                 return motif*growth*fade;
             }
 
-            // Ten independent touch-only fractal families. Each uses a fixed iteration
+            // Eleven independent touch-only fractal families. Each uses a fixed iteration
             // budget and a local orbit trap, so touch complexity remains bounded on Pixel 8a.
             vec2 touchFractalField(vec2 p, int type, float phase){
                 vec2 z=p;
@@ -1307,6 +1310,22 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
                 vec2 previous=vec2(0.0);
                 float trap=4.0;
                 float iteration=0.0;
+                if(type==10){ // Tesla coil: bounded radial trunk with branching electrical filaments
+                    float radius=max(length(p),0.0001);
+                    float angle=atan(p.y,p.x);
+                    float sectors=9.0;
+                    float sectorAngle=6.2831853/sectors;
+                    float folded=abs(mod(angle+sectorAngle*0.5,sectorAngle)-sectorAngle*0.5);
+                    float radialPhase=log(radius+0.12)*5.4-phase*0.42;
+                    float trunk=abs(folded-(0.055+0.030*sin(radialPhase*1.55)));
+                    float branchWave=abs(sin(radialPhase*2.15+folded*sectors*2.65+
+                        sin(radialPhase*3.1+phase)*0.48));
+                    float branch=abs(branchWave-0.22);
+                    float fork=abs(sin(radialPhase*1.35-folded*sectors*1.25+phase*0.35));
+                    float filament=min(trunk*1.55,branch*0.58+trunk*0.42);
+                    filament=min(filament,fork*0.32+trunk*0.48);
+                    return vec2(0.0,filament);
+                }
                 for(int i=0;i<14;i++){
                     vec2 old=z;
                     if(type==0){ // Burning Ship: folded quadratic flame
@@ -2209,38 +2228,47 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
                 col=mix(sky,selectedSceneColor,sceneVisibility);
 
                 // Exactly one touch-created fractal is rendered per completed gesture.
-                // No simultaneous ripple, petal, Tesla, dust-cloud or secondary mini-fractal
-                // layers are stacked on top of it. Species variation is carried by touchType.
+                // Tesla is a selectable fractal species, not a secondary overlay; no
+                // rings, dust clouds or extra mini-fractals are stacked on top.
                 vec3 touchTint=vec3(0.0);
                 for(int i=0;i<1;i++){
                     vec4 s=uSeeds[i];
                     if(s.z<0.0||s.z>6.2)continue;
                     float age=s.z;
-                    float fade=1.0-smoothstep(4.2,6.2,age);
+                    float lifeFade=1.0-smoothstep(4.45,6.2,age);
+                    float birthFade=smoothstep(0.0,0.14,age);
+                    float fade=lifeFade*birthFade;
                     vec2 center=(vec2(s.x,1.0-s.y)-0.5)*aspect;
                     vec2 delta=lrScreenUv-center;
                     float localInfluence=exp(-dot(delta,delta)*12.5)*fade;
                     float touchVariant=worldHash(s.x*173.1+s.y*91.7+(uTime-age)*13.37);
-                    float touchPhase=phase+touchVariant*6.28318+lrBass*0.72+mids*0.58+
-                        highs*0.34+spectralFlux*0.48+spectralBeat*0.22;
+                    float touchDrive=clamp(uTouchSensitivity,0.70,1.75);
+                    float touchPhase=phase+touchVariant*6.28318+
+                        (lrBass*1.10+mids*0.92+highs*0.68+spectralFlux*0.92+spectralBeat*0.72)*touchDrive;
                     float touchScale=mix(3.1,6.2,worldHash(touchVariant*31.7))*
-                        (1.0+lrBass*0.16+mids*0.10+spectralFlux*0.12);
-                    vec2 miniCoord=rot2(delta*touchScale,
-                        (touchVariant-0.5)*2.4+mids*0.32+spectralFlux*0.22)+
-                        vec2(0.12*sin(age+touchPhase)+mids*0.065+spectralFlux*0.035,
-                             0.10*cos(age*0.7-touchPhase)+lrBass*0.055+highs*0.035);
-                    float musicTwist=(mids*0.30+highs*0.20+spectralCentroid*0.16);
+                        (1.0+(lrBass*0.28+mids*0.22+spectralFlux*0.22)*touchDrive);
+                    // Outward spiral: the local coordinate frame rotates continuously while
+                    // its increasing scale makes the visible fractal contract toward nothing.
+                    float musicSpin=(spectralBeat*0.75+spectralFlux*0.55+lrBass*0.24)*touchDrive;
+                    float spinAngle=(touchVariant-0.5)*2.4+age*(1.05+musicSpin*1.25);
+                    float shrinkScale=1.0+age*(0.48+0.10*touchDrive);
+                    vec2 miniCoord=rot2(delta*touchScale*shrinkScale,spinAngle)+
+                        vec2(0.12*sin(age+touchPhase)+mids*0.095*touchDrive+spectralFlux*0.075*touchDrive,
+                             0.10*cos(age*0.7-touchPhase)+lrBass*0.085*touchDrive+highs*0.065*touchDrive);
+                    float musicTwist=(mids*0.58+highs*0.52+spectralCentroid*0.30+
+                        spectralFlux*0.62+spectralBeat*0.34)*touchDrive;
                     miniCoord+=vec2(sin(miniCoord.y*3.1+touchPhase),
-                        cos(miniCoord.x*2.7-touchPhase))*musicTwist*0.075;
+                        cos(miniCoord.x*2.7-touchPhase))*musicTwist*0.13;
                     int touchType=int(floor(fract(s.w)*100.0))-1;
-                    if(touchType<0) touchType=int(floor(touchVariant*10.0));
-                    vec2 dedicatedMini=touchFractalField(miniCoord*0.88,touchType,touchPhase+age*0.22);
+                    if(touchType<0) touchType=int(floor(touchVariant*11.0));
+                    vec2 dedicatedMini=touchFractalField(miniCoord*0.88,touchType,touchPhase+age*0.34);
                     float fractalShape=(1.0-smoothstep(0.12,0.82,dedicatedMini.x))*
                         exp(-dedicatedMini.y*12.0)*localInfluence;
-                    float touchMusicGain=0.82+lrBass*0.30+mids*0.24+highs*0.20+
-                        spectralFlux*0.26+spectralBeat*0.12;
+                    float touchMusicGain=0.66+(lrBass*0.52+mids*0.46+highs*0.38+
+                        spectralFlux*0.62+spectralBeat*0.42)*touchDrive;
+                    touchMusicGain=clamp(touchMusicGain,0.0,2.35);
                     vec3 fractalColor=palette(age*0.09+touchPhase,float(touchType)+1.0,float(touchType)+2.0);
-                    float halo=exp(-length(delta)*5.2)*fractalShape*0.12;
+                    float halo=exp(-length(delta)*5.2)*fractalShape*(0.12+musicTwist*0.10);
                     touchTint+=fractalColor*(fractalShape+halo)*touchMusicGain;
                 }
 
