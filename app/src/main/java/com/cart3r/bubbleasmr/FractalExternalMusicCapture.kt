@@ -77,6 +77,8 @@ class FractalPlaybackCaptureService : Service() {
     @Volatile private var silenceRecoveryAttempted = false
     @Volatile private var lastNonSilentCaptureMs = 0L
     @Volatile private var silenceWatchGeneration = 0
+    @Volatile private var captureStatus = "Waiting for eligible external music"
+    @Volatile private var foregroundStarted = false
 
     private val projectionCallback = object : MediaProjection.Callback() {
         override fun onStop() {
@@ -113,6 +115,7 @@ class FractalPlaybackCaptureService : Service() {
                     "EXTERNAL_CAPTURE_CONFIG_MISSING session=$sessionId activeConfigs=${configs.size} " +
                         "availableOutputs=$lastOutputSignature"
                 )
+                updateCaptureStatus("Capture config unavailable · awaiting external PCM")
                 return
             }
             val inputType = runCatching { config.audioDevice.type }.getOrDefault(-1)
@@ -127,6 +130,10 @@ class FractalPlaybackCaptureService : Service() {
                     "inputType=$inputType clientRate=$clientRate " +
                     "deviceRate=$deviceRate clientChannels=$clientChannels deviceChannels=$deviceChannels " +
                     "availableOutputs=$lastOutputSignature"
+            )
+            updateCaptureStatus(
+                if (silenced) "Android reports capture silenced · output-mix fallback"
+                else "Framework not silencing capture · awaiting external PCM"
             )
             if (silenced && !silenceRecoveryAttempted) {
                 silenceRecoveryAttempted = true
@@ -165,6 +172,7 @@ class FractalPlaybackCaptureService : Service() {
             } else {
                 startForeground(NOTIFICATION_ID, notification)
             }
+            foregroundStarted = true
 
             stopCaptureResources(stopProjection = true)
             val manager = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
@@ -247,6 +255,7 @@ class FractalPlaybackCaptureService : Service() {
         }
 
         val generation = captureGeneration.incrementAndGet()
+        updateCaptureStatus("Listening for eligible music · output-mix fallback until signal confirmed")
         lastNonSilentCaptureMs = SystemClock.elapsedRealtime()
         silenceWatchGeneration = generation
         running.set(true)
@@ -316,6 +325,7 @@ class FractalPlaybackCaptureService : Service() {
                                     "rms=${"%.6f".format(java.util.Locale.US, blockRms)} " +
                                     "frames=$externalSignalFrames"
                             )
+                            updateCaptureStatus("External PCM confirmed · external input selected")
                         }
                     } else {
                         externalSignalFrames = 0
@@ -330,6 +340,7 @@ class FractalPlaybackCaptureService : Service() {
                                 "EXTERNAL_CAPTURE_SIGNAL_RELEASED generation=$generation " +
                                     "silentForMs=${nowMs - lastExternalSignalMs} action=output-mix-fallback"
                             )
+                            updateCaptureStatus("External signal ended · output-mix fallback selected")
                         } else {
                             // publishPcm() is intentionally never called for unconfirmed
                             // or sustained-silent blocks; on older buses it implicitly
@@ -356,6 +367,7 @@ class FractalPlaybackCaptureService : Service() {
                                 "silentForMs=${nowMs - lastNonSilentCaptureMs} " +
                                 "action=single-recorder-restart"
                         )
+                        updateCaptureStatus("No external PCM · output-mix fallback · one recovery")
                         mainHandler.post {
                             if (captureGeneration.get() == generation) {
                                 scheduleRecorderRestart("bluetooth-silent-pcm", ROUTE_RESTART_DELAY_MS)
@@ -456,19 +468,23 @@ class FractalPlaybackCaptureService : Service() {
         if (!restartInProgress.compareAndSet(false, true)) return
         try {
             Log.i(TAG, "EXTERNAL_CAPTURE_RESTART reason=$reason")
+            updateCaptureStatus("Reconnecting external capture · output-mix fallback")
             stopRecorderOnly()
             try {
                 startRecorder(activeProjection, reason)
                 restartAttempts = 0
                 Log.i(TAG, "EXTERNAL_CAPTURE_RECOVERED reason=$reason")
+                updateCaptureStatus("Capture restarted · waiting for external PCM")
             } catch (t: Throwable) {
                 FractalAudioBus.setExternalCaptureActive(false)
                 if (restartAttempts >= MAX_RECOVERY_ATTEMPTS) {
                     Log.e(TAG, "EXTERNAL_CAPTURE_GIVE_UP attempts=$restartAttempts reason=$reason", t)
+                    updateCaptureStatus("External capture unavailable · output-mix fallback")
                     return
                 }
                 val delay = nextRecoveryDelay()
                 Log.e(TAG, "EXTERNAL_CAPTURE_RESTART_FAILED retryMs=$delay reason=$reason", t)
+                updateCaptureStatus("External capture retrying · output-mix fallback")
                 scheduleRecorderRestart("restart-failed", delay)
             }
         } finally {
@@ -505,6 +521,19 @@ class FractalPlaybackCaptureService : Service() {
         routeCallbackRegistered = false
     }
 
+    /** Update the existing foreground notification only on meaningful capture-state transitions. */
+    private fun updateCaptureStatus(status: String) {
+        captureStatus = status
+        if (!foregroundStarted) return
+        mainHandler.post {
+            if (!foregroundStarted) return@post
+            runCatching {
+                val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+                manager.notify(NOTIFICATION_ID, makeNotification())
+            }.onFailure { Log.w(TAG, "Unable to update capture status notification", it) }
+        }
+    }
+
     private fun makeNotification(): Notification {
         val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         if (Build.VERSION.SDK_INT >= 26) {
@@ -518,7 +547,7 @@ class FractalPlaybackCaptureService : Service() {
         }
         val builder = if (Build.VERSION.SDK_INT >= 26) Notification.Builder(this, CHANNEL_ID) else Notification.Builder(this)
         return builder.setContentTitle("Stillwater · Luminous Realms")
-            .setContentText("Responding to eligible music from other apps")
+            .setContentText(captureStatus)
             .setSmallIcon(android.R.drawable.ic_media_play)
             .setOngoing(true)
             .build()
@@ -538,6 +567,7 @@ class FractalPlaybackCaptureService : Service() {
     }
 
     override fun onDestroy() {
+        foregroundStarted = false
         stopCaptureResources(stopProjection = true)
         stopForeground(STOP_FOREGROUND_REMOVE)
         super.onDestroy()
