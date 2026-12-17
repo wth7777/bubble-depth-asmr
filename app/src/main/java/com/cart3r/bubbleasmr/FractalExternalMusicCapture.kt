@@ -220,6 +220,9 @@ class FractalPlaybackCaptureService : Service() {
     }
 
     private fun startRecorder(mediaProjection: MediaProjection, reason: String) {
+        // A new recorder generation must begin in fallback mode. External capture earns
+        // priority only after several consecutive non-silent PCM blocks are confirmed.
+        FractalAudioBus.setExternalCaptureActive(false)
         val (record, bufferBytes) = createPlaybackRecorder(mediaProjection)
         recorder = record
         try {
@@ -247,7 +250,6 @@ class FractalPlaybackCaptureService : Service() {
         lastNonSilentCaptureMs = SystemClock.elapsedRealtime()
         silenceWatchGeneration = generation
         running.set(true)
-        FractalAudioBus.setExternalCaptureActive(true)
         Log.i(
             TAG,
             "EXTERNAL_CAPTURE_STARTED reason=$reason generation=$generation rate=$SAMPLE_RATE " +
@@ -262,6 +264,9 @@ class FractalPlaybackCaptureService : Service() {
             var nonZeroSinceReport = 0L
             var energySinceReport = 0.0
             var peakSinceReport = 0
+            var externalSignalFrames = 0
+            var externalSignalActive = false
+            var lastExternalSignalMs = 0L
 
             while (running.get() && captureGeneration.get() == generation) {
                 val count = try {
@@ -272,7 +277,6 @@ class FractalPlaybackCaptureService : Service() {
                 }
 
                 if (count > 0 && running.get() && captureGeneration.get() == generation) {
-                    FractalAudioBus.publishPcm(buffer, count, SAMPLE_RATE)
                     for (i in 0 until count) {
                         val sample = buffer[i].toInt()
                         val magnitude = kotlin.math.abs(sample)
@@ -293,7 +297,48 @@ class FractalPlaybackCaptureService : Service() {
                     if (blockRms >= CAPTURE_SIGNAL_RMS) {
                         lastNonSilentCaptureMs = nowMs
                         silenceRecoveryAttempted = false
-                    } else if (
+                    }
+
+                    // Android can initialize AudioRecord successfully while delivering
+                    // only silence. Do not let those zero blocks take priority away from
+                    // the existing output-mix analyzer. Require three consecutive signal
+                    // blocks before selecting this source, and release it after 900 ms
+                    // without qualifying signal so output-mix fallback can resume.
+                    if (blockRms >= EXTERNAL_SIGNAL_GATE_RMS) {
+                        externalSignalFrames++
+                        lastExternalSignalMs = nowMs
+                        if (!externalSignalActive && externalSignalFrames >= EXTERNAL_SIGNAL_CONFIRM_FRAMES) {
+                            externalSignalActive = true
+                            FractalAudioBus.setExternalCaptureActive(true)
+                            Log.i(
+                                TAG,
+                                "EXTERNAL_CAPTURE_SIGNAL_CONFIRMED generation=$generation " +
+                                    "rms=${"%.6f".format(java.util.Locale.US, blockRms)} " +
+                                    "frames=$externalSignalFrames"
+                            )
+                        }
+                    } else {
+                        externalSignalFrames = 0
+                    }
+
+                    if (externalSignalActive) {
+                        if (nowMs - lastExternalSignalMs >= EXTERNAL_SIGNAL_RELEASE_MS) {
+                            externalSignalActive = false
+                            FractalAudioBus.setExternalCaptureActive(false)
+                            Log.i(
+                                TAG,
+                                "EXTERNAL_CAPTURE_SIGNAL_RELEASED generation=$generation " +
+                                    "silentForMs=${nowMs - lastExternalSignalMs} action=output-mix-fallback"
+                            )
+                        } else {
+                            // publishPcm() is intentionally never called for unconfirmed
+                            // or sustained-silent blocks; on older buses it implicitly
+                            // marks external capture active even when the PCM is zero.
+                            FractalAudioBus.publishPcm(buffer, count, SAMPLE_RATE)
+                        }
+                    }
+
+                    if (
                         nowMs - lastNonSilentCaptureMs >= BLUETOOTH_SILENCE_WATCH_MS &&
                         !silenceRecoveryAttempted
                     ) {
@@ -506,6 +551,9 @@ class FractalPlaybackCaptureService : Service() {
         private const val DIAGNOSTIC_INTERVAL_MS = 5_000L
         private const val BLUETOOTH_SILENCE_WATCH_MS = 2_500L
         private const val CAPTURE_SIGNAL_RMS = 0.000025
+        private const val EXTERNAL_SIGNAL_GATE_RMS = 0.0005
+        private const val EXTERNAL_SIGNAL_CONFIRM_FRAMES = 3
+        private const val EXTERNAL_SIGNAL_RELEASE_MS = 900L
         private const val ROUTE_RESTART_DELAY_MS = 550L
         private const val SILENCE_RECOVERY_DELAY_MS = 900L
         private const val MAX_RECOVERY_DELAY_MS = 4_000L
