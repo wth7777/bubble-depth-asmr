@@ -11,13 +11,20 @@ import android.os.SystemClock
 import android.util.Log
 import com.cart3r.bubbleasmr.audio.LuminousSpectrumBus
 import com.cart3r.bubbleasmr.audio.LuminousVisualizerSpectrumAnalyzer
-import java.lang.ref.WeakReference
 import java.util.Collections
+import java.util.IdentityHashMap
 import java.util.WeakHashMap
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.sqrt
 
-/** FFT analysis of Stillwater-owned MediaPlayer output. This never records microphone input. */
+/**
+ * FFT analysis of Stillwater-owned MediaPlayer output.
+ *
+ * Several ambience MediaPlayers deliberately share one generated audio-session ID so a
+ * single Visualizer can analyze their mixed output. The session therefore owns a SET of
+ * players, not one arbitrary player. In particular, a prepared gapless standby player must
+ * never make an otherwise-playing shared session look silent.
+ */
 internal object FractalMediaPlayerAnalyzer {
     private const val TAG = "FractalMediaPlayer"
     private const val CAPTURE_RATE = 20_000
@@ -29,16 +36,26 @@ internal object FractalMediaPlayerAnalyzer {
         companion object { val ZERO = Bands(0f, 0f, 0f) }
     }
 
-    private data class SessionState(
+    private class SessionState(
+        val sessionId: Int,
         val visualizer: Visualizer,
-        val player: WeakReference<MediaPlayer>,
-        val label: String,
         val spectrumAnalyzer: LuminousVisualizerSpectrumAnalyzer,
-        @Volatile var callbacks: Long = 0L,
-        @Volatile var lastReportMs: Long = 0L,
-        @Volatile var lastCallbackMs: Long = 0L,
+        firstPlayer: MediaPlayer,
+        firstLabel: String
+    ) {
+        // Identity semantics matter: MediaPlayer equality is object ownership, not value equality.
+        val players: MutableSet<MediaPlayer> = Collections.newSetFromMap(IdentityHashMap())
+        val labels: MutableSet<String> = linkedSetOf()
+        @Volatile var callbacks: Long = 0L
+        @Volatile var lastReportMs: Long = 0L
+        @Volatile var lastCallbackMs: Long = 0L
         @Volatile var bands: Bands = Bands.ZERO
-    )
+
+        init {
+            players.add(firstPlayer)
+            labels.add(firstLabel)
+        }
+    }
 
     private data class Pending(val context: Context, val label: String)
 
@@ -59,7 +76,7 @@ internal object FractalMediaPlayerAnalyzer {
         }
     }
 
-    /** Attach after MediaPlayer is prepared. Failed attempts remain queued and are retried. */
+    /** Attach after MediaPlayer is prepared. A shared session gets one Visualizer and many owners. */
     fun attach(context: Context, player: MediaPlayer, label: String = "ambient") {
         val app = context.applicationContext
         if (app.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
@@ -72,70 +89,114 @@ internal object FractalMediaPlayerAnalyzer {
             queueRetry(player, app, label, "WAITING_SESSION session=$sessionId")
             return
         }
-        if (sessions.containsKey(sessionId)) {
-            pending.remove(player)
-            Log.d(TAG, "ALREADY_ATTACHED label=$label session=$sessionId")
-            return
+
+        // Fast path: the shared session already has a live analyzer. Register this player
+        // as another owner rather than ignoring it or replacing the original owner.
+        synchronized(lock) {
+            val existing = sessions[sessionId]
+            if (existing != null) {
+                existing.players.add(player)
+                existing.labels.add(label)
+                pending.remove(player)
+                Log.d(TAG, "PLAYER_ADDED label=$label session=$sessionId owners=${existing.players.size}")
+                return
+            }
         }
 
         var visualizer: Visualizer? = null
         try {
-            visualizer = Visualizer(sessionId)
+            val effect = Visualizer(sessionId)
+            visualizer = effect
             val range = Visualizer.getCaptureSizeRange()
-            // Prefer a larger FFT for useful low-frequency resolution; clamp to the
-            // device's advertised Visualizer range rather than assuming support.
-            visualizer.captureSize = minOf(range[1], maxOf(range[0], 4096))
-            runCatching { visualizer.setScalingMode(Visualizer.SCALING_MODE_NORMALIZED) }
-            val state = SessionState(visualizer, WeakReference(player), label, LuminousVisualizerSpectrumAnalyzer())
+            val captureSize = minOf(range[1], maxOf(range[0], 4096))
+            check(effect.setCaptureSize(captureSize) == Visualizer.SUCCESS) {
+                "Visualizer rejected capture size $captureSize for session $sessionId"
+            }
+            runCatching { effect.setScalingMode(Visualizer.SCALING_MODE_NORMALIZED) }
+            val state = SessionState(
+                sessionId,
+                visualizer,
+                LuminousVisualizerSpectrumAnalyzer(),
+                player,
+                label
+            )
 
-            visualizer.setDataCaptureListener(object : Visualizer.OnDataCaptureListener {
-                override fun onWaveFormDataCapture(v: Visualizer?, waveform: ByteArray?, samplingRate: Int) = Unit
+            val listenerStatus = effect.setDataCaptureListener(
+                object : Visualizer.OnDataCaptureListener {
+                    override fun onWaveFormDataCapture(v: Visualizer?, waveform: ByteArray?, samplingRate: Int) = Unit
 
-                override fun onFftDataCapture(v: Visualizer?, fft: ByteArray?, samplingRate: Int) {
-                    if (fft == null || fft.size < 8) return
-                    val current = sessions[sessionId] ?: return
-                    val owner = current.player.get()
-                    val playing = owner != null && runCatching { owner.isPlaying }.getOrDefault(false)
-                    val now = SystemClock.elapsedRealtime()
-                    current.callbacks++
-                    current.lastCallbackMs = now
-                    current.bands = if (playing) analyzeFft(fft, samplingRate) else Bands.ZERO
-                    if (playing) {
-                        val sampleRateHz = if (samplingRate > 100_000) samplingRate / 1000f else samplingRate.toFloat()
-                        val spectrum = current.spectrumAnalyzer.analyze(fft, sampleRateHz)
-                        LuminousSpectrumBus.publishInternal("fractal:media:$sessionId", spectrum)
-                    } else {
-                        LuminousSpectrumBus.removeInternal("fractal:media:$sessionId")
+                    override fun onFftDataCapture(v: Visualizer?, fft: ByteArray?, samplingRate: Int) {
+                        if (fft == null || fft.size < 8) return
+                        val current = sessions[sessionId] ?: return
+                        val now = SystemClock.elapsedRealtime()
+                        val playing = synchronized(lock) {
+                            current.players.any { owner ->
+                                runCatching { owner.isPlaying }.getOrDefault(false)
+                            }
+                        }
+                        current.callbacks++
+                        current.lastCallbackMs = now
+                        current.bands = if (playing) analyzeFft(fft, samplingRate) else Bands.ZERO
+                        if (playing) {
+                            val sampleRateHz = if (samplingRate > 100_000) samplingRate / 1000f else samplingRate.toFloat()
+                            LuminousSpectrumBus.publishInternal(
+                                "fractal:media:$sessionId",
+                                current.spectrumAnalyzer.analyze(fft, sampleRateHz)
+                            )
+                        } else {
+                            LuminousSpectrumBus.removeInternal("fractal:media:$sessionId")
+                        }
+                        synchronized(lock) { publishAggregateLocked(now) }
+                        if (now - current.lastReportMs >= REPORT_INTERVAL_MS) {
+                            current.lastReportMs = now
+                            val owners = synchronized(lock) { current.players.size }
+                            Log.i(
+                                TAG,
+                                "FFT_OK session=$sessionId playing=$playing owners=$owners " +
+                                    "callbacks=${current.callbacks} bass=${current.bands.bass} " +
+                                    "mids=${current.bands.mids} highs=${current.bands.highs}"
+                            )
+                        }
                     }
-                    synchronized(lock) { publishAggregateLocked(now) }
-                    if (now - current.lastReportMs >= REPORT_INTERVAL_MS) {
-                        current.lastReportMs = now
-                        Log.i(TAG, "FFT_OK label=${current.label} session=$sessionId playing=$playing callbacks=${current.callbacks} bass=${current.bands.bass} mids=${current.bands.mids} highs=${current.bands.highs}")
-                    }
-                }
-            }, minOf(CAPTURE_RATE, Visualizer.getMaxCaptureRate()), false, true)
-
-            // Enable before publishing the session. If enable throws, no dead session is
-            // left in the map to block all subsequent retries (the previous failure mode).
-            visualizer.enabled = true
-            val previous = sessions.putIfAbsent(sessionId, state)
-            if (previous != null) {
-                runCatching { visualizer.enabled = false }
-                runCatching { visualizer.release() }
-                pending.remove(player)
-                Log.w(TAG, "SESSION_COLLISION label=$label session=$sessionId; kept existing session")
-                return
+                },
+                minOf(CAPTURE_RATE, Visualizer.getMaxCaptureRate()),
+                false,
+                true
+            )
+            check(listenerStatus == Visualizer.SUCCESS) {
+                "Visualizer FFT listener registration failed for session $sessionId: $listenerStatus"
             }
 
-            pending.remove(player)
-            Log.i(TAG, "ATTACHED label=$label session=$sessionId enabled=true")
+            // Enable before publishing the session; a failed enable must not poison retries.
+            check(effect.setEnabled(true) == Visualizer.SUCCESS) {
+                "Visualizer enable failed for session $sessionId"
+            }
+
+            synchronized(lock) {
+                val existing = sessions[sessionId]
+                if (existing == null) {
+                    sessions[sessionId] = state
+                    pending.remove(player)
+                    Log.i(TAG, "ATTACHED label=$label session=$sessionId enabled=true owners=1")
+                    visualizer = null // ownership transferred to SessionState
+                } else {
+                    // Another player attached concurrently while this Visualizer was being built.
+                    existing.players.add(player)
+                    existing.labels.add(label)
+                    pending.remove(player)
+                    Log.i(TAG, "PLAYER_ADDED_AFTER_RACE label=$label session=$sessionId owners=${existing.players.size}")
+                }
+            }
         } catch (t: Throwable) {
-            // Do not strand a failed player. Keep retrying while it remains owned by
-            // AsmrAudioEngine; permission or transient Visualizer failures can recover.
-            if (sessionId > 0) sessions.remove(sessionId)
-            runCatching { visualizer?.enabled = false }
-            runCatching { visualizer?.release() }
             queueRetry(player, app, label, "ATTACH_RETRY session=$sessionId ${t.javaClass.simpleName}:${t.message}")
+        } finally {
+            // If a concurrent attach won, release this unused Visualizer. A published one
+            // has been nulled above and remains owned by its SessionState.
+            visualizer?.let { unused ->
+                runCatching { unused.setDataCaptureListener(null, 0, false, false) }
+                runCatching { unused.setEnabled(false) }
+                runCatching { unused.release() }
+            }
         }
     }
 
@@ -145,17 +206,32 @@ internal object FractalMediaPlayerAnalyzer {
         scheduleRetry()
     }
 
+    /** Remove only this owner. Keep the session Visualizer while any sibling player remains. */
     fun detach(player: MediaPlayer?) {
         if (player == null) return
         pending.remove(player)
-        val sessionId = runCatching { player.audioSessionId }.getOrDefault(0)
-        val state = sessions.remove(sessionId)
-        LuminousSpectrumBus.removeInternal("fractal:media:$sessionId")
-        synchronized(lock) { publishAggregateLocked(SystemClock.elapsedRealtime()) }
-        if (state != null) {
-            runCatching { state.visualizer.enabled = false }
+        var releaseState: SessionState? = null
+        synchronized(lock) {
+            val sessionId = runCatching { player.audioSessionId }.getOrDefault(0)
+            val state = sessions[sessionId] ?: sessions.values.firstOrNull { it.players.contains(player) }
+            if (state != null) {
+                state.players.remove(player)
+                if (state.players.isEmpty()) {
+                    sessions.remove(state.sessionId, state)
+                    releaseState = state
+                    LuminousSpectrumBus.removeInternal("fractal:media:${state.sessionId}")
+                    Log.i(TAG, "SESSION_EMPTY session=${state.sessionId}; releasing Visualizer")
+                } else {
+                    Log.d(TAG, "PLAYER_REMOVED session=${state.sessionId} remaining=${state.players.size}")
+                }
+            }
+            publishAggregateLocked(SystemClock.elapsedRealtime())
+        }
+        releaseState?.let { state ->
+            runCatching { state.visualizer.setDataCaptureListener(null, 0, false, false) }
+            runCatching { state.visualizer.setEnabled(false) }
             runCatching { state.visualizer.release() }
-            Log.i(TAG, "DETACHED label=${state.label} session=$sessionId callbacks=${state.callbacks}")
+            Log.i(TAG, "DETACHED session=${state.sessionId} callbacks=${state.callbacks}")
         }
     }
 
@@ -198,12 +274,14 @@ internal object FractalMediaPlayerAnalyzer {
         return Bands(norm(bp, bc, 3.2f), norm(mp, mc, 4.2f), norm(hp, hc, 5f))
     }
 
+    /** Called under lock; a shared session is active when ANY registered player is playing. */
     private fun publishAggregateLocked(now: Long) {
         var bass = 0f; var mids = 0f; var highs = 0f
         sessions.values.forEach { state ->
-            val owner = state.player.get()
-            val active = owner != null && runCatching { owner.isPlaying }.getOrDefault(false)
-            val fresh = now - state.lastCallbackMs <= ACTIVE_FRESH_MS
+            val active = state.players.any { owner ->
+                runCatching { owner.isPlaying }.getOrDefault(false)
+            }
+            val fresh = now - state.lastCallbackMs in 0L..ACTIVE_FRESH_MS
             if (active && fresh) {
                 bass = maxOf(bass, state.bands.bass)
                 mids = maxOf(mids, state.bands.mids)
@@ -211,5 +289,6 @@ internal object FractalMediaPlayerAnalyzer {
             }
         }
         FractalAudioBus.publishMediaPlayer(bass, mids, highs)
+        if (sessions.isEmpty()) FractalAudioBus.clearMediaPlayer()
     }
 }
