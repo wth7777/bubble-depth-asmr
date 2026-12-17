@@ -57,10 +57,9 @@ private fun nextLuminousSessionSeed(context: Context): LuminousSessionSeed {
 }
 
 /**
- * Bounded scene-content scheduler for the twelve mathematical families. It keeps
- * the last eleven primary families out of the next selection (so a family cannot
- * repeat within twelve 25-second appearances), gives every appearance a fresh
- * structural seed, and schedules only occasional low-opacity pairings.
+ * Bounded scene-content scheduler for the expanded 75-fractal / 19-Atlas catalog.
+ * Family history prevents quick repeats and each appearance receives a fresh
+ * structural seed. The hybrid procedural Atlas receives a modest selection bias.
  */
 private data class LuminousSceneFrame(
     val cycle: Int,
@@ -87,9 +86,9 @@ private class LuminousSceneDirector(seed: Float) {
     private var currentVariant = 0f
 
     private fun familyCount(type: Int): Int = when (type) {
-        0 -> 67 // Original fractal preset catalog
+        0 -> 75 // Original 67 fractal presets + eight new mathematical families
         1, 2 -> 16 // Original kaleidoscope and neural collections
-        else -> 12 // New mathematical Atlas families
+        else -> 19 // Twelve original Atlas families + seven procedural systems
     }
 
     private fun chooseSceneType(): Int {
@@ -118,6 +117,7 @@ private class LuminousSceneDirector(seed: Float) {
         val excluded = history.takeLast(historyWindow).toSet()
         val candidates = (0 until count).filterNot { it in excluded }
         val selected = if (candidates.isEmpty()) random.nextInt(count)
+            else if (type == 3 && 18 !in excluded && random.nextFloat() < 0.28f) 18
             else candidates[random.nextInt(candidates.size)]
         history.add(selected)
         while (history.size > historyWindow + 1) history.removeAt(0)
@@ -822,7 +822,7 @@ private class FractalRenderer(
                 // 0 = one of eleven fractal species (including Tesla), 1 = radial circles,
                 // 2/3 = two particle treatments. All outcomes share the same one-seed slot.
                 val outcome = Random.nextInt(100)
-                val touchSpeciesCode = Random.nextInt(1, 12)
+                val touchSpeciesCode = Random.nextInt(1, 20)
                 val touchRealm = when {
                     outcome < 62 -> 0 // fractal species
                     outcome < 79 -> 1 // circle / mandala burst
@@ -1080,6 +1080,14 @@ private class FractalRenderer(
                 if(preset==64) return 36;
                 if(preset==65) return 36;
                 if(preset==66) return 36;
+                if(preset==67) return 37; // Barnsley Fern IFS
+                if(preset==68) return 38; // Heighway Dragon
+                if(preset==69) return 39; // Koch Snowflake
+                if(preset==70) return 40; // Sierpinski Triangle
+                if(preset==71) return 41; // Lorenz Butterfly projection
+                if(preset==72) return 42; // Fibonacci / Romanesco growth
+                if(preset==73) return 43; // Organic Lightning / River Delta
+                if(preset==74) return 44; // Julia Set variant
                 return 5;
             }
             float variantForPreset(int preset){
@@ -1094,11 +1102,53 @@ private class FractalRenderer(
                 return (opening+cycle*step)%4;
             }
 
-            // 36 bounded 2D engine variants dispatched by the complete 67-preset catalog.
+            // Eight added, bounded 2D mathematical families. Each is an analytic or
+            // fixed-iteration screen-plane field; none uses 3D geometry or raymarching.
+            vec3 addedFractalField(vec2 p,int engine,float phase,float variant){
+                float r=max(length(p),0.0001), a=atan(p.y,p.x), d=1.0, v=0.0;
+                if(engine==37){ // Barnsley fern: inverse-IFS-inspired leaf/vein field
+                    float leaf=abs(sin(a*5.0+log(r+0.12)*3.2+phase*0.018));
+                    float stem=abs(p.x-0.13*sin(p.y*5.0+phase*0.012));
+                    float branch=abs(sin(p.y*8.0+a*2.0+phase*0.01));
+                    v=max(exp(-leaf*24.0)*exp(-stem*8.0),exp(-branch*22.0)*exp(-stem*5.0));
+                }else if(engine==38){ // Heighway Dragon: seven deterministic complex folds
+                    vec2 z=p*0.78;
+                    for(int i=0;i<7;i++){ z=abs(z); z=vec2(z.x-z.y,z.x+z.y)*0.70710678; z+=vec2(0.035*sin(phase*0.01+float(i)),0.018); }
+                    d=abs(z.x*z.y); v=exp(-d*(42.0+variant*8.0));
+                }else if(engine==39){ // Koch snowflake: six bounded triangular edge folds
+                    vec2 z=p*1.25;
+                    for(int i=0;i<6;i++){ float sector=1.04719755; float aa=atan(z.y,z.x); aa=abs(mod(aa+sector*0.5,sector)-sector*0.5); z=length(z)*vec2(cos(aa),sin(aa)); z=rot2(z,0.11); z*=1.19; }
+                    d=abs(z.y); v=exp(-d*48.0)*exp(-abs(length(p)-0.52)*2.2);
+                }else if(engine==40){ // Sierpinski triangle: six recursive triangle folds
+                    vec2 z=p*1.45+vec2(0.5,0.42);
+                    for(int i=0;i<6;i++){ z=abs(z); if(z.x<z.y) z=z.yx; z=z*2.0-vec2(1.0,0.72); }
+                    d=abs(z.x+z.y-0.18); v=exp(-d*34.0);
+                }else if(engine==41){ // Lorenz butterfly: low-cost 2D projected lobe field
+                    float wing=abs(sin(a*2.0+0.32*sin(r*5.0-phase*0.012)));
+                    float lobe=abs(r-(0.34+0.18*wing+0.045*sin(a*6.0+phase*0.01)));
+                    v=exp(-lobe*42.0)*(0.65+0.35*wing);
+                }else if(engine==42){ // Fibonacci / Romanesco: phyllotactic recursive florets
+                    float best=1.0;
+                    for(int i=0;i<24;i++){ float fi=float(i); float aa=fi*2.3999632+phase*0.008; float rr=0.055*sqrt(fi); vec2 c=rr*vec2(cos(aa),sin(aa)); best=min(best,length(p-c)); }
+                    v=exp(-best*(48.0+variant*12.0));
+                }else if(engine==43){ // Organic lightning / river delta: bounded branching veins
+                    float best=1.0;
+                    for(int i=0;i<7;i++){ float fi=float(i); float y=-0.72+fi*0.21; vec2 a0=vec2(0.06*sin(phase*0.01+fi),y); vec2 b0=a0+vec2(0.17*sin(fi*1.7+phase*0.006),0.23); best=min(best,segmentDistance(p,a0,b0)); vec2 m=(a0+b0)*0.5; best=min(best,segmentDistance(p,m,m+vec2(-0.16,0.13))); best=min(best,segmentDistance(p,m,m+vec2(0.16,0.13))); }
+                    v=exp(-best*58.0);
+                }else{ // Julia Set: quadratic complex iteration with moving bounded constant
+                    vec2 z=p*0.88, jc=vec2(-0.21+0.10*cos(phase*0.012),0.66+0.08*sin(phase*0.009)); float trap=1.0;
+                    for(int i=0;i<20;i++){ z=cmul(z,z)+jc; trap=min(trap,abs(length(z)-0.72)); if(dot(z,z)>36.0) break; }
+                    v=exp(-trap*30.0);
+                }
+                return vec3(1.0-clamp(v,0.0,1.0),d,0.0);
+            }
+
+            // 44 bounded 2D engine variants dispatched by the 75-preset catalog.
             // Every branch operates on complex coordinates in the plane; there is no
             // geometry, depth buffer, perspective projection or 3D raymarching.
             vec3 fractalField(vec2 c,int family,float phase){
                 int engine=engineForPreset(family); float variant=variantForPreset(family);
+                if(engine>=37 && engine<=44) return addedFractalField(c,engine,phase,variant);
                 vec2 z=(engine==4||engine==6||engine==14||engine==15||engine==16||engine==20||engine==21||engine==22||engine==27||engine==28||engine==31||engine==32||engine==33||engine==34||engine==35||engine==36)?c:vec2(0.0);
                 vec2 oldZ=vec2(0.0), olderZ=vec2(0.0);
                 vec2 juliaC=vec2(-0.21+0.13*cos(phase*0.71+variant*1.731),0.67+0.12*sin(phase*0.53+variant*2.117));
@@ -1164,6 +1214,7 @@ if(r>18.0){escaped=1.0;smoothIter=float(i)+1.0-log2(max(log2(r),0.0001));break;}
             // Their seed/phase is independent of the background cycle and camera.
             vec2 miniFractalField(vec2 c,int family,float phase){
                 int engine=engineForPreset(family); float variant=variantForPreset(family);
+                if(engine>=37 && engine<=44){ vec3 added=addedFractalField(c,engine,phase,variant); return added.xy; }
                 vec2 z=(engine==4||engine==6||engine==14||engine==15||engine==16||engine==20||engine==21||engine==22||engine==27||engine==28||engine==31||engine==32||engine==33||engine==34||engine==35||engine==36)?c:vec2(0.0);
                 vec2 oldZ=vec2(0.0),olderZ=vec2(0.0);
                 float trap=4.0,iteration=0.0;
@@ -1310,7 +1361,7 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
                 return motif*growth*fade;
             }
 
-            // Eleven independent touch-only fractal families. Each uses a fixed iteration
+            // Nineteen independent touch-only fractal families. Each uses a fixed iteration
             // budget and a local orbit trap, so touch complexity remains bounded on Pixel 8a.
             vec2 touchFractalField(vec2 p, int type, float phase){
                 vec2 z=p;
@@ -1333,6 +1384,18 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
                     float filament=min(trunk*1.55,branch*0.58+trunk*0.42);
                     filament=min(filament,fork*0.32+trunk*0.48);
                     return vec2(0.0,filament);
+                }
+                if(type>=11){
+                    float r=max(length(p),0.0001),a=atan(p.y,p.x),d=1.0;
+                    if(type==11){ float vein=abs(sin(a*5.0+log(r+0.12)*3.0+phase)); d=min(abs(p.x-0.12*sin(p.y*5.0)),vein*0.12); }
+                    else if(type==12){ vec2 z=p; for(int j=0;j<7;j++){ z=abs(z); z=vec2(z.x-z.y,z.x+z.y)*0.70710678; } d=abs(z.x*z.y); }
+                    else if(type==13){ float aa=abs(mod(a+1.04719755*0.5,1.04719755)-1.04719755*0.5); d=min(abs(aa),abs(r-0.54)*0.25); }
+                    else if(type==14){ vec2 z=p*1.4+0.5; for(int j=0;j<6;j++){ z=abs(z); if(z.x<z.y)z=z.yx; z=z*2.0-1.0; } d=abs(z.x+z.y-0.2); }
+                    else if(type==15){ vec2 z=p; vec2 jc=vec2(-0.2+0.08*cos(phase),0.66+0.08*sin(phase*0.7)); float tr=1.0; for(int j=0;j<14;j++){ z=cmul(z,z)+jc; tr=min(tr,abs(length(z)-0.72)); } d=tr; }
+                    else if(type==16){ d=abs(r-(0.34+0.18*abs(sin(a*2.0+sin(r*5.0-phase*0.01))))); }
+                    else if(type==17){ float best=1.0; for(int j=0;j<14;j++){ float fj=float(j); vec2 c=0.055*sqrt(fj)*vec2(cos(fj*2.3999632+phase*0.01),sin(fj*2.3999632+phase*0.01)); best=min(best,length(p-c)); } d=best; }
+                    else { float best=1.0; for(int j=0;j<7;j++){ float fj=float(j); vec2 a0=vec2(0.06*sin(fj+phase*0.01),-0.7+fj*0.2); vec2 b0=a0+vec2(0.15*sin(fj*1.7),0.22); best=min(best,segmentDistance(p,a0,b0)); best=min(best,segmentDistance(p,(a0+b0)*0.5,(a0+b0)*0.5+vec2(0.14,0.13))); } d=best; }
+                    return vec2(0.0,d);
                 }
                 for(int i=0;i<14;i++){
                     vec2 old=z;
@@ -1725,6 +1788,59 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
                 float c=sin(dot(p,vec2(7.1,-8.2))-phase*0.012);
                 return max(exp(-abs(a-b)*23.0),exp(-abs(b-c)*26.0)*0.65);
             }
+            float valueNoise2(vec2 p){
+                vec2 i=floor(p), f=fract(p); f=f*f*(3.0-2.0*f);
+                float a=mathHash(i), b=mathHash(i+vec2(1.0,0.0));
+                float c=mathHash(i+vec2(0.0,1.0)), d=mathHash(i+vec2(1.0,1.0));
+                return mix(mix(a,b,f.x),mix(c,d,f.x),f.y);
+            }
+            float flowingFbmAtlas(vec2 p,float phase,float variant){
+                float sum=0.0,amp=0.5; vec2 q=p;
+                for(int i=0;i<4;i++){ sum+=valueNoise2(q*(2.0+variant*0.7)+phase*0.002)*amp; q=rot2(q*2.03,0.31); amp*=0.5; }
+                float ridge=abs(sum-0.48); return exp(-ridge*(18.0+variant*8.0));
+            }
+            float voronoiCrystalAtlas(vec2 p,float phase,float variant){
+                vec2 q=p*(5.0+variant*2.0); vec2 cell=floor(q), f=fract(q); float f1=2.0,f2=2.0;
+                for(int y=-1;y<=1;y++)for(int x=-1;x<=1;x++){ vec2 id=cell+vec2(float(x),float(y)); vec2 off=vec2(mathHash(id+vec2(2.1,4.7)),mathHash(id+vec2(8.3,1.9))); vec2 d=vec2(float(x),float(y))+off*0.78-f; float n=length(d); if(n<f1){f2=f1;f1=n;}else if(n<f2)f2=n; }
+                return exp(-abs(f2-f1-0.08)*48.0);
+            }
+            float reactionDiffusionAtlas(vec2 p,float phase,float variant){
+                // Gray-Scott/Turing-inspired analytic field; no per-frame grid simulation.
+                float a=sin(p.x*(5.0+variant)+sin(p.y*2.0+phase*0.018)*1.6);
+                float b=cos(p.y*(5.6+variant)-sin(p.x*1.8-phase*0.015)*1.4);
+                float c=sin((p.x+p.y)*3.2+sin(p.x*4.0-p.y*2.0)*0.8);
+                return max(exp(-abs(a*b-0.22)*25.0),exp(-abs(c-0.18)*22.0)*0.72);
+            }
+            float cellularAutomataAtlas(vec2 p,float phase,float variant){
+                // Actual bounded Rule-90 evolution in a 32-cell row, 16 rows deep.
+                float x=clamp(floor((p.x+1.0)*16.0),0.0,31.0);
+                float row=clamp(floor((p.y+1.0)*8.0),0.0,15.0);
+                uint seedColumn=uint(clamp(floor(variant*31.0),0.0,31.0));
+                uint state=1u<<seedColumn;
+                for(int i=0;i<15;i++){
+                    if(float(i)<row) state=(state<<1u)^(state>>1u);
+                }
+                uint active=(state>>uint(x))&1u;
+                float alive=float(active);
+                float gridLine=exp(-abs(fract((p.x+1.0)*16.0)-0.5)*34.0);
+                return max(alive,gridLine*alive*0.55);
+            }
+            float stochasticLSystemAtlas(vec2 p,float phase,float variant){
+                float best=1.0;
+                for(int i=0;i<7;i++){ float fi=float(i); float y=-0.72+fi*0.22; float sway=sin(phase*0.018+fi*1.13+variant*5.0)*0.10; vec2 a=vec2(sway,y); vec2 b=a+vec2((0.16+variant*0.08)*sin(fi*1.7+phase*0.004),0.23); best=min(best,segmentDistance(p,a,b)); vec2 m=(a+b)*0.5; best=min(best,segmentDistance(p,m,m+vec2(-0.13,0.14))); best=min(best,segmentDistance(p,m,m+vec2(0.13,0.14))); }
+                return exp(-best*64.0);
+            }
+            float domainWarpAtlas(vec2 p,float phase,float variant){
+                vec2 warp=vec2(valueNoise2(p*3.0+phase*0.003),valueNoise2(p*3.0+vec2(7.1,3.4)-phase*0.002))-0.5;
+                vec2 q=p+warp*(0.20+variant*0.12); return flowingFbmAtlas(q*1.25,phase+13.0,variant);
+            }
+            float hybridProceduralAtlas(vec2 p,float phase,float variant){
+                float fern=exp(-abs(sin(atan(p.y,p.x)*5.0+log(length(p)+0.14)*3.0))*23.0);
+                float crystal=voronoiCrystalAtlas(p*0.72,phase,variant);
+                float flow=flowingFbmAtlas(p*0.82,phase,variant);
+                return clamp(fern*0.34+crystal*0.34+flow*0.42,0.0,1.0);
+            }
+
             vec3 mathematicalAtlas(vec2 p,float t,float seed,float bass,float mids,float highs,int mode,float variant){
                 float phase=t+seed*97.0+variant*13.7;
                 // Music reshapes the mathematical coordinates, not just their brightness.
@@ -1747,7 +1863,14 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
                 else if(mode==8) v=guillocheAtlas(q,phase,variant);
                 else if(mode==9) v=mobiusAtlas(q,phase,variant);
                 else if(mode==10) v=cellularAtlas(q,phase,variant);
-                else v=interferenceAtlas(q,phase,variant);
+                else if(mode==11) v=interferenceAtlas(q,phase,variant);
+                else if(mode==12) v=flowingFbmAtlas(q,phase,variant);
+                else if(mode==13) v=voronoiCrystalAtlas(q,phase,variant);
+                else if(mode==14) v=reactionDiffusionAtlas(q,phase,variant);
+                else if(mode==15) v=cellularAutomataAtlas(q,phase,variant);
+                else if(mode==16) v=stochasticLSystemAtlas(q,phase,variant);
+                else if(mode==17) v=domainWarpAtlas(q,phase,variant);
+                else v=hybridProceduralAtlas(q,phase,variant);
                 float shimmer=0.82+0.18*sin(t*0.7+phase*0.03+v*8.0)+highs*0.22;
                 vec3 c1=palette(v*2.8+phase*0.018,float(mode)+1.0,variant*7.0);
                 vec3 c2=moodAccent(v*3.2+phase*0.027+variant);
