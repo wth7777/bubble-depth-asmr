@@ -41,7 +41,7 @@ object FractalAudioBus {
     @Volatile private var lastOutputMixAtNs = 0L
     @Volatile private var lastOutputMixRms = 0f
     @Volatile private var lastInternalAudioAtNs = 0L
-    @Volatile private var lastInternalAudioRms = 0f
+    @Volatile private var lastInternalAudioLevel = 0f
 
     data class DiagnosticSnapshot(
         val selectedSource: String,
@@ -52,7 +52,7 @@ object FractalAudioBus {
         val outputMixRms: Float,
         val outputMixAgeMs: Long?,
         val internalAudioFresh: Boolean,
-        val internalAudioRms: Float,
+        val internalAudioLevel: Float,
         val internalAudioAgeMs: Long?
     )
 
@@ -104,7 +104,7 @@ object FractalAudioBus {
             externalBass = 0f; externalMids = 0f; externalHighs = 0f
             lastExternalSignalNs = 0L
             lastInternalAudioAtNs = 0L
-            lastInternalAudioRms = 0f
+            lastInternalAudioLevel = 0f
             lastOutputMixAtNs = 0L
             lastOutputMixRms = 0f
             LuminousSpectrumBus.setExternalActive(false)
@@ -120,7 +120,7 @@ object FractalAudioBus {
     fun publishInternal(bass: Float, mids: Float, highs: Float) {
         if (!enabled) return
         lastInternalAudioAtNs = System.nanoTime()
-        lastInternalAudioRms = max(bass.coerceIn(0f, 1f), max(mids.coerceIn(0f, 1f), highs.coerceIn(0f, 1f)))
+        lastInternalAudioLevel = max(bass.coerceIn(0f, 1f), max(mids.coerceIn(0f, 1f), highs.coerceIn(0f, 1f)))
         internalBass = smooth(internalBass, bass.coerceIn(0f, 1f), 0.22f)
         internalMids = smooth(internalMids, mids.coerceIn(0f, 1f), 0.18f)
         internalHighs = smooth(internalHighs, highs.coerceIn(0f, 1f), 0.24f)
@@ -130,7 +130,7 @@ object FractalAudioBus {
     fun publishMediaPlayer(bass: Float, mids: Float, highs: Float) {
         // Always accept internal MediaPlayer readings, including during external capture.
         lastInternalAudioAtNs = System.nanoTime()
-        lastInternalAudioRms = max(bass.coerceIn(0f, 1f), max(mids.coerceIn(0f, 1f), highs.coerceIn(0f, 1f)))
+        lastInternalAudioLevel = max(bass.coerceIn(0f, 1f), max(mids.coerceIn(0f, 1f), highs.coerceIn(0f, 1f)))
         mediaBass = smooth(mediaBass, bass.coerceIn(0f, 1f), 0.28f)
         mediaMids = smooth(mediaMids, mids.coerceIn(0f, 1f), 0.22f)
         mediaHighs = smooth(mediaHighs, highs.coerceIn(0f, 1f), 0.30f)
@@ -184,7 +184,13 @@ object FractalAudioBus {
 
     private fun publishInternalPcmFrame(frame: LuminousAudioFrame) {
         lastInternalAudioAtNs = System.nanoTime()
-        lastInternalAudioRms = frame.rms.coerceIn(0f, 1f)
+        // LuminousAudioFrame contains normalized bass/mids/highs features, not PCM RMS.
+        // Use the strongest band as an activity-level proxy, matching the legacy
+        // publishInternal()/publishMediaPlayer() paths; do not reference a nonexistent RMS property.
+        lastInternalAudioLevel = max(
+            frame.bass.coerceIn(0f, 1f),
+            max(frame.mids.coerceIn(0f, 1f), frame.highs.coerceIn(0f, 1f))
+        )
         internalBass = smooth(internalBass, frame.bass.coerceIn(0f, 1f), 0.22f)
         internalMids = smooth(internalMids, frame.mids.coerceIn(0f, 1f), 0.18f)
         internalHighs = smooth(internalHighs, frame.highs.coerceIn(0f, 1f), 0.24f)
@@ -296,14 +302,14 @@ object FractalAudioBus {
         val externalFresh = hasFreshExternalSignal(nowNs)
         val outputFresh = outputAge != null && outputAge <= 600L && lastOutputMixRms > 0.00001f
         val internalAge = if (lastInternalAudioAtNs == 0L) null else ((nowNs - lastInternalAudioAtNs).coerceAtLeast(0L) / 1_000_000L)
-        val internalFresh = internalAge != null && internalAge <= 600L && lastInternalAudioRms > 0.00001f
+        val internalFresh = internalAge != null && internalAge <= 600L && lastInternalAudioLevel > 0.00001f
         val source = when {
             externalFresh -> "External PCM"
             outputFresh -> "Output-mix fallback"
             internalFresh -> "Stillwater internal audio"
             else -> "No fresh audio bus signal"
         }
-        return DiagnosticSnapshot(source, externalFresh, lastExternalPcmRms, externalAge, outputFresh, lastOutputMixRms, outputAge, internalFresh, lastInternalAudioRms, internalAge)
+        return DiagnosticSnapshot(source, externalFresh, lastExternalPcmRms, externalAge, outputFresh, lastOutputMixRms, outputAge, internalFresh, lastInternalAudioLevel, internalAge)
     }
 
     fun snapshot(): Snapshot {
