@@ -57,7 +57,7 @@ private fun nextLuminousSessionSeed(context: Context): LuminousSessionSeed {
 }
 
 /**
- * Bounded scene-content scheduler for the expanded 75-fractal / 19-Atlas catalog.
+ * Bounded scene-content scheduler for the expanded 75-fractal / 22-Atlas catalog.
  * Family history prevents quick repeats and each appearance receives a fresh
  * structural seed. The hybrid procedural Atlas receives a modest selection bias.
  */
@@ -88,7 +88,7 @@ private class LuminousSceneDirector(seed: Float) {
     private fun familyCount(type: Int): Int = when (type) {
         0 -> 75 // Original 67 fractal presets + eight new mathematical families
         1, 2 -> 16 // Original kaleidoscope and neural collections
-        else -> 19 // Twelve original Atlas families + seven procedural systems
+        else -> 22 // Twelve original Atlas families + ten procedural systems
     }
 
     private fun chooseSceneType(): Int {
@@ -1019,37 +1019,6 @@ private class FractalRenderer(
                 float h=clamp(dot(p-a,ab)/max(dot(ab,ab),0.00001),0.0,1.0);
                 return length(p-(a+ab*h));
             }
-            // Three unmistakable Tesla leaders descend from a wide corona and
-            // converge at the exact touch point. Each has a stepped zig-zag trunk,
-            // two long forks, and one short secondary fork. Fixed 3 x 7 work.
-            float teslaBoltDistance(vec2 p,float seed,float age){
-                float best=10.0;
-                for(int bolt=0;bolt<3;bolt++){
-                    float bf=float(bolt);
-                    float angle=seed*6.2831853+bf*2.0943951+0.075*sin(age*1.35+bf*2.1);
-                    vec2 dir=vec2(cos(angle),sin(angle));
-                    vec2 side=vec2(-dir.y,dir.x);
-                    vec2 previous=dir*0.56;
-                    for(int stepIndex=0;stepIndex<7;stepIndex++){
-                        float si=float(stepIndex+1);
-                        float t=1.0-si/7.0;
-                        float jitter=sin(si*12.73+bf*8.31+seed*19.0+age*1.7)*0.052*(1.0-t*0.30);
-                        float jitter2=sin(si*7.17+bf*5.91+seed*11.0-age*1.25)*0.026*(1.0-t*0.25);
-                        vec2 nextPoint=dir*(0.56*t+jitter2)+side*jitter;
-                        best=min(best,segmentDistance(p,previous,nextPoint));
-                        if(stepIndex==1||stepIndex==3||stepIndex==5){
-                            float branchSign=sin(si*4.7+bf*3.1+seed*8.0)>=0.0?1.0:-1.0;
-                            vec2 branchMid=nextPoint+side*branchSign*0.052+dir*0.018;
-                            vec2 branchEnd=branchMid+side*branchSign*0.030-dir*0.035;
-                            best=min(best,segmentDistance(p,nextPoint,branchMid));
-                            best=min(best,segmentDistance(p,branchMid,branchEnd));
-                        }
-                        previous=nextPoint;
-                    }
-                }
-                return best;
-            }
-
             int engineForPreset(int preset){
                 if(preset==0) return 5;
                 if(preset==1) return 0;
@@ -1879,6 +1848,71 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
                 return clamp(fern*0.34+crystal*0.34+flow*0.42,0.0,1.0);
             }
 
+            // Perlin-style gradient noise with four fixed octaves (Equation Atlas: Perlin/fBm).
+            vec2 gradientNoiseDirection(vec2 cell){
+                float a=mathHash(cell+vec2(17.1,31.7))*6.2831853;
+                return vec2(cos(a),sin(a));
+            }
+            float gradientNoise2(vec2 p){
+                vec2 i=floor(p),f=fract(p),u=f*f*(3.0-2.0*f);
+                float n00=dot(gradientNoiseDirection(i),f);
+                float n10=dot(gradientNoiseDirection(i+vec2(1.0,0.0)),f-vec2(1.0,0.0));
+                float n01=dot(gradientNoiseDirection(i+vec2(0.0,1.0)),f-vec2(0.0,1.0));
+                float n11=dot(gradientNoiseDirection(i+vec2(1.0,1.0)),f-vec2(1.0,1.0));
+                return 0.5+0.5*mix(mix(n00,n10,u.x),mix(n01,n11,u.x),u.y);
+            }
+            float perlinRibbonAtlas(vec2 p,float phase,float variant){
+                float sum=0.0,amp=0.5; vec2 q=p*1.8+vec2(phase*0.002,-phase*0.0015);
+                for(int i=0;i<4;i++){
+                    sum+=gradientNoise2(q)*amp;
+                    q=rot2(q*2.03,0.37+variant*0.08); amp*=0.5;
+                }
+                float ridge=abs(sum-0.48);
+                float contour=exp(-ridge*(22.0+variant*8.0));
+                float flow=exp(-abs(gradientNoise2(p*2.1+phase*0.001)-0.5)*12.0);
+                return clamp(contour*0.82+flow*0.18,0.0,1.0);
+            }
+            // Voronoi cell boundaries are the dual graph of a Delaunay triangulation.
+            // This renders both the triangular edge web and its luminous seed vertices.
+            float delaunayAtlas(vec2 p,float phase,float variant){
+                vec2 q=p*(4.2+variant*1.8)+vec2(phase*0.001,-phase*0.0007);
+                vec2 cell=floor(q),f=fract(q);
+                float nearest=2.0,second=2.0; vec2 nearestSite=vec2(0.0);
+                for(int y=-1;y<=1;y++)for(int x=-1;x<=1;x++){
+                    vec2 g=vec2(float(x),float(y)),id=cell+g;
+                    vec2 jitter=vec2(mathHash(id+vec2(3.7,8.1)),mathHash(id+vec2(9.2,2.6)))-0.5;
+                    vec2 site=g+0.5+jitter*0.62;
+                    float d=length(site-f);
+                    if(d<nearest){second=nearest;nearest=d;nearestSite=site;}
+                    else if(d<second){second=d;}
+                }
+                float edge=exp(-abs(second-nearest-0.055)*48.0);
+                float vertex=exp(-nearest*nearest*115.0);
+                float shimmer=0.82+0.18*sin(phase*0.045+nearestSite.x*7.0+nearestSite.y*5.0);
+                return clamp(edge*0.78+vertex*0.62*shimmer,0.0,1.0);
+            }
+            // Boids-inspired flowing swarm: a fixed 12-orb analytic flock. The shared
+            // heading and bounded phase offsets evoke alignment/cohesion without a
+            // per-frame simulation or unbounded particle state.
+            float boidSwarmAtlas(vec2 p,float phase,float variant){
+                float field=0.0;
+                vec2 flockCenter=0.16*vec2(sin(phase*0.012),cos(phase*0.009));
+                for(int i=0;i<12;i++){
+                    float fi=float(i);
+                    float a=fi*2.3999632+phase*0.014;
+                    float lane=0.20+0.035*sin(fi*1.7+phase*0.008);
+                    vec2 radial=vec2(cos(a),sin(a));
+                    vec2 pos=flockCenter+radial*lane+
+                        vec2(sin(phase*0.018+fi*0.71),cos(phase*0.016-fi*0.63))*0.075;
+                    vec2 heading=vec2(-radial.y,radial.x);
+                    vec2 tail=pos-heading*(0.045+variant*0.018);
+                    float orb=exp(-dot(p-pos,p-pos)*(520.0+variant*90.0));
+                    float wake=exp(-segmentDistance(p,pos,tail)*(58.0+variant*12.0))*0.32;
+                    field+=orb+wake;
+                }
+                return clamp(field*0.52,0.0,1.0);
+            }
+
             vec3 mathematicalAtlas(vec2 p,float t,float seed,float bass,float mids,float highs,int mode,float variant){
                 float phase=t+seed*97.0+variant*13.7;
                 // Music reshapes the mathematical coordinates, not just their brightness.
@@ -1908,7 +1942,10 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
                 else if(mode==15) v=cellularAutomataAtlas(q,phase,variant);
                 else if(mode==16) v=stochasticLSystemAtlas(q,phase,variant);
                 else if(mode==17) v=domainWarpAtlas(q,phase,variant);
-                else v=hybridProceduralAtlas(q,phase,variant);
+                else if(mode==18) v=hybridProceduralAtlas(q,phase,variant);
+                else if(mode==19) v=perlinRibbonAtlas(q,phase,variant);
+                else if(mode==20) v=delaunayAtlas(q,phase,variant);
+                else v=boidSwarmAtlas(q,phase,variant);
                 float shimmer=0.82+0.18*sin(t*0.7+phase*0.03+v*8.0)+highs*0.22;
                 vec3 c1=palette(v*2.8+phase*0.018,float(mode)+1.0,variant*7.0);
                 vec3 c2=moodAccent(v*3.2+phase*0.027+variant);
@@ -2441,8 +2478,16 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
                                 particleCenter+=vec2(-sin(angle),cos(angle))*orbit;
                             }
                             vec2 particleDelta=lrScreenUv-particleCenter;
-                            float particleSize=mix(0.0035,0.0085,seedA)*(1.0+0.18*sin(age*2.0+fi));
-                            float particle=exp(-dot(particleDelta,particleDelta)/(particleSize*particleSize));
+                            float particleSize=mix(0.0048,0.0108,seedA)*(1.0+0.16*sin(age*2.0+fi));
+                            vec2 orbCoord=particleDelta/particleSize;
+                            float orbRadius=length(orbCoord);
+                            float orbMask=1.0-smoothstep(0.78,1.0,orbRadius);
+                            float orbDepth=sqrt(max(1.0-orbRadius*orbRadius,0.0));
+                            vec2 orbLightDelta=orbCoord-vec2(-0.31,-0.34);
+                            float orbHighlight=exp(-dot(orbLightDelta,orbLightDelta)*22.0);
+                            float orbRim=exp(-abs(orbRadius-0.82)*18.0)*0.18;
+                            float orbGlow=exp(-orbRadius*2.8)*0.22;
+                            float particle=orbMask*(0.62+0.42*orbDepth)+orbRim;
                             float trail=0.0;
                             if(touchRealm==2){
                                 vec2 previousCenter=center+vec2(cos(angle-0.18),sin(angle-0.18))*max(0.0,particleDistance-0.025);
@@ -2451,7 +2496,10 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
                                 trail=exp(-dot(lrScreenUv-(previousCenter+segment*h),lrScreenUv-(previousCenter+segment*h))*4200.0)*0.34;
                             }
                             vec3 particleHue=tropicalPrism(seedA*2.7+age*0.11+touchVariant*3.0);
-                            touchAdornment+=particleHue*(particle+trail)*particleFade*(0.34+seedB*0.42);
+                            vec3 orbLight=particleHue*particle+vec3(1.0,0.96,0.88)*orbHighlight*0.72;
+                            touchAdornment+=orbLight*particleFade*(0.42+seedB*0.48);
+                            touchAdornment+=particleHue*orbGlow*particleFade*0.16;
+                            touchAdornment+=particleHue*trail*particleFade*(0.34+seedB*0.42);
                         }
                         float core=exp(-dot(delta,delta)*95.0)*particleFade*0.24;
                         touchAdornment+=tropicalPrism(touchVariant*4.0+age*0.15)*core;
@@ -2525,29 +2573,6 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
                     vec3 musicTint=vec3(lrBass*0.10,mids*0.14,highs*0.22)*touchDrive;
                     float halo=exp(-length(delta)*5.2)*fractalShape*(0.12+touchEnergy*0.16);
                     touchTint+=(fractalColor+musicTint)*(fractalShape+halo)*touchMusicGain;
-                    if(touchType==10){
-                        // Three thin, separately branching electrical bolts converge
-                        // at the exact finger location. High bands sharpen the core;
-                        // bass/mids gently modulate its brightness without shaking it.
-                        float boltDistance=teslaBoltDistance(delta,touchVariant,age);
-                        float boltCore=exp(-boltDistance*(980.0+highs*125.0));
-                        float boltGlow=exp(-boltDistance*92.0);
-                        float boltPulse=0.78+0.22*sin(age*7.2+touchVariant*13.0)+touchEnergy*0.20;
-                        vec3 boltHue=mix(vec3(0.40,0.82,1.65),
-                            tropicalPrism(phase+touchVariant*3.0+highs*0.16),0.22);
-                        // A visible three-ring induction corona and bright central
-                        // discharge make this read as a Tesla coil, not three bare lines.
-                        float coilRadius=length(delta);
-                        float coilRingA=exp(-abs(coilRadius-(0.045+0.006*sin(age*5.0)))*155.0);
-                        float coilRingB=exp(-abs(coilRadius-(0.082+0.008*sin(age*4.1+1.2)))*118.0);
-                        float coilRingC=exp(-abs(coilRadius-(0.126+0.010*sin(age*3.3+2.0)))*92.0);
-                        float coilCore=exp(-dot(delta,delta)*1850.0);
-                        float corona=(coilRingA*0.78+coilRingB*0.62+coilRingC*0.42+coilCore*1.25);
-                        touchTint+=boltHue*(boltCore*3.15+boltGlow*0.62+corona*0.92)*
-                            fractalFade*boltPulse*touchMusicGain;
-                        touchTint+=vec3(0.78,0.91,1.25)*(boltCore*1.25+coilCore*0.85)*
-                            fractalFade*boltPulse*touchMusicGain;
-                    }
                 }
 
                 // Touch adornments and fractals are independent of the active scene
