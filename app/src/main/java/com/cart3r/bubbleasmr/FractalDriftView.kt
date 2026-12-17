@@ -57,7 +57,7 @@ private fun nextLuminousSessionSeed(context: Context): LuminousSessionSeed {
 }
 
 /**
- * Bounded scene-content scheduler for the expanded 75-fractal / 22-Atlas catalog.
+ * Bounded scene-content scheduler for the expanded 75-fractal / 26-Atlas catalog.
  * Family history prevents quick repeats and each appearance receives a fresh
  * structural seed. The hybrid procedural Atlas receives a modest selection bias.
  */
@@ -88,7 +88,7 @@ private class LuminousSceneDirector(seed: Float) {
     private fun familyCount(type: Int): Int = when (type) {
         0 -> 75 // Original 67 fractal presets + eight new mathematical families
         1, 2 -> 16 // Original kaleidoscope and neural collections
-        else -> 22 // Twelve original Atlas families + ten procedural systems
+        else -> 26 // Twenty-two existing Atlas families + four new living systems
     }
 
     private fun chooseSceneType(): Int {
@@ -819,23 +819,24 @@ private class FractalRenderer(
                 synchronized(seeds) { seeds.clear() }
                 // Finger-down remains exclusively a live warp gesture. Choose one
                 // bounded touch outcome now; the one object is created only on ACTION_UP.
-                // 0 = one of eleven fractal species (including Tesla), 1 = radial circles,
-                // 2/3 = two particle treatments. All outcomes share the same one-seed slot.
+                // One fractal, circle/mandala, or one of four colored-orb treatments.
+                // All outcomes share the same single-seed slot and fixed shader budget.
                 val outcome = Random.nextInt(100)
-                // Tesla is deliberately weighted so it is a recognizable part of
-                // the touch cycle: 24% of fractal releases, without removing any
-                // of the other eighteen fractal species.
+                // Keep Tesla prominent within the fractal outcomes without removing
+                // any of the other eighteen historical touch-fractal species.
                 val touchSpeciesCode = if (Random.nextFloat() < 0.38f) {
-                    11 // type 10 in touchFractalField = Tesla
+                    11 // type 10 in touchFractalField = historical radial Tesla
                 } else {
                     val otherSpecies = Random.nextInt(0, 18)
                     if (otherSpecies >= 10) otherSpecies + 2 else otherSpecies + 1
                 }
                 val touchRealm = when {
-                    outcome < 62 -> 0 // fractal species
-                    outcome < 79 -> 1 // circle / mandala burst
-                    outcome < 90 -> 2 // neural-like particle filaments
-                    else -> 3 // free particle scatter
+                    outcome < 56 -> 0 // fractal species
+                    outcome < 72 -> 1 // circle / mandala burst
+                    outcome < 79 -> 2 // orbital glass beads
+                    outcome < 86 -> 3 // free glass-orb scatter
+                    outcome < 93 -> 4 // liquid beads: gather and bloom
+                    else -> 5 // neural sparks: connected luminous orbs
                 }
                 pendingTouchKind = 2f + touchSpeciesCode * 0.01f + touchRealm * 0.001f
 
@@ -1660,8 +1661,8 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
             }
 
 """
-        private const val FRAGMENT_PART_B = """            // LUMINOUS MATHEMATICAL ATLAS V1
-            // Twelve bounded 2D mathematical-art generators. All loops have compile-time
+        private const val FRAGMENT_PART_B = """            // LUMINOUS MATHEMATICAL ATLAS — 26 FAMILIES
+            // Twenty-six bounded 2D mathematical-art generators. All loops have compile-time
             // bounds; no raymarching, dynamic allocation, texture feedback or extra pass.
             float mathLine(vec2 p, vec2 a, vec2 b, float width){
                 vec2 ab=b-a; float h=clamp(dot(p-a,ab)/max(dot(ab,ab),0.00001),0.0,1.0);
@@ -1912,6 +1913,74 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
                 }
                 return clamp(field*0.52,0.0,1.0);
             }
+            // Living Coral: an analytic reaction-diffusion-inspired colony. The radial
+            // growth ribs and nested cellular spots evoke coral polyps without a costly
+            // full-resolution Gray-Scott simulation or feedback texture.
+            float livingCoralAtlas(vec2 p,float phase,float variant){
+                float r=max(length(p),0.0001),a=atan(p.y,p.x);
+                float lobes=6.0+floor(variant*4.0);
+                float radialGrowth=0.34+0.10*sin(a*lobes+phase*0.018)+0.035*sin(a*lobes*2.0-phase*0.013);
+                float branchWave=abs(sin(a*lobes+sin(r*12.0-phase*0.02)*1.35));
+                float ribs=exp(-abs(branchWave-r*1.55)*23.0);
+                float growthEdge=exp(-abs(r-radialGrowth)*34.0);
+                float polyps=exp(-abs(sin(r*31.0+sin(a*lobes)*2.0-phase*0.025))*19.0)*
+                    exp(-abs(r-radialGrowth*0.72)*8.0);
+                float innerCells=exp(-abs(sin(a*lobes*1.5+r*18.0+phase*0.02))*22.0)*exp(-r*1.8);
+                return clamp(ribs*0.46+growthEdge*0.40+polyps*0.48+innerCells*0.16,0.0,1.0);
+            }
+            // Cosmic Currents: contours of an analytic stream function. Its rotated
+            // gradient is divergence-free, creating coherent curl-flow channels with
+            // three fixed harmonic scales and no iterative particle simulation.
+            float cosmicCurrentsAtlas(vec2 p,float phase,float variant){
+                vec2 q=rot2(p,0.12*sin(phase*0.012));
+                float psi=sin(q.x*(2.2+variant*0.45)+phase*0.014)*sin(q.y*1.75-phase*0.011);
+                psi+=0.34*sin(q.x*3.7-q.y*2.1+phase*0.008);
+                psi+=0.13*cos(q.x*6.1+q.y*4.2-phase*0.006);
+                float stream=exp(-abs(sin(psi*(8.0+variant*2.0)+phase*0.012))*24.0);
+                float eddy=exp(-abs(length(q-0.28*vec2(sin(phase*0.009),cos(phase*0.008)))-
+                    (0.16+0.035*sin(phase*0.018)))*32.0);
+                return clamp(stream*0.78+eddy*0.22,0.0,1.0);
+            }
+            // Chaotic Silk: a bounded De-Jong/Clifford-style attractor map. Seven
+            // iterations produce woven orbit-trap contours rather than a point cloud.
+            float chaoticSilkAtlas(vec2 p,float phase,float variant){
+                vec2 z=p*0.72+vec2(0.11*sin(phase*0.009),0.09*cos(phase*0.011));
+                float trap=1.0;
+                float aa=1.35+variant*0.34+0.12*sin(phase*0.006);
+                float bb=1.62+variant*0.27+0.10*cos(phase*0.005);
+                for(int i=0;i<7;i++){
+                    float fi=float(i);
+                    z=vec2(sin(aa*z.y+phase*0.004+fi*0.025)-cos(bb*z.x),
+                           sin(bb*z.x-phase*0.003-fi*0.021)-cos(aa*z.y));
+                    trap=min(trap,abs(z.x*0.72+z.y*0.48+0.16*sin(atan(z.y,z.x)*5.0+phase*0.01)));
+                }
+                float lace=exp(-trap*(38.0+variant*8.0));
+                float orbit=exp(-abs(length(z)-0.72)*18.0);
+                return clamp(lace*0.82+orbit*0.18,0.0,1.0);
+            }
+            // Neural Gardens: a fixed eight-stem Physarum/mycelium-inspired network.
+            // Curved branches and return loops make a connected living garden while
+            // keeping all geometry analytic and the work per pixel strictly bounded.
+            float neuralGardenAtlas(vec2 p,float phase,float variant){
+                float field=0.0;
+                for(int i=0;i<8;i++){
+                    float fi=float(i),a=fi*0.78539816+phase*0.006;
+                    vec2 dir=vec2(cos(a),sin(a));
+                    vec2 side=vec2(-dir.y,dir.x);
+                    float reach=0.34+0.10*sin(phase*0.009+fi*0.83)+variant*0.05;
+                    vec2 root=dir*0.055;
+                    vec2 elbow=dir*(reach*0.56)+side*(0.075*sin(phase*0.012+fi));
+                    vec2 tip=dir*reach+side*(0.12*sin(phase*0.010+fi*1.7));
+                    field+=exp(-segmentDistance(p,root,elbow)*58.0);
+                    field+=exp(-segmentDistance(p,elbow,tip)*66.0);
+                    vec2 loopCenter=elbow+side*0.085;
+                    float loopRadius=0.045+0.012*sin(phase*0.014+fi);
+                    field+=exp(-abs(length(p-loopCenter)-loopRadius)*48.0)*0.62;
+                    field+=exp(-dot(p-tip,p-tip)*420.0)*0.72;
+                }
+                float center=exp(-dot(p,p)*38.0);
+                return clamp(field*0.30+center*0.38,0.0,1.0);
+            }
 
             vec3 mathematicalAtlas(vec2 p,float t,float seed,float bass,float mids,float highs,int mode,float variant){
                 float phase=t+seed*97.0+variant*13.7;
@@ -1945,7 +2014,11 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
                 else if(mode==18) v=hybridProceduralAtlas(q,phase,variant);
                 else if(mode==19) v=perlinRibbonAtlas(q,phase,variant);
                 else if(mode==20) v=delaunayAtlas(q,phase,variant);
-                else v=boidSwarmAtlas(q,phase,variant);
+                else if(mode==21) v=boidSwarmAtlas(q,phase,variant);
+                else if(mode==22) v=livingCoralAtlas(q,phase,variant);
+                else if(mode==23) v=cosmicCurrentsAtlas(q,phase,variant);
+                else if(mode==24) v=chaoticSilkAtlas(q,phase,variant);
+                else v=neuralGardenAtlas(q,phase,variant);
                 float shimmer=0.82+0.18*sin(t*0.7+phase*0.03+v*8.0)+highs*0.22;
                 vec3 c1=palette(v*2.8+phase*0.018,float(mode)+1.0,variant*7.0);
                 vec3 c2=moodAccent(v*3.2+phase*0.027+variant);
@@ -2462,9 +2535,9 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
                         float circleShape=(ringA*0.85+ringB*0.42+spokes*exp(-radius*1.6)*0.30+scallop*0.22);
                         vec3 circleHue=tropicalPrism(angle*0.28+radius*2.4+age*0.16+touchVariant*4.0);
                         touchAdornment+=circleHue*circleShape*fade*0.82;
-                    }else if(touchRealm==2||touchRealm==3){
+                    }else if(touchRealm>=2&&touchRealm<=5){
                         float particleFade=fade*(1.0-smoothstep(5.2,6.2,age));
-                        float scatterRadius=0.10+age*(touchRealm==2?0.105:0.145);
+                        float scatterRadius=0.10+age*(touchRealm==2?0.105:(touchRealm==3?0.145:0.12));
                         float mode=float(mod(floor(fract(s.w)*100.0+0.5),10.0));
                         for(int pi=0;pi<14;pi++){
                             float fi=float(pi);
@@ -2472,13 +2545,22 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
                             float seedB=worldHash(s.x*211.3-s.y*67.9+fi*31.71+touchVariant*9.0);
                             float angle=seedA*6.2831853+fi*2.3999632+age*(0.18+seedB*0.34)*(mod(fi,2.0)<1.0?1.0:-1.0);
                             float particleDistance=scatterRadius*(0.28+seedB*0.82);
+                            if(touchRealm==4){
+                                float gather=0.5+0.5*sin(age*1.35+fi*0.61+mode);
+                                particleDistance*=mix(0.34,1.12,gather);
+                            }
                             vec2 particleCenter=center+vec2(cos(angle),sin(angle))*particleDistance;
                             if(touchRealm==2){
                                 float orbit=0.025*sin(age*1.5+fi*0.8+mode);
                                 particleCenter+=vec2(-sin(angle),cos(angle))*orbit;
+                            }else if(touchRealm==4){
+                                particleCenter+=vec2(-sin(angle),cos(angle))*0.018*sin(age*1.1+fi*0.43);
                             }
                             vec2 particleDelta=lrScreenUv-particleCenter;
-                            float particleSize=mix(0.0048,0.0108,seedA)*(1.0+0.16*sin(age*2.0+fi));
+                            float touchDrive=clamp(uTouchSensitivity,0.70,1.75);
+                            float orbPulse=(touchRealm==4?(1.0+0.28*sin(age*1.7+fi*0.9)):1.0)*
+                                (1.0+lrBass*0.13*touchDrive+mids*0.08*touchDrive+highs*0.05*touchDrive);
+                            float particleSize=mix(0.0052,0.0118,seedA)*(1.0+0.16*sin(age*2.0+fi))*orbPulse;
                             vec2 orbCoord=particleDelta/particleSize;
                             float orbRadius=length(orbCoord);
                             float orbMask=1.0-smoothstep(0.78,1.0,orbRadius);
@@ -2494,12 +2576,17 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
                                 vec2 segment=particleCenter-previousCenter;
                                 float h=clamp(dot(lrScreenUv-previousCenter,segment)/(dot(segment,segment)+0.00001),0.0,1.0);
                                 trail=exp(-dot(lrScreenUv-(previousCenter+segment*h),lrScreenUv-(previousCenter+segment*h))*4200.0)*0.34;
+                            }else if(touchRealm==5){
+                                float neighborAngle=angle-2.3999632;
+                                vec2 neighborCenter=center+vec2(cos(neighborAngle),sin(neighborAngle))*particleDistance*0.88;
+                                trail=exp(-segmentDistance(lrScreenUv,particleCenter,neighborCenter)*92.0)*0.42;
                             }
-                            vec3 particleHue=tropicalPrism(seedA*2.7+age*0.11+touchVariant*3.0);
+                            vec3 particleHue=tropicalPrism(seedA*2.7+age*0.11+touchVariant*3.0+float(touchRealm)*0.31);
                             vec3 orbLight=particleHue*particle+vec3(1.0,0.96,0.88)*orbHighlight*0.72;
-                            touchAdornment+=orbLight*particleFade*(0.42+seedB*0.48);
-                            touchAdornment+=particleHue*orbGlow*particleFade*0.16;
-                            touchAdornment+=particleHue*trail*particleFade*(0.34+seedB*0.42);
+                            touchAdornment+=orbLight*particleFade*(0.46+seedB*0.52);
+                            touchAdornment+=particleHue*orbGlow*particleFade*(touchRealm==4?0.24:0.19)*
+                                (1.0+highs*0.12*touchDrive);
+                            touchAdornment+=particleHue*trail*particleFade*(touchRealm==5?0.62:(0.34+seedB*0.42));
                         }
                         float core=exp(-dot(delta,delta)*95.0)*particleFade*0.24;
                         touchAdornment+=tropicalPrism(touchVariant*4.0+age*0.15)*core;
