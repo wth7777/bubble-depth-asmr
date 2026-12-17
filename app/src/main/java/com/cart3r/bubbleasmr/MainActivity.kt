@@ -581,6 +581,19 @@ private fun StillwaterApp(audio: AsmrAudioEngine, prefs: android.content.SharedP
                                 }
                                 Text("Capture: ${captureDiagnostic.serviceState}", color = Pearl, fontSize = 9.sp)
                                 Text(
+                                    "Recorder: ${captureDiagnostic.recorderState}" +
+                                        (captureDiagnostic.audioSessionId?.let { " · session $it" } ?: ""),
+                                    color = Pearl, fontSize = 9.sp
+                                )
+                                Text("Output devices: ${captureDiagnostic.outputDevices}", color = Mist, fontSize = 8.sp)
+                                Text("Recording config: ${captureDiagnostic.recordingConfig}", color = Mist, fontSize = 8.sp)
+                                Text(
+                                    "PCM reads: ${captureDiagnostic.readBlocks} blocks · last ${captureDiagnostic.lastReadCount}" +
+                                        (captureDiagnostic.lastReadError?.let { " · error $it" } ?: "") +
+                                        " · peak ${captureDiagnostic.lastPcmPeak}",
+                                    color = Mist, fontSize = 8.sp
+                                )
+                                Text(
                                     "Android: ${captureDiagnostic.frameworkSilenced?.let { if (it) "silenced" else "not silenced" } ?: "not reported"}",
                                     color = if (captureDiagnostic.frameworkSilenced == true) Gold else Mist,
                                     fontSize = 9.sp

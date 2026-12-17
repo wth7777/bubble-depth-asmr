@@ -39,23 +39,61 @@ object FractalExternalMusicCapture {
         val frameworkSilenced: Boolean? = null,
         val lastPcmRms: Float = 0f,
         val lastPcmAtNanos: Long = 0L,
-        val lastError: String? = null
+        val lastError: String? = null,
+        val recorderState: String = "not created",
+        val audioSessionId: Int? = null,
+        val outputDevices: String = "not reported",
+        val recordingConfig: String = "not reported",
+        val readBlocks: Long = 0L,
+        val lastReadCount: Int = 0,
+        val lastReadError: Int? = null,
+        val lastPcmPeak: Int = 0
     )
 
     @Volatile private var diagnostic = DiagnosticSnapshot()
 
     fun diagnosticSnapshot(): DiagnosticSnapshot = diagnostic
 
+    @Synchronized
     internal fun reportServiceState(state: String, running: Boolean, error: String? = null) {
         diagnostic = diagnostic.copy(serviceState = state, serviceRunning = running, lastError = error)
     }
 
+    @Synchronized
     internal fun reportFrameworkSilenced(silenced: Boolean) {
         diagnostic = diagnostic.copy(frameworkSilenced = silenced)
     }
 
-    internal fun reportPcm(rms: Float) {
-        diagnostic = diagnostic.copy(lastPcmRms = rms, lastPcmAtNanos = System.nanoTime())
+    @Synchronized
+    internal fun reportPcm(rms: Float, peak: Int, count: Int) {
+        diagnostic = diagnostic.copy(
+            lastPcmRms = rms,
+            lastPcmAtNanos = System.nanoTime(),
+            readBlocks = diagnostic.readBlocks + 1L,
+            lastReadCount = count,
+            lastReadError = null,
+            lastPcmPeak = peak
+        )
+    }
+
+    @Synchronized
+    internal fun reportRecorder(state: String, sessionId: Int? = null) {
+        diagnostic = diagnostic.copy(recorderState = state, audioSessionId = sessionId)
+    }
+
+    @Synchronized
+    internal fun reportOutputDevices(signature: String) {
+        diagnostic = diagnostic.copy(outputDevices = signature)
+    }
+
+    @Synchronized
+    internal fun reportRecordingConfig(description: String, silenced: Boolean?) {
+        diagnostic = diagnostic.copy(recordingConfig = description, frameworkSilenced = silenced)
+    }
+
+    @Synchronized
+    internal fun reportReadError(code: Int) {
+        diagnostic = diagnostic.copy(lastReadError = code, recorderState = "read error $code")
     }
 
     fun hasCapturePermission(context: Context): Boolean =
@@ -148,6 +186,9 @@ class FractalPlaybackCaptureService : Service() {
                     "EXTERNAL_CAPTURE_CONFIG_MISSING session=$sessionId activeConfigs=${configs.size} " +
                         "availableOutputs=$lastOutputSignature"
                 )
+                FractalExternalMusicCapture.reportRecordingConfig(
+                    "session $sessionId not found · active=${configs.size}", null
+                )
                 updateCaptureStatus("Capture config unavailable · awaiting external PCM")
                 return
             }
@@ -158,6 +199,11 @@ class FractalPlaybackCaptureService : Service() {
             val deviceChannels = runCatching { config.format.channelCount }.getOrDefault(0)
             val silenced = runCatching { config.isClientSilenced }.getOrDefault(false)
             FractalExternalMusicCapture.reportFrameworkSilenced(silenced)
+            FractalExternalMusicCapture.reportRecordingConfig(
+                "session=$sessionId input=$inputType client=${clientRate}Hz/${clientChannels}ch " +
+                    "device=${deviceRate}Hz/${deviceChannels}ch silenced=$silenced",
+                silenced
+            )
             Log.i(
                 TAG,
                 "EXTERNAL_CAPTURE_CONFIG silenced=$silenced session=$sessionId " +
@@ -271,6 +317,9 @@ class FractalPlaybackCaptureService : Service() {
         FractalAudioBus.setExternalCaptureActive(false)
         val (record, bufferBytes) = createPlaybackRecorder(mediaProjection)
         recorder = record
+        FractalExternalMusicCapture.reportRecorder(
+            "initialized · starting", runCatching { record.audioSessionId }.getOrNull()
+        )
         try {
             // Register before startRecording so route/recording configuration changes
             // are visible from the first capture frame.
@@ -293,6 +342,10 @@ class FractalPlaybackCaptureService : Service() {
         }
 
         val generation = captureGeneration.incrementAndGet()
+        FractalExternalMusicCapture.reportRecorder(
+            "recording · state=${record.recordingState}", runCatching { record.audioSessionId }.getOrNull()
+        )
+        refreshRecordingConfiguration(record, "after-start")
         updateCaptureStatus("Listening for eligible music · output-mix fallback until signal confirmed")
         FractalExternalMusicCapture.reportServiceState("Recorder running · waiting for external PCM", true)
         lastNonSilentCaptureMs = SystemClock.elapsedRealtime()
@@ -342,7 +395,7 @@ class FractalPlaybackCaptureService : Service() {
                         blockEnergy += normalized * normalized
                     }
                     val blockRms = sqrt(blockEnergy / count.coerceAtLeast(1))
-                    FractalExternalMusicCapture.reportPcm(blockRms.toFloat())
+                    FractalExternalMusicCapture.reportPcm(blockRms.toFloat(), peakSinceBlock(buffer, count), count)
                     if (blockRms >= CAPTURE_SIGNAL_RMS) {
                         lastNonSilentCaptureMs = nowMs
                         silenceRecoveryAttempted = false
@@ -432,6 +485,7 @@ class FractalPlaybackCaptureService : Service() {
                         peakSinceReport = 0
                     }
                 } else if (count < 0) {
+                    FractalExternalMusicCapture.reportReadError(count)
                     Log.w(TAG, "EXTERNAL_CAPTURE_READ_ERROR code=$count generation=$generation; recovery queued")
                     if (running.get() && captureGeneration.get() == generation) {
                         mainHandler.post {
@@ -452,11 +506,55 @@ class FractalPlaybackCaptureService : Service() {
         }
     }
 
+    /** Snapshot the framework recording configuration as well as listening for callbacks. */
+    private fun refreshRecordingConfiguration(record: AudioRecord, reason: String) {
+        if (Build.VERSION.SDK_INT < 29) return
+        runCatching {
+            val sessionId = record.audioSessionId
+            val configs = audioManager.activeRecordingConfigurations
+            val config = configs.firstOrNull { it.clientAudioSessionId == sessionId }
+            if (config == null) {
+                FractalExternalMusicCapture.reportRecordingConfig(
+                    "session $sessionId not found · active=${configs.size} · $reason", null
+                )
+                Log.w(TAG, "EXTERNAL_CAPTURE_CONFIG_SNAPSHOT_MISSING session=$sessionId active=${configs.size} reason=$reason")
+            } else {
+                val silenced = config.isClientSilenced
+                val inputType = runCatching { config.audioDevice.type }.getOrDefault(-1)
+                val clientRate = config.clientFormat.sampleRate
+                val deviceRate = config.format.sampleRate
+                val clientChannels = config.clientFormat.channelCount
+                val deviceChannels = config.format.channelCount
+                FractalExternalMusicCapture.reportRecordingConfig(
+                    "session=$sessionId input=$inputType client=${clientRate}Hz/${clientChannels}ch " +
+                        "device=${deviceRate}Hz/${deviceChannels}ch silenced=$silenced",
+                    silenced
+                )
+                Log.i(TAG, "EXTERNAL_CAPTURE_CONFIG_SNAPSHOT reason=$reason silenced=$silenced session=$sessionId " +
+                    "inputType=$inputType clientRate=$clientRate deviceRate=$deviceRate " +
+                    "clientChannels=$clientChannels deviceChannels=$deviceChannels active=${configs.size}")
+            }
+        }.onFailure {
+            FractalExternalMusicCapture.reportRecordingConfig("snapshot failed · ${it.javaClass.simpleName}", null)
+            Log.w(TAG, "EXTERNAL_CAPTURE_CONFIG_SNAPSHOT_FAILED reason=$reason", it)
+        }
+    }
+
+    private fun peakSinceBlock(samples: ShortArray, count: Int): Int {
+        var peak = 0
+        for (i in 0 until count.coerceAtMost(samples.size)) {
+            val magnitude = kotlin.math.abs(samples[i].toInt())
+            if (magnitude > peak) peak = magnitude
+        }
+        return peak
+    }
+
     private fun registerOutputDeviceCallback() {
         if (routeCallbackRegistered) return
         lastOutputSignature = outputDeviceSignature()
         audioManager.registerAudioDeviceCallback(outputDeviceCallback, mainHandler)
         routeCallbackRegistered = true
+        FractalExternalMusicCapture.reportOutputDevices(lastOutputSignature)
         Log.i(TAG, "EXTERNAL_CAPTURE_OUTPUT_DEVICES_INITIAL availableOutputs=$lastOutputSignature")
     }
 
@@ -465,6 +563,7 @@ class FractalPlaybackCaptureService : Service() {
         if (nextSignature == lastOutputSignature) return
         val previous = lastOutputSignature
         lastOutputSignature = nextSignature
+        FractalExternalMusicCapture.reportOutputDevices(nextSignature)
         restartAttempts = 0
         silenceRecoveryAttempted = false
         Log.i(TAG, "EXTERNAL_CAPTURE_OUTPUT_DEVICES_CHANGED event=$event oldAvailable=$previous newAvailable=$nextSignature")
@@ -540,6 +639,7 @@ class FractalPlaybackCaptureService : Service() {
         val activeRecorder = recorder
         recorder = null
         if (activeRecorder != null) {
+            FractalExternalMusicCapture.reportRecorder("stopping", runCatching { activeRecorder.audioSessionId }.getOrNull())
             if (recordingCallbackRegistered) {
                 if (Build.VERSION.SDK_INT >= 29) {
                     runCatching { activeRecorder.unregisterAudioRecordingCallback(recordingCallback) }
@@ -548,6 +648,7 @@ class FractalPlaybackCaptureService : Service() {
             }
             runCatching { activeRecorder.stop() }
             runCatching { activeRecorder.release() }
+            FractalExternalMusicCapture.reportRecorder("stopped", null)
         }
         val activeWorker = worker
         worker = null
