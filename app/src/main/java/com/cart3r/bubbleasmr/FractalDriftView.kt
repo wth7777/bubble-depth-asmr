@@ -1661,7 +1661,7 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
             }
 
 """
-        private const val FRAGMENT_PART_B = """            // LUMINOUS MATHEMATICAL ATLAS — 26 FAMILIES
+        private const val FRAGMENT_PART_B1 = """            // LUMINOUS MATHEMATICAL ATLAS — 26 FAMILIES
             // Twenty-six bounded 2D mathematical-art generators. All loops have compile-time
             // bounds; no raymarching, dynamic allocation, texture feedback or extra pass.
             float mathLine(vec2 p, vec2 a, vec2 b, float width){
@@ -2179,7 +2179,8 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
                     vec2 kaleidoPlane=vec2(cos(foldedAngle),sin(foldedAngle))*length(plane);
                     plane=mix(plane,kaleidoPlane,0.94);
                 }
-                vec3 fractalSample=vec3(0.5,0.0,0.0);
+    """
+        private const val FRAGMENT_PART_B2 = """            vec3 fractalSample=vec3(0.5,0.0,0.0);
                 if(fractalWeight>0.001){
                     fractalSample=fractalField(plane,family,phase+mids*0.16+highs*0.055);
                 }
@@ -2671,7 +2672,12 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
                 col=pow(col,vec3(0.94));
                 fragColor=vec4(clamp(col,vec3(0.0),vec3(1.0)),1.0);
             }"""
-        // Runtime concatenation keeps each JVM CONSTANT_Utf8 entry below 65,535 bytes.
-        private val FRAGMENT: String = FRAGMENT_PART_A + FRAGMENT_PART_B
+        // Assemble at runtime: never let Kotlin constant-fold the complete GLSL source
+        // into one JVM CONSTANT_Utf8 entry (the class-file limit is 65,535 bytes).
+        private val FRAGMENT: String = buildString(FRAGMENT_PART_A.length + FRAGMENT_PART_B1.length + FRAGMENT_PART_B2.length) {
+            append(FRAGMENT_PART_A)
+            append(FRAGMENT_PART_B1)
+            append(FRAGMENT_PART_B2)
+        }
     }
 }
