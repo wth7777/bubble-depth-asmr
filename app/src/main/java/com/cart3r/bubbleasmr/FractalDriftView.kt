@@ -1820,8 +1820,8 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
                 for(int i=0;i<15;i++){
                     if(float(i)<row) state=(state<<1u)^(state>>1u);
                 }
-                uint active=(state>>uint(x))&1u;
-                float alive=float(active);
+                uint cellBit=(state>>uint(x))&1u;
+                float alive=float(cellBit);
                 float gridLine=exp(-abs(fract((p.x+1.0)*16.0)-0.5)*34.0);
                 return max(alive,gridLine*alive*0.55);
             }
