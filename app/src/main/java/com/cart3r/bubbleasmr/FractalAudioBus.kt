@@ -17,6 +17,9 @@ import java.util.concurrent.ConcurrentHashMap
  */
 object FractalAudioBus {
     @Volatile private var enabled = false
+    // User opt-in gate for every other-app input path. Kept separate from the
+    // renderer lifecycle so pausing the GL view does not change the user's choice.
+    @Volatile private var externalInputEnabled = false
     @Volatile private var externalCaptureActive = false
 
     @Volatile private var internalBass = 0f
@@ -68,8 +71,9 @@ object FractalAudioBus {
      * but must never disable or clear the dedicated MediaPlayer analyzer.
      */
     fun setExternalCaptureActive(value: Boolean) {
-        externalCaptureActive = value
-        LuminousSpectrumBus.setExternalActive(value)
+        val active = value && externalInputEnabled
+        externalCaptureActive = active
+        LuminousSpectrumBus.setExternalActive(active)
         LuminousSpectrumBus.clearExternal()
         // A new AudioRecord session must establish its own fresh signal before it
         // suppresses the output-mix fallback. Never carry stale Bluetooth-route data.
@@ -79,12 +83,35 @@ object FractalAudioBus {
         externalBass = 0f
         externalMids = 0f
         externalHighs = 0f
-        if (value) {
+        if (active) {
             outputMixBass = 0f
             outputMixMids = 0f
             outputMixHighs = 0f
         }
     }
+
+    /**
+     * Explicit user opt-in for all other-app audio inputs. OFF blocks both
+     * MediaProjection PCM and the legacy session-0 output-mix fallback.
+     * Stillwater MediaPlayer analysis remains independent and is not cleared.
+     */
+    fun setExternalInputEnabled(value: Boolean) {
+        externalInputEnabled = value
+        if (!value) {
+            setExternalCaptureActive(false)
+            outputMixBass = 0f
+            outputMixMids = 0f
+            outputMixHighs = 0f
+            lastOutputMixAtNs = 0L
+            lastOutputMixRms = 0f
+            FractalOutputMixAnalyzer.setEnabled(false)
+            LuminousSpectrumBus.removeInternal("fractal:output_mix")
+        } else if (enabled) {
+            FractalOutputMixAnalyzer.setEnabled(true)
+        }
+    }
+
+    fun isExternalInputEnabled(): Boolean = externalInputEnabled
 
     private fun hasFreshExternalSignal(nowNs: Long = System.nanoTime()): Boolean =
         externalCaptureActive && lastExternalSignalNs > 0L &&
@@ -96,7 +123,7 @@ object FractalAudioBus {
         // This is the shared renderer/legacy-output gate, not the MediaPlayer gate.
         // MediaPlayer Visualizers own their lifecycle and must survive External Audio OFF.
         enabled = value
-        FractalOutputMixAnalyzer.setEnabled(value)
+        FractalOutputMixAnalyzer.setEnabled(value && externalInputEnabled)
         if (!value) {
             externalCaptureActive = false
             internalBass = 0f; internalMids = 0f; internalHighs = 0f
@@ -200,7 +227,7 @@ object FractalAudioBus {
     fun publishOutputMix(bass: Float, mids: Float, highs: Float) {
         // Keep the Android output-mix analyzer as a fallback while external capture
         // is active but delivering silence or has gone stale after a route change.
-        if (!enabled || hasFreshExternalSignal()) return
+        if (!enabled || !externalInputEnabled || hasFreshExternalSignal()) return
         lastOutputMixAtNs = System.nanoTime()
         lastOutputMixRms = max(bass.coerceIn(0f, 1f), max(mids.coerceIn(0f, 1f), highs.coerceIn(0f, 1f)))
         outputMixBass = smooth(outputMixBass, bass.coerceIn(0f, 1f), if (bass > outputMixBass) 0.42f else 0.085f)
@@ -248,7 +275,7 @@ object FractalAudioBus {
 
     /** Mono signed 16-bit PCM from Android playback capture of other apps. */
     fun publishPcm(samples: ShortArray, count: Int, sampleRate: Int) {
-        if (!enabled || count <= 0 || sampleRate <= 0) return
+        if (!enabled || !externalInputEnabled || count <= 0 || sampleRate <= 0) return
         // Reassert selection after app lifecycle pauses/resumes while capture remains active.
         externalCaptureActive = true
         LuminousSpectrumBus.setExternalActive(true)
@@ -320,7 +347,7 @@ object FractalAudioBus {
         // duplicating the app's own playback in the external-priority mode.
         val useInternal = enabled
         val useExternal = enabled && hasFreshExternalSignal()
-        val useOutputMix = enabled && !useExternal
+        val useOutputMix = enabled && externalInputEnabled && !useExternal
 
         val bass = combine(
             combine(

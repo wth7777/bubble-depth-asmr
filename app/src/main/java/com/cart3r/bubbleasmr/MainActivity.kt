@@ -222,6 +222,7 @@ class MainActivity : ComponentActivity() {
         if (granted) {
             launchExternalPlaybackConsent()
         } else {
+            FractalAudioBus.setExternalInputEnabled(false)
             Toast.makeText(this, "Allow audio permission to react to music from other apps.", Toast.LENGTH_LONG).show()
         }
     }
@@ -246,13 +247,19 @@ class MainActivity : ComponentActivity() {
         if (result.resultCode == RESULT_OK && data != null) {
             val started = FractalExternalMusicCapture.start(this, result.resultCode, data)
             if (!started) {
+                FractalAudioBus.setExternalInputEnabled(false)
                 Toast.makeText(this, "External music capture could not start.", Toast.LENGTH_LONG).show()
             }
+        } else {
+            // Consent cancellation must not leave the output-mix fallback enabled.
+            FractalAudioBus.setExternalInputEnabled(false)
         }
     }
 
     private fun requestExternalMusicCapture() {
+        FractalAudioBus.setExternalInputEnabled(true)
         if (Build.VERSION.SDK_INT < 29) {
+            FractalAudioBus.setExternalInputEnabled(false)
             Toast.makeText(this, "External app music capture requires Android 10 or newer.", Toast.LENGTH_LONG).show()
             return
         }
@@ -274,6 +281,9 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun stopExternalMusicCapture() {
+        // External Audio OFF gates both playback-capture PCM and the legacy
+        // output-mix fallback, without touching Stillwater's own MediaPlayer bus.
+        FractalAudioBus.setExternalInputEnabled(false)
         FractalExternalMusicCapture.stop(this)
     }
 
