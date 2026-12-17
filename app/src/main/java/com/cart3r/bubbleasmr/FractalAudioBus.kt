@@ -36,6 +36,25 @@ object FractalAudioBus {
     @Volatile private var externalHighs = 0f
     @Volatile private var lastExternalDiagnosticNs = 0L
     @Volatile private var lastExternalSignalNs = 0L
+    @Volatile private var lastExternalPcmAtNs = 0L
+    @Volatile private var lastExternalPcmRms = 0f
+    @Volatile private var lastOutputMixAtNs = 0L
+    @Volatile private var lastOutputMixRms = 0f
+    @Volatile private var lastInternalAudioAtNs = 0L
+    @Volatile private var lastInternalAudioRms = 0f
+
+    data class DiagnosticSnapshot(
+        val selectedSource: String,
+        val externalPcmFresh: Boolean,
+        val externalPcmRms: Float,
+        val externalPcmAgeMs: Long?,
+        val outputMixFresh: Boolean,
+        val outputMixRms: Float,
+        val outputMixAgeMs: Long?,
+        val internalAudioFresh: Boolean,
+        val internalAudioRms: Float,
+        val internalAudioAgeMs: Long?
+    )
 
     // PCM analyzers for procedural and healing audio (per-stream)
     private val pcmAnalyzers = ConcurrentHashMap<String, PcmBandAnalyzer>()
@@ -84,6 +103,10 @@ object FractalAudioBus {
             outputMixBass = 0f; outputMixMids = 0f; outputMixHighs = 0f
             externalBass = 0f; externalMids = 0f; externalHighs = 0f
             lastExternalSignalNs = 0L
+            lastInternalAudioAtNs = 0L
+            lastInternalAudioRms = 0f
+            lastOutputMixAtNs = 0L
+            lastOutputMixRms = 0f
             LuminousSpectrumBus.setExternalActive(false)
             LuminousSpectrumBus.clearExternal()
             pcmAnalyzers.keys.forEach { key -> LuminousSpectrumBus.removeInternal("fractal:$key") }
@@ -96,6 +119,8 @@ object FractalAudioBus {
     /** Generated/procedural internal AudioTrack analysis. */
     fun publishInternal(bass: Float, mids: Float, highs: Float) {
         if (!enabled) return
+        lastInternalAudioAtNs = System.nanoTime()
+        lastInternalAudioRms = max(bass.coerceIn(0f, 1f), max(mids.coerceIn(0f, 1f), highs.coerceIn(0f, 1f)))
         internalBass = smooth(internalBass, bass.coerceIn(0f, 1f), 0.22f)
         internalMids = smooth(internalMids, mids.coerceIn(0f, 1f), 0.18f)
         internalHighs = smooth(internalHighs, highs.coerceIn(0f, 1f), 0.24f)
@@ -104,6 +129,8 @@ object FractalAudioBus {
     /** Dedicated FFT channel for Stillwater's built-in MediaPlayer tracks. */
     fun publishMediaPlayer(bass: Float, mids: Float, highs: Float) {
         // Always accept internal MediaPlayer readings, including during external capture.
+        lastInternalAudioAtNs = System.nanoTime()
+        lastInternalAudioRms = max(bass.coerceIn(0f, 1f), max(mids.coerceIn(0f, 1f), highs.coerceIn(0f, 1f)))
         mediaBass = smooth(mediaBass, bass.coerceIn(0f, 1f), 0.28f)
         mediaMids = smooth(mediaMids, mids.coerceIn(0f, 1f), 0.22f)
         mediaHighs = smooth(mediaHighs, highs.coerceIn(0f, 1f), 0.30f)
@@ -156,6 +183,8 @@ object FractalAudioBus {
     }
 
     private fun publishInternalPcmFrame(frame: LuminousAudioFrame) {
+        lastInternalAudioAtNs = System.nanoTime()
+        lastInternalAudioRms = frame.rms.coerceIn(0f, 1f)
         internalBass = smooth(internalBass, frame.bass.coerceIn(0f, 1f), 0.22f)
         internalMids = smooth(internalMids, frame.mids.coerceIn(0f, 1f), 0.18f)
         internalHighs = smooth(internalHighs, frame.highs.coerceIn(0f, 1f), 0.24f)
@@ -166,6 +195,8 @@ object FractalAudioBus {
         // Keep the Android output-mix analyzer as a fallback while external capture
         // is active but delivering silence or has gone stale after a route change.
         if (!enabled || hasFreshExternalSignal()) return
+        lastOutputMixAtNs = System.nanoTime()
+        lastOutputMixRms = max(bass.coerceIn(0f, 1f), max(mids.coerceIn(0f, 1f), highs.coerceIn(0f, 1f)))
         outputMixBass = smooth(outputMixBass, bass.coerceIn(0f, 1f), if (bass > outputMixBass) 0.42f else 0.085f)
         outputMixMids = smooth(outputMixMids, mids.coerceIn(0f, 1f), if (mids > outputMixMids) 0.34f else 0.075f)
         outputMixHighs = smooth(outputMixHighs, highs.coerceIn(0f, 1f), if (highs > outputMixHighs) 0.46f else 0.10f)
@@ -221,7 +252,9 @@ object FractalAudioBus {
             energy += sample * sample
         }
         val rms = sqrt(energy / min(count, samples.size).coerceAtLeast(1)).toFloat()
-        if (rms >= EXTERNAL_SIGNAL_RMS) lastExternalSignalNs = System.nanoTime()
+        lastExternalPcmAtNs = System.nanoTime()
+        lastExternalPcmRms = rms
+        if (rms >= EXTERNAL_SIGNAL_RMS) lastExternalSignalNs = lastExternalPcmAtNs
         var spectrumAnalyzer = externalSpectrumAnalyzer
         if (spectrumAnalyzer == null || externalSpectrumSampleRate != sampleRate) {
             synchronized(this) {
@@ -255,6 +288,22 @@ object FractalAudioBus {
                     "signalFresh=${hasFreshExternalSignal(now)} samples=$count rate=$sampleRate"
             )
         }
+    }
+
+    fun diagnosticSnapshot(nowNs: Long = System.nanoTime()): DiagnosticSnapshot {
+        val externalAge = if (lastExternalPcmAtNs == 0L) null else ((nowNs - lastExternalPcmAtNs).coerceAtLeast(0L) / 1_000_000L)
+        val outputAge = if (lastOutputMixAtNs == 0L) null else ((nowNs - lastOutputMixAtNs).coerceAtLeast(0L) / 1_000_000L)
+        val externalFresh = hasFreshExternalSignal(nowNs)
+        val outputFresh = outputAge != null && outputAge <= 600L && lastOutputMixRms > 0.00001f
+        val internalAge = if (lastInternalAudioAtNs == 0L) null else ((nowNs - lastInternalAudioAtNs).coerceAtLeast(0L) / 1_000_000L)
+        val internalFresh = internalAge != null && internalAge <= 600L && lastInternalAudioRms > 0.00001f
+        val source = when {
+            externalFresh -> "External PCM"
+            outputFresh -> "Output-mix fallback"
+            internalFresh -> "Stillwater internal audio"
+            else -> "No fresh audio bus signal"
+        }
+        return DiagnosticSnapshot(source, externalFresh, lastExternalPcmRms, externalAge, outputFresh, lastOutputMixRms, outputAge, internalFresh, lastInternalAudioRms, internalAge)
     }
 
     fun snapshot(): Snapshot {

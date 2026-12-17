@@ -21,6 +21,18 @@ object LuminousSpectrumBus {
     private var smoothBeat = 0f
     private var smoothFlux = 0f
     private var smoothCentroid = 0f
+    private var rendererSnapshotCount = 0L
+    private var lastRendererSnapshotNs = 0L
+    private var lastRendererSelectedExternal = false
+
+    data class DiagnosticSnapshot(
+        val externalFrameFresh: Boolean,
+        val externalRms: Float,
+        val externalPeakBand: Float,
+        val rendererSnapshotCount: Long,
+        val rendererSnapshotAgeMs: Long?,
+        val rendererSelectedExternal: Boolean
+    )
 
     @Synchronized fun publishInternal(id: String, frame: LuminousSpectrumFrame, gain: Float = 1f) {
         internal[id] = Entry(frame, gain.coerceIn(0f, 1f))
@@ -49,6 +61,9 @@ object LuminousSpectrumBus {
         val useExternal = externalActive &&
             fresh(external.frame, nowNanos) &&
             external.frame.rms >= EXTERNAL_SIGNAL_RMS
+        rendererSnapshotCount++
+        lastRendererSnapshotNs = nowNanos
+        lastRendererSelectedExternal = useExternal
         val selected = if (useExternal) external.frame else aggregateInternal(nowNanos)
         if (lastExternal != useExternal) {
             smoothBands.fill(0f)
@@ -86,6 +101,20 @@ object LuminousSpectrumBus {
             centroid = smoothCentroid,
             rms = selected.rms,
             timestampNanos = nowNanos
+        )
+    }
+
+    @Synchronized fun diagnosticSnapshot(nowNanos: Long = System.nanoTime()): DiagnosticSnapshot {
+        val externalFresh = externalActive && fresh(external.frame, nowNanos) && external.frame.rms >= EXTERNAL_SIGNAL_RMS
+        val peak = external.frame.bands.maxOrNull() ?: 0f
+        val rendererAge = if (lastRendererSnapshotNs == 0L) null else ((nowNanos - lastRendererSnapshotNs).coerceAtLeast(0L) / 1_000_000L)
+        return DiagnosticSnapshot(
+            externalFrameFresh = externalFresh,
+            externalRms = external.frame.rms,
+            externalPeakBand = peak,
+            rendererSnapshotCount = rendererSnapshotCount,
+            rendererSnapshotAgeMs = rendererAge,
+            rendererSelectedExternal = lastRendererSelectedExternal
         )
     }
 

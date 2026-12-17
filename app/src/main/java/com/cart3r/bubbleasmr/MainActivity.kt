@@ -26,6 +26,7 @@ import com.cart3r.bubbleasmr.audio.SleepTimerController
 import com.cart3r.bubbleasmr.audio.StillwaterAudioSession
 import com.cart3r.bubbleasmr.audio.StillwaterPlaybackService
 import com.cart3r.bubbleasmr.audio.BinauralBeatPresets
+import com.cart3r.bubbleasmr.audio.LuminousSpectrumBus
 import com.cart3r.bubbleasmr.ui.BinauralBeatPanel
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -373,6 +374,22 @@ private fun StillwaterApp(audio: AsmrAudioEngine, prefs: android.content.SharedP
     var audioSensitivity by remember { mutableStateOf(prefs.getFloat("luminous_audio_sensitivity", 1.0f)) }
     var mood by remember { mutableStateOf(prefs.getInt("luminous_mood", 0).coerceIn(0, 5)) }
     var reactToOtherApps by remember { mutableStateOf(false) }
+    var showLuminousDiagnostics by remember { mutableStateOf(true) }
+    var captureDiagnostic by remember { mutableStateOf(FractalExternalMusicCapture.diagnosticSnapshot()) }
+    var busDiagnostic by remember { mutableStateOf(FractalAudioBus.diagnosticSnapshot()) }
+    var spectrumDiagnostic by remember { mutableStateOf(LuminousSpectrumBus.diagnosticSnapshot()) }
+
+    LaunchedEffect(playing, selectedDrift) {
+        if (playing && selectedDrift == "fractal") {
+            showLuminousDiagnostics = true
+            while (true) {
+                captureDiagnostic = FractalExternalMusicCapture.diagnosticSnapshot()
+                busDiagnostic = FractalAudioBus.diagnosticSnapshot()
+                spectrumDiagnostic = LuminousSpectrumBus.diagnosticSnapshot()
+                delay(350L)
+            }
+        }
+    }
     // Keep the original 13 indices unchanged; restored 432 Hz is the independent 14th pad.
     val healingFreqs = listOf(174, 285, 396, 417, 528, 639, 741, 852, 963, 1074, 1152, 1174, 2172, 432)
     val healingVolumes = remember { mutableStateListOf(*(healingFreqs.indices.map { i -> prefs.getFloat("healing_frequency_volume_${healingFreqs[i]}", 0.72f) }.toTypedArray()) )}
@@ -533,6 +550,53 @@ private fun StillwaterApp(audio: AsmrAudioEngine, prefs: android.content.SharedP
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         GlassButton("‹  MENU") {
                             playing = false
+                        }
+                    }
+                }
+                if (showLuminousDiagnostics) {
+                    Box(
+                        Modifier.fillMaxWidth().padding(top = 66.dp, end = 12.dp),
+                        contentAlignment = Alignment.TopEnd
+                    ) {
+                        Surface(
+                            color = Color(0xE6091522),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.widthIn(max = 278.dp)
+                        ) {
+                            Column(Modifier.padding(horizontal = 11.dp, vertical = 9.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text("AUDIO DIAGNOSTICS", color = Gold, fontSize = 9.sp, letterSpacing = 1.2.sp, fontWeight = FontWeight.Bold)
+                                    Spacer(Modifier.weight(1f))
+                                    Text("×", color = Mist, fontSize = 16.sp, modifier = Modifier.clickable { showLuminousDiagnostics = false }.padding(start = 8.dp))
+                                }
+                                Text("Capture: ${captureDiagnostic.serviceState}", color = Pearl, fontSize = 9.sp)
+                                Text(
+                                    "Android: ${captureDiagnostic.frameworkSilenced?.let { if (it) "silenced" else "not silenced" } ?: "not reported"}",
+                                    color = if (captureDiagnostic.frameworkSilenced == true) Gold else Mist,
+                                    fontSize = 9.sp
+                                )
+                                val pcmAge = captureDiagnostic.lastPcmAtNanos.takeIf { it > 0L }?.let { ((System.nanoTime() - it).coerceAtLeast(0L) / 1_000_000L) }
+                                Text(
+                                    "External PCM: ${if (pcmAge != null && pcmAge < 1500L) "receiving" else if (pcmAge == null) "none received" else "stale"} · RMS ${String.format(java.util.Locale.US, "%.5f", captureDiagnostic.lastPcmRms)}",
+                                    color = if (pcmAge != null && pcmAge < 1500L && captureDiagnostic.lastPcmRms > 0.000025f) Teal else Mist,
+                                    fontSize = 9.sp
+                                )
+                                Text("Audio bus: ${busDiagnostic.selectedSource}", color = Pearl, fontSize = 9.sp)
+                                Text(
+                                    "24-band analyzer: ${if (spectrumDiagnostic.externalFrameFresh) "external frame received" else "no fresh external frame"} · peak ${String.format(java.util.Locale.US, "%.3f", spectrumDiagnostic.externalPeakBand)}",
+                                    color = if (spectrumDiagnostic.externalFrameFresh) Teal else Mist,
+                                    fontSize = 9.sp
+                                )
+                                val rendererFresh = spectrumDiagnostic.rendererSnapshotAgeMs?.let { it < 1000L } == true
+                                Text(
+                                    "Renderer: ${if (rendererFresh) "reading spectrum bus" else "not recently reading"} · ${if (!rendererFresh) "selection n/a" else if (spectrumDiagnostic.rendererSelectedExternal) "external selected" else "internal/fallback selected"}",
+                                    color = if (rendererFresh) Teal else Mist,
+                                    fontSize = 9.sp
+                                )
+                                if (captureDiagnostic.lastError != null) {
+                                    Text("Capture error: ${captureDiagnostic.lastError}", color = Gold, fontSize = 9.sp)
+                                }
+                            }
                         }
                     }
                 }

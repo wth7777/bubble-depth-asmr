@@ -33,26 +33,59 @@ object FractalExternalMusicCapture {
     const val EXTRA_RESULT_CODE = "fractal_projection_result_code"
     const val EXTRA_RESULT_DATA = "fractal_projection_result_data"
 
+    data class DiagnosticSnapshot(
+        val serviceState: String = "Not started",
+        val serviceRunning: Boolean = false,
+        val frameworkSilenced: Boolean? = null,
+        val lastPcmRms: Float = 0f,
+        val lastPcmAtNanos: Long = 0L,
+        val lastError: String? = null
+    )
+
+    @Volatile private var diagnostic = DiagnosticSnapshot()
+
+    fun diagnosticSnapshot(): DiagnosticSnapshot = diagnostic
+
+    internal fun reportServiceState(state: String, running: Boolean, error: String? = null) {
+        diagnostic = diagnostic.copy(serviceState = state, serviceRunning = running, lastError = error)
+    }
+
+    internal fun reportFrameworkSilenced(silenced: Boolean) {
+        diagnostic = diagnostic.copy(frameworkSilenced = silenced)
+    }
+
+    internal fun reportPcm(rms: Float) {
+        diagnostic = diagnostic.copy(lastPcmRms = rms, lastPcmAtNanos = System.nanoTime())
+    }
+
     fun hasCapturePermission(context: Context): Boolean =
         Build.VERSION.SDK_INT < 23 ||
             context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
 
     fun start(context: Context, resultCode: Int, resultData: Intent): Boolean {
-        if (Build.VERSION.SDK_INT < 29 || !hasCapturePermission(context)) return false
+        diagnostic = DiagnosticSnapshot(serviceState = "Checking capture permission")
+        if (Build.VERSION.SDK_INT < 29 || !hasCapturePermission(context)) {
+            reportServiceState("Capture unavailable · permission or Android version", false)
+            return false
+        }
+        reportServiceState("Consent received · starting capture service", false)
         val intent = Intent(context, FractalPlaybackCaptureService::class.java)
             .putExtra(EXTRA_RESULT_CODE, resultCode)
             .putExtra(EXTRA_RESULT_DATA, resultData)
         return try {
             if (Build.VERSION.SDK_INT >= 26) context.startForegroundService(intent) else context.startService(intent)
+            reportServiceState("Capture service start requested", false)
             true
         } catch (t: Throwable) {
             Log.w(TAG, "Unable to start playback capture service", t)
+            reportServiceState("Capture service failed to start", false, t.javaClass.simpleName)
             false
         }
     }
 
     fun stop(context: Context) {
         runCatching { context.stopService(Intent(context, FractalPlaybackCaptureService::class.java)) }
+        reportServiceState("Capture stopped by user", false)
     }
 
     private const val TAG = "FractalDrift"
@@ -124,6 +157,7 @@ class FractalPlaybackCaptureService : Service() {
             val clientChannels = runCatching { config.clientFormat.channelCount }.getOrDefault(0)
             val deviceChannels = runCatching { config.format.channelCount }.getOrDefault(0)
             val silenced = runCatching { config.isClientSilenced }.getOrDefault(false)
+            FractalExternalMusicCapture.reportFrameworkSilenced(silenced)
             Log.i(
                 TAG,
                 "EXTERNAL_CAPTURE_CONFIG silenced=$silenced session=$sessionId " +
@@ -173,6 +207,7 @@ class FractalPlaybackCaptureService : Service() {
                 startForeground(NOTIFICATION_ID, notification)
             }
             foregroundStarted = true
+            FractalExternalMusicCapture.reportServiceState("Foreground service running · initializing capture", true)
 
             stopCaptureResources(stopProjection = true)
             val manager = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
@@ -183,6 +218,9 @@ class FractalPlaybackCaptureService : Service() {
             beginCapture(mediaProjection)
         } catch (t: Throwable) {
             Log.e(TAG, "External playback capture failed to initialize", t)
+            FractalExternalMusicCapture.reportServiceState(
+                "Capture initialization failed", false, t.javaClass.simpleName
+            )
             stopCaptureResources(stopProjection = true)
             stopSelf(startId)
         }
@@ -256,6 +294,7 @@ class FractalPlaybackCaptureService : Service() {
 
         val generation = captureGeneration.incrementAndGet()
         updateCaptureStatus("Listening for eligible music · output-mix fallback until signal confirmed")
+        FractalExternalMusicCapture.reportServiceState("Recorder running · waiting for external PCM", true)
         lastNonSilentCaptureMs = SystemClock.elapsedRealtime()
         silenceWatchGeneration = generation
         running.set(true)
@@ -303,6 +342,7 @@ class FractalPlaybackCaptureService : Service() {
                         blockEnergy += normalized * normalized
                     }
                     val blockRms = sqrt(blockEnergy / count.coerceAtLeast(1))
+                    FractalExternalMusicCapture.reportPcm(blockRms.toFloat())
                     if (blockRms >= CAPTURE_SIGNAL_RMS) {
                         lastNonSilentCaptureMs = nowMs
                         silenceRecoveryAttempted = false
@@ -326,6 +366,7 @@ class FractalPlaybackCaptureService : Service() {
                                     "frames=$externalSignalFrames"
                             )
                             updateCaptureStatus("External PCM confirmed · external input selected")
+                            FractalExternalMusicCapture.reportServiceState("External PCM confirmed · capture active", true)
                         }
                     } else {
                         externalSignalFrames = 0
@@ -341,6 +382,7 @@ class FractalPlaybackCaptureService : Service() {
                                     "silentForMs=${nowMs - lastExternalSignalMs} action=output-mix-fallback"
                             )
                             updateCaptureStatus("External signal ended · output-mix fallback selected")
+                            FractalExternalMusicCapture.reportServiceState("Recorder running · no recent external signal", true)
                         } else {
                             // publishPcm() is intentionally never called for unconfirmed
                             // or sustained-silent blocks; on older buses it implicitly
@@ -568,6 +610,7 @@ class FractalPlaybackCaptureService : Service() {
 
     override fun onDestroy() {
         foregroundStarted = false
+        FractalExternalMusicCapture.reportServiceState("Capture service stopped", false)
         stopCaptureResources(stopProjection = true)
         stopForeground(STOP_FOREGROUND_REMOVE)
         super.onDestroy()
