@@ -106,22 +106,32 @@ class FractalPlaybackCaptureService : Service() {
         override fun onRecordingConfigChanged(configs: MutableList<AudioRecordingConfiguration>) {
             val activeRecorder = recorder ?: return
             val sessionId = runCatching { activeRecorder.audioSessionId }.getOrDefault(0)
-            val config = configs.firstOrNull { it.clientAudioSessionId == sessionId } ?: return
+            val config = configs.firstOrNull { it.clientAudioSessionId == sessionId }
+            if (config == null) {
+                Log.w(
+                    TAG,
+                    "EXTERNAL_CAPTURE_CONFIG_MISSING session=$sessionId activeConfigs=${configs.size} " +
+                        "availableOutputs=$lastOutputSignature"
+                )
+                return
+            }
             val inputType = runCatching { config.audioDevice.type }.getOrDefault(-1)
             val clientRate = runCatching { config.clientFormat.sampleRate }.getOrDefault(0)
             val deviceRate = runCatching { config.format.sampleRate }.getOrDefault(0)
+            val clientChannels = runCatching { config.clientFormat.channelCount }.getOrDefault(0)
+            val deviceChannels = runCatching { config.format.channelCount }.getOrDefault(0)
+            val clientPackage = runCatching { config.clientPackageName }.getOrDefault("unknown")
             val silenced = runCatching { config.isClientSilenced }.getOrDefault(false)
             Log.i(
                 TAG,
                 "EXTERNAL_CAPTURE_CONFIG silenced=$silenced session=$sessionId " +
-                    "inputType=$inputType clientRate=$clientRate deviceRate=$deviceRate " +
-                    "route=$lastOutputSignature"
+                    "sourcePackage=$clientPackage inputType=$inputType clientRate=$clientRate " +
+                    "deviceRate=$deviceRate clientChannels=$clientChannels deviceChannels=$deviceChannels " +
+                    "availableOutputs=$lastOutputSignature"
             )
             if (silenced && !silenceRecoveryAttempted) {
                 silenceRecoveryAttempted = true
                 scheduleRecorderRestart("recording-client-silenced", SILENCE_RECOVERY_DELAY_MS)
-            } else if (!silenced) {
-                silenceRecoveryAttempted = false
             }
         }
     }
@@ -242,7 +252,7 @@ class FractalPlaybackCaptureService : Service() {
         Log.i(
             TAG,
             "EXTERNAL_CAPTURE_STARTED reason=$reason generation=$generation rate=$SAMPLE_RATE " +
-                "bufferBytes=$bufferBytes outputs=$lastOutputSignature"
+                "bufferBytes=$bufferBytes availableOutputs=$lastOutputSignature session=${record.audioSessionId}"
         )
 
         worker = Thread {
@@ -286,18 +296,20 @@ class FractalPlaybackCaptureService : Service() {
                         silenceRecoveryAttempted = false
                     } else if (
                         nowMs - lastNonSilentCaptureMs >= BLUETOOTH_SILENCE_WATCH_MS &&
-                        lastOutputSignature.contains("bluetooth") &&
                         !silenceRecoveryAttempted
                     ) {
-                        // Some route handoffs leave a live AudioRecord delivering only
-                        // zero PCM without an ERROR_DEAD_OBJECT or isClientSilenced callback.
-                        // Rebuild it once; if it remains silent, diagnostics will expose
-                        // an Android capture-policy/offload limitation instead of looping.
+                        // Playback capture taps eligible app playback, not the Bluetooth
+                        // output endpoint. Do not gate recovery on a list of connected sinks:
+                        // that list is not proof of the active route and can be incomplete.
+                        // A single bounded restart handles a stale/silent capture track on
+                        // any output route; persistent silence is then diagnosed, not looped.
                         silenceRecoveryAttempted = true
                         Log.w(
                             TAG,
-                            "EXTERNAL_CAPTURE_BLUETOOTH_SILENCE generation=$generation " +
-                                "route=$lastOutputSignature rms=${"%.7f".format(java.util.Locale.US, blockRms)} " +
+                            "EXTERNAL_CAPTURE_SILENT_PCM generation=$generation " +
+                                "availableOutputs=$lastOutputSignature " +
+                                "rms=${"%.7f".format(java.util.Locale.US, blockRms)} " +
+                                "silentForMs=${nowMs - lastNonSilentCaptureMs} " +
                                 "action=single-recorder-restart"
                         )
                         mainHandler.post {
@@ -347,7 +359,7 @@ class FractalPlaybackCaptureService : Service() {
         lastOutputSignature = outputDeviceSignature()
         audioManager.registerAudioDeviceCallback(outputDeviceCallback, mainHandler)
         routeCallbackRegistered = true
-        Log.i(TAG, "EXTERNAL_CAPTURE_OUTPUT_ROUTE_INITIAL outputs=$lastOutputSignature")
+        Log.i(TAG, "EXTERNAL_CAPTURE_OUTPUT_DEVICES_INITIAL availableOutputs=$lastOutputSignature")
     }
 
     private fun onOutputDevicesChanged(event: String) {
@@ -357,7 +369,7 @@ class FractalPlaybackCaptureService : Service() {
         lastOutputSignature = nextSignature
         restartAttempts = 0
         silenceRecoveryAttempted = false
-        Log.i(TAG, "EXTERNAL_CAPTURE_OUTPUT_ROUTE_CHANGED event=$event old=$previous new=$nextSignature")
+        Log.i(TAG, "EXTERNAL_CAPTURE_OUTPUT_DEVICES_CHANGED event=$event oldAvailable=$previous newAvailable=$nextSignature")
         scheduleRecorderRestart("output-route-$event", ROUTE_RESTART_DELAY_MS)
     }
 
