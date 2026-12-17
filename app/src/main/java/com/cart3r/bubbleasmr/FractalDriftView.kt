@@ -822,7 +822,15 @@ private class FractalRenderer(
                 // 0 = one of eleven fractal species (including Tesla), 1 = radial circles,
                 // 2/3 = two particle treatments. All outcomes share the same one-seed slot.
                 val outcome = Random.nextInt(100)
-                val touchSpeciesCode = Random.nextInt(1, 20)
+                // Tesla is deliberately weighted so it is a recognizable part of
+                // the touch cycle: 24% of fractal releases, without removing any
+                // of the other eighteen fractal species.
+                val touchSpeciesCode = if (Random.nextFloat() < 0.24f) {
+                    11 // type 10 in touchFractalField = Tesla
+                } else {
+                    val otherSpecies = Random.nextInt(0, 18)
+                    if (otherSpecies >= 10) otherSpecies + 2 else otherSpecies + 1
+                }
                 val touchRealm = when {
                     outcome < 62 -> 0 // fractal species
                     outcome < 79 -> 1 // circle / mandala burst
@@ -1010,6 +1018,34 @@ private class FractalRenderer(
                 vec2 ab=b-a;
                 float h=clamp(dot(p-a,ab)/max(dot(ab,ab),0.00001),0.0,1.0);
                 return length(p-(a+ab*h));
+            }
+            // Three fine Tesla leaders converge exactly at the touch point (p=0).
+            // Each leader has bounded zig-zag segments and short side branches.
+            // Fixed 3 x 6 work; no dynamic allocation or variable-length loops.
+            float teslaBoltDistance(vec2 p,float seed,float age){
+                float best=10.0;
+                for(int bolt=0;bolt<3;bolt++){
+                    float bf=float(bolt);
+                    float angle=seed*6.2831853+bf*2.0943951+0.11*sin(age*1.7+bf*2.1);
+                    vec2 dir=vec2(cos(angle),sin(angle));
+                    vec2 side=vec2(-dir.y,dir.x);
+                    vec2 previous=vec2(0.0);
+                    for(int stepIndex=0;stepIndex<6;stepIndex++){
+                        float si=float(stepIndex+1);
+                        float t=si/6.0;
+                        float jitter=sin(si*12.73+bf*8.31+seed*19.0+age*2.4)*0.030*t;
+                        float jitter2=sin(si*7.17+bf*5.91+seed*11.0-age*1.8)*0.014*t;
+                        vec2 nextPoint=dir*(0.46*t+jitter2)+side*jitter;
+                        best=min(best,segmentDistance(p,previous,nextPoint));
+                        if(stepIndex==2||stepIndex==4){
+                            float branchSign=sin(si*4.7+bf*3.1+seed*8.0)>=0.0?1.0:-1.0;
+                            vec2 branchEnd=nextPoint+side*branchSign*0.047+dir*0.018;
+                            best=min(best,segmentDistance(p,nextPoint,branchEnd));
+                        }
+                        previous=nextPoint;
+                    }
+                }
+                return best;
             }
 
             int engineForPreset(int preset){
@@ -2487,6 +2523,19 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
                     vec3 musicTint=vec3(lrBass*0.10,mids*0.14,highs*0.22)*touchDrive;
                     float halo=exp(-length(delta)*5.2)*fractalShape*(0.12+touchEnergy*0.16);
                     touchTint+=(fractalColor+musicTint)*(fractalShape+halo)*touchMusicGain;
+                    if(touchType==10){
+                        // Three thin, separately branching electrical bolts converge
+                        // at the exact finger location. High bands sharpen the core;
+                        // bass/mids gently modulate its brightness without shaking it.
+                        float boltDistance=teslaBoltDistance(delta,touchVariant,age);
+                        float boltCore=exp(-boltDistance*(760.0+highs*95.0));
+                        float boltGlow=exp(-boltDistance*78.0);
+                        float boltPulse=0.82+0.18*sin(age*8.0+touchVariant*13.0)+touchEnergy*0.18;
+                        vec3 boltHue=mix(vec3(0.34,0.78,1.55),
+                            tropicalPrism(phase+touchVariant*3.0+highs*0.16),0.28);
+                        touchTint+=boltHue*(boltCore*2.45+boltGlow*0.30)*
+                            fractalFade*boltPulse*touchMusicGain;
+                    }
                 }
 
                 // Touch adornments and fractals are independent of the active scene
