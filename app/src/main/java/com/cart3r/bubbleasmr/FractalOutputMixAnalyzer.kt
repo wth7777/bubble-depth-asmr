@@ -39,6 +39,7 @@ internal object FractalOutputMixAnalyzer {
     @Volatile private var retryDelayMs = 900L
     private var lastLogNs = 0L
     private var lastFailureLogNs = 0L
+    @Volatile private var fftCallbackCount = 0L
 
     private val routeReattach = Runnable {
         if (enabled) ensureAttached()
@@ -182,6 +183,14 @@ internal object FractalOutputMixAnalyzer {
                         override fun onFftDataCapture(v: Visualizer?, fft: ByteArray?, samplingRate: Int) {
                             if (!enabled || fft == null || fft.size < 16) return
                             val sampleRateHz = if (samplingRate > 100_000) samplingRate / 1000f else samplingRate.toFloat()
+                            fftCallbackCount++
+                            var rawPeak = 0
+                            var nonZeroBytes = 0
+                            for (value in fft) {
+                                val magnitude = kotlin.math.abs(value.toInt())
+                                if (magnitude > rawPeak) rawPeak = magnitude
+                                if (magnitude != 0) nonZeroBytes++
+                            }
                             val bands = analyzeFft(fft, sampleRateHz)
                             FractalAudioBus.publishOutputMix(bands.first, bands.second, bands.third)
                             LuminousSpectrumBus.publishInternal(
@@ -191,7 +200,12 @@ internal object FractalOutputMixAnalyzer {
                             val now = System.nanoTime()
                             if (now - lastLogNs > 5_000_000_000L) {
                                 lastLogNs = now
-                                Log.d(TAG, "Output-mix FFT active: bass=${bands.first}, mids=${bands.second}, highs=${bands.third}")
+                                Log.i(
+                                    TAG,
+                                    "OUTPUT_MIX_FFT callbacks=$fftCallbackCount peak=$rawPeak " +
+                                        "nonZeroBytes=$nonZeroBytes/${fft.size} sampleRateHz=$sampleRateHz " +
+                                        "bass=${bands.first} mids=${bands.second} highs=${bands.third}"
+                                )
                             }
                         }
                     },
@@ -263,9 +277,12 @@ internal object FractalOutputMixAnalyzer {
         fun level(power: Double, count: Int): Float {
             if (count == 0) return 0f
             val rms = sqrt(power / count).toFloat()
-            if (rms < 1.35f) return 0f
+            // The previous 1.35-byte RMS cutoff discarded quiet/normalized playback
+            // before it could reach the fallback bus. Keep a modest noise floor while
+            // allowing ordinary phone-speaker music to produce visible band activity.
+            if (rms < 0.35f) return 0f
             // Log-like expansion makes quiet lofi detail visible without allowing peaks to snap.
-            return ((20f * log10((rms / 128f).coerceAtLeast(0.00001f) ) + 55f) / 39f)
+            return ((20f * log10((rms / 128f).coerceAtLeast(0.00001f)) + 55f) / 39f)
                 .coerceIn(0f, 1f)
         }
         return Triple(level(bassPower, bassCount), level(midsPower, midsCount), level(highsPower, highsCount))
