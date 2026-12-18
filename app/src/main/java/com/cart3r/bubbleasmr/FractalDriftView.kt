@@ -2852,55 +2852,53 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
                     vec2 center=(vec2(s.x,1.0-s.y)-0.5)*aspect;
                     vec2 delta=lrScreenUv-center;
                     if(touchRealm==0){
-                        // Single fingertip-origin Tesla discharge. One dominant leader,
-                        // two restrained side forks, a narrow white-hot core and a soft
-                        // blue/violet corona. Fixed segment count keeps GLES cost bounded.
+                        // Restored fast Tesla character: six short, irregular leader
+                        // segments shoot outward from the fingertip. No side bolts.
+                        // The historical travel/fade envelope is retained, with live
+                        // music-driven flicker and a narrow, white-hot electrical core.
                         float touchDrive=clamp(uTouchSensitivity,0.70,1.75);
                         float touchPhase=phase+touchVariant*6.28318+
                             (lrBass*0.72+mids*0.54+highs*0.92+spectralFlux*0.90+
                              spectralBeat*0.72)*touchDrive;
                         float musicEnergy=clamp((lrBass*0.30+mids*0.24+highs*0.48+
                             spectralFlux*0.62+spectralBeat*0.44)*touchDrive,0.0,1.35);
-                        float growth=smoothstep(0.015,0.30,age);
-                        float dischargeFade=1.0-smoothstep(1.85,3.05,age);
-                        float flicker=0.68+0.19*sin(uTime*(27.0+highs*16.0)+touchPhase*2.1)+
-                            0.13*sin(uTime*57.0+touchVariant*31.0+spectralFlux*5.0);
-                        flicker=clamp(flicker,0.28,1.0);
+                        float travel=smoothstep(0.015,0.48,age);
+                        float dischargeFade=1.0-smoothstep(0.80,1.65,age);
+                        float flicker=0.56+0.25*sin(uTime*(39.0+highs*22.0)+touchPhase*2.1)+
+                            0.19*sin(uTime*83.0+touchVariant*31.0+spectralFlux*8.0);
+                        flicker=clamp(flicker,0.18,1.0);
 
-                        // The leader grows away from the exact touch-up coordinate.
-                        vec2 boltDir=normalize(vec2(-center.x*0.42,
-                            center.y>0.0?-1.0:1.0));
+                        // Match the older, more organic direction and proportions:
+                        // each short segment has its own lateral displacement, rather
+                        // than a smoothed, nearly straight eight-segment stick.
+                        float boltAngle=touchVariant*6.28318+touchPhase*0.23;
+                        vec2 boltDir=vec2(cos(boltAngle),sin(boltAngle));
                         vec2 boltSide=vec2(-boltDir.y,boltDir.x);
-                        float boltLength=(0.46+0.075*worldHash(touchVariant*73.1))*
-                            (1.0+musicEnergy*0.10)*growth;
+                        float boltLength=(0.10+0.78*travel)*(1.0+musicEnergy*0.07);
                         float mainDistance=2.0;
                         vec2 previousPoint=vec2(0.0);
-                        for(int bi=1;bi<=8;bi++){
-                            float q=float(bi)/8.0;
-                            float envelope=0.30+0.70*sin(PI*q);
-                            float coarseKink=(worldHash(touchVariant*97.3+float(bi)*17.7)-0.5)*0.17;
-                            float fineKink=(worldHash(touchVariant*41.7+float(bi)*29.3)-0.5)*0.045;
-                            float liveKink=sin(q*34.0+uTime*(19.0+highs*13.0)+touchPhase)*0.014;
+                        for(int bi=1;bi<=6;bi++){
+                            float q=float(bi)/6.0;
+                            float staticJitter=(worldHash(touchVariant*91.7+float(bi)*13.1)-0.5)*0.30;
+                            float liveJitter=sin(uTime*(31.0+highs*17.0)+float(bi)*8.73+
+                                touchPhase)*0.035;
+                            float edgeEnvelope=0.72+0.28*sin(3.14159*q);
                             vec2 nextPoint=boltDir*(q*boltLength)+
-                                boltSide*(coarseKink+fineKink+liveKink)*envelope;
+                                boltSide*(staticJitter+liveJitter)*edgeEnvelope;
                             mainDistance=min(mainDistance,segmentDistance(delta,previousPoint,nextPoint));
                             previousPoint=nextPoint;
                         }
 
-                        // Single-strike cleanup: no secondary fork geometry or
-                        // branch-distance fields. The main leader carries the entire
-                        // electrical silhouette; its natural kinks provide the detail.
-                        float trunkHalo=exp(-mainDistance*38.0);
-                        float trunkCore=exp(-mainDistance*225.0);
+                        float boltCore=exp(-mainDistance*190.0)*travel*dischargeFade;
+                        float boltHalo=exp(-mainDistance*43.0)*travel*dischargeFade;
+                        float boltCorona=exp(-mainDistance*16.0)*boltHalo;
                         float contactCorona=exp(-dot(delta,delta)*470.0);
                         float contactSpark=exp(-dot(delta,delta)*1720.0);
-                        float electricalGain=dischargeFade*flicker*(0.84+musicEnergy*0.72);
-                        vec3 electricBlue=vec3(0.18,0.53,1.0);
-                        vec3 electricViolet=vec3(0.39,0.23,0.96);
-                        vec3 hotWhite=vec3(0.91,0.97,1.0);
-                        touchTint+=electricViolet*(trunkHalo*0.42)*electricalGain;
-                        touchTint+=electricBlue*(trunkHalo*0.72)*electricalGain;
-                        touchTint+=hotWhite*(trunkCore*1.82)*electricalGain;
+                        float electricalGain=dischargeFade*flicker*(0.88+musicEnergy*0.78);
+                        vec3 electricBlue=vec3(0.24,0.72,1.0);
+                        vec3 hotWhite=vec3(0.88,0.96,1.0);
+                        touchTint+=electricBlue*(boltHalo*0.88+boltCorona*0.18)*electricalGain;
+                        touchTint+=hotWhite*(boltCore*1.95)*electricalGain;
                         touchTint+=electricBlue*contactCorona*(0.74+musicEnergy*0.54)*dischargeFade;
                         touchTint+=hotWhite*contactSpark*(1.25+musicEnergy*0.68)*dischargeFade;
                     }else if(touchRealm==1){
