@@ -2852,34 +2852,77 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
                     vec2 center=(vec2(s.x,1.0-s.y)-0.5)*aspect;
                     vec2 delta=lrScreenUv-center;
                     if(touchRealm==0){
-                        float lifeFade=1.0-smoothstep(4.45,6.2,age);
-                        float birthFade=smoothstep(0.0,0.14,age);
-                        float fade=lifeFade*birthFade;
+                        // Fingertip Tesla discharge: the exact release coordinate is the
+                        // electrical contact point. The trunk grows away from the finger,
+                        // with bounded jagged segments, branching forks, a bright contact
+                        // corona and audio-driven flicker/brightness.
                         float touchDrive=clamp(uTouchSensitivity,0.70,1.75);
                         float touchPhase=phase+touchVariant*6.28318+
-                            (lrBass*1.10+mids*0.92+highs*0.68+spectralFlux*0.92+spectralBeat*0.72)*touchDrive;
-                        float touchScale=mix(3.1,6.2,worldHash(touchVariant*31.7))*
-                            (1.0+(lrBass*0.28+mids*0.22+spectralFlux*0.22)*touchDrive);
-                        float musicSpin=(spectralBeat*0.75+spectralFlux*0.55+lrBass*0.24)*touchDrive;
-                        float spinAngle=(touchVariant-0.5)*2.4+age*(1.05+musicSpin*1.25);
-                        float shrinkScale=1.0+age*(0.48+0.10*touchDrive);
-                        vec2 miniCoord=rot2(delta*touchScale*shrinkScale,spinAngle)+
-                            vec2(0.12*sin(age+touchPhase)+mids*0.095*touchDrive+spectralFlux*0.075*touchDrive,
-                                 0.10*cos(age*0.7-touchPhase)+lrBass*0.085*touchDrive+highs*0.065*touchDrive);
-                        float musicTwist=(mids*0.58+highs*0.52+spectralCentroid*0.30+
-                            spectralFlux*0.62+spectralBeat*0.34)*touchDrive;
-                        miniCoord+=vec2(sin(miniCoord.y*3.1+touchPhase),
-                            cos(miniCoord.x*2.7-touchPhase))*musicTwist*0.13;
-                        float teslaField=originalTeslaRadialField(miniCoord*0.88,touchPhase+age*0.34);
-                        float localInfluence=exp(-dot(delta,delta)*12.5)*fade;
-                        float fractalShape=exp(-teslaField*12.0)*localInfluence;
-                        float touchMusicGain=0.66+(lrBass*0.52+mids*0.46+highs*0.38+
-                            spectralFlux*0.62+spectralBeat*0.42)*touchDrive;
-                        touchMusicGain=clamp(touchMusicGain,0.0,2.35);
-                        vec3 fractalColor=palette(age*0.09+touchPhase,11.0,12.0);
-                        float halo=exp(-length(delta)*5.2)*fractalShape*(0.12+musicTwist*0.10);
-                        touchTint+=fractalColor*(fractalShape+halo)*touchMusicGain;
-                    }else if(touchRealm==1){
+                            (lrBass*0.72+mids*0.54+highs*0.92+spectralFlux*0.90+
+                             spectralBeat*0.72)*touchDrive;
+                        float musicEnergy=clamp((lrBass*0.30+mids*0.24+highs*0.48+
+                            spectralFlux*0.62+spectralBeat*0.44)*touchDrive,0.0,1.35);
+                        float growth=smoothstep(0.015,0.30,age);
+                        float dischargeFade=1.0-smoothstep(1.85,3.05,age);
+                        float flicker=0.70+0.20*sin(uTime*(24.0+highs*18.0)+touchPhase*2.1)+
+                            0.10*sin(uTime*51.0+touchVariant*31.0);
+                        flicker=clamp(flicker,0.30,1.0);
+
+                        // Aim generally from the fingertip toward the screen interior.
+                        // The trunk's first point is always (0,0), i.e. the touch-up spot.
+                        vec2 boltDir=normalize(vec2(-center.x*0.42,
+                            center.y>0.0?-1.0:1.0));
+                        vec2 boltSide=vec2(-boltDir.y,boltDir.x);
+                        float boltLength=(0.43+0.10*worldHash(touchVariant*73.1))*
+                            (1.0+musicEnergy*0.12)*growth;
+                        float mainDistance=2.0;
+                        vec2 previousPoint=vec2(0.0);
+                        for(int bi=1;bi<=8;bi++){
+                            float q=float(bi)/8.0;
+                            float envelope=sin(PI*q);
+                            float randomKink=(worldHash(touchVariant*97.3+float(bi)*17.7)-0.5)*0.19;
+                            float liveKink=sin(q*31.0+uTime*(18.0+highs*12.0)+touchPhase)*0.018;
+                            vec2 nextPoint=boltDir*(q*boltLength)+
+                                boltSide*(randomKink+liveKink)*envelope;
+                            mainDistance=min(mainDistance,segmentDistance(delta,previousPoint,nextPoint));
+                            previousPoint=nextPoint;
+                        }
+
+                        // Three major forks split from the trunk, with two fine secondary
+                        // forks. All branches remain attached to the same lightning stem.
+                        float branchDistance=2.0;
+                        vec2 forkA=boltDir*(boltLength*0.30)+boltSide*0.010;
+                        vec2 forkAEnd=forkA+rot2(boltDir,0.78)*(boltLength*0.27);
+                        branchDistance=min(branchDistance,segmentDistance(delta,forkA,forkAEnd));
+                        vec2 forkB=boltDir*(boltLength*0.52)-boltSide*0.008;
+                        vec2 forkBEnd=forkB+rot2(boltDir,-0.72)*(boltLength*0.30);
+                        branchDistance=min(branchDistance,segmentDistance(delta,forkB,forkBEnd));
+                        vec2 forkC=boltDir*(boltLength*0.73)+boltSide*0.006;
+                        vec2 forkCEnd=forkC+rot2(boltDir,0.88)*(boltLength*0.22);
+                        branchDistance=min(branchDistance,segmentDistance(delta,forkC,forkCEnd));
+                        vec2 fineA=forkA+rot2(boltDir,0.78)*(boltLength*0.12);
+                        vec2 fineAEnd=fineA+rot2(boltDir,1.20)*(boltLength*0.12);
+                        branchDistance=min(branchDistance,segmentDistance(delta,fineA,fineAEnd));
+                        vec2 fineB=forkB+rot2(boltDir,-0.72)*(boltLength*0.13);
+                        vec2 fineBEnd=fineB+rot2(boltDir,-1.12)*(boltLength*0.11);
+                        branchDistance=min(branchDistance,segmentDistance(delta,fineB,fineBEnd));
+
+                        float trunkHalo=exp(-mainDistance*34.0);
+                        float trunkCore=exp(-mainDistance*190.0);
+                        float branchHalo=exp(-branchDistance*30.0);
+                        float branchCore=exp(-branchDistance*145.0);
+                        float contactCorona=exp(-dot(delta,delta)*430.0);
+                        float contactSpark=exp(-dot(delta,delta)*1550.0);
+                        float electricalGain=dischargeFade*flicker*(0.82+musicEnergy*0.72);
+                        vec3 electricBlue=vec3(0.20,0.57,1.0);
+                        vec3 electricViolet=vec3(0.43,0.24,1.0);
+                        vec3 hotWhite=vec3(0.88,0.96,1.0);
+                        touchTint+=electricViolet*(trunkHalo*0.54+branchHalo*0.42)*electricalGain;
+                        touchTint+=electricBlue*(trunkHalo*0.66+branchHalo*0.52)*electricalGain;
+                        touchTint+=hotWhite*(trunkCore*1.65+branchCore*0.94)*electricalGain;
+                        touchTint+=electricBlue*contactCorona*(0.72+musicEnergy*0.52)*dischargeFade;
+                        touchTint+=hotWhite*contactSpark*(1.20+musicEnergy*0.65)*dischargeFade;
+                    }                    }else if(touchRealm==1){
                         float radius=length(delta);
                         float angle=atan(delta.y,delta.x);
                         float expanding=0.045+age*0.155;
@@ -3024,8 +3067,8 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
                         touchAdornment+=vec3(0.72,0.88,1.0)*pow(clamp(field,0.0,1.0),4.0)*
                             touchFade*(0.18+highs*0.18*touchDrive);
                     }
-                    // All eleven packed touch outcomes are handled above; realm zero
-                    // is the restored historical Tesla radial-fractal species.
+                    // All eleven packed touch outcomes are handled above; realm zero is the
+                    // fingertip-anchored, branching Tesla-coil lightning discharge.
                 }
 
                 // Touch adornments are independent of the active scene engine and
