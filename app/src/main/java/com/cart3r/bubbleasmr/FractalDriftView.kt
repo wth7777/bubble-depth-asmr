@@ -83,6 +83,9 @@ private class LuminousSceneDirector(seed: Float) {
     private var currentFamily = 0
     private var currentVariant = 0f
     private var previousDesign: Pair<Int, Int>? = null
+    private val neonDesignBag = mutableListOf<Int>()
+    private var previousNeonDesign = -1
+    private var lastForcedType: Int? = null
 
     // A flat catalog is essential: every individual design, not every engine,
     // receives exactly one ticket in each shuffled catalog pass.
@@ -93,7 +96,18 @@ private class LuminousSceneDirector(seed: Float) {
         else -> 4 // Neon Crystal Cathedral, Plasma Silk, Hyperbolic Neon, Living Neon Lattice
     }
 
-    private fun chooseDesign(): Pair<Int, Int> {
+    private fun chooseDesign(forcedType: Int?): Pair<Int, Int> {
+        if (forcedType == 4) {
+            if (neonDesignBag.isEmpty()) {
+                val next = (0 until familyCount(4)).shuffled(random).toMutableList()
+                if (next.firstOrNull() == previousNeonDesign && next.size > 1) {
+                    val swap = next.indexOfFirst { it != previousNeonDesign }
+                    val first = next[0]; next[0] = next[swap]; next[swap] = first
+                }
+                neonDesignBag.addAll(next)
+            }
+            return 4 to neonDesignBag.removeAt(0).also { previousNeonDesign = it }
+        }
         if (designBag.isEmpty()) {
             val nextBag = (0..4).flatMap { type ->
                 (0 until familyCount(type)).map { family -> type to family }
@@ -112,8 +126,8 @@ private class LuminousSceneDirector(seed: Float) {
         return designBag.removeAt(0).also { previousDesign = it }
     }
 
-    private fun advance() {
-        val selected = chooseDesign()
+    private fun advance(forcedType: Int?) {
+        val selected = chooseDesign(forcedType)
         currentType = selected.first
         currentFamily = selected.second
         currentVariant = random.nextFloat()
@@ -125,10 +139,15 @@ private class LuminousSceneDirector(seed: Float) {
         return x * x * (3f - 2f * x)
     }
 
-    fun sample(timeSeconds: Float): LuminousSceneFrame {
+    fun sample(timeSeconds: Float, forcedType: Int? = null): LuminousSceneFrame {
         val safeTime = timeSeconds.coerceAtLeast(0f)
         val targetCycle = (safeTime / 25f).toInt()
-        while (cycle < targetCycle) advance()
+        if (forcedType != lastForcedType) {
+            cycle = targetCycle - 1
+            lastForcedType = forcedType
+            if (forcedType == null) designBag.clear() else neonDesignBag.clear()
+        }
+        while (cycle < targetCycle) advance(forcedType)
         val phase = (safeTime / 25f) - targetCycle
         // The outgoing scene retreats and fades through the same short window in
         // which the incoming scene begins its reveal. No long empty interval.
@@ -214,6 +233,10 @@ class FractalDriftView(
             it.colorScheme = palette
             it.mood = palette
         }
+    }
+    /** Pin the scene director to the four-design Neon Dimensions collection; null restores the full equal-weight catalog. */
+    fun setNeonDimensionsEnabled(enabled: Boolean) {
+        renderer?.neonDimensionsEnabled = enabled
     }
 
     /** Call from the host Activity/Compose lifecycle when the lrScreenUv becomes visible. */
@@ -511,6 +534,7 @@ private class FractalRenderer(
     @Volatile var colorScheme = 0
     @Volatile var thermalStatus = PowerManager.THERMAL_STATUS_NONE
     @Volatile var mood = sessionSeed.initialMood
+    @Volatile var neonDimensionsEnabled = false
     private var lastSceneDirectorCycle = -1
     private var program = 0
     private var startNs = 0L
@@ -634,7 +658,7 @@ private class FractalRenderer(
             if (program == 0) return
         val nowNs = System.nanoTime()
         val t = (nowNs - startNs) / 1_000_000_000f
-        val sceneFrame = sceneDirector.sample(t)
+        val sceneFrame = sceneDirector.sample(t, if (neonDimensionsEnabled) 4 else null)
         if (sceneFrame.cycle != lastSceneDirectorCycle) {
             val sceneName = when (sceneFrame.sceneType) {
                 0 -> "FRACTAL"
@@ -2789,15 +2813,15 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
                 float r=length(p),a=atan(p.y,p.x);
                 float contour=exp(-abs(sin(r*12.5+sin(a*3.0+t*0.035)*0.65+phase))*34.0);
                 float lace=exp(-abs(sin(a*8.0+log(r+0.22)*5.2-phase*0.24))*39.0)*exp(-r*0.20);
-                float etched=max(contour*0.105,lace*0.075);
+                float etched=max(contour*0.155,lace*0.115);
                 float filament=pow(max(0.0,sin(p.x*19.0+sin(p.y*3.6+t*0.025)*1.2)*
                     sin(p.y*17.0-p.x*1.35)),14.0);
                 float detailGain=sceneType==4?0.0:1.0;
                 vec3 edge=mix(moodAccent(phase*0.11+r*0.26),moodPrimary(a*0.17+phase*0.07),0.42);
-                float material=0.94+0.06*smoothstep(0.02,0.78,max(base.r,max(base.g,base.b)));
+                float material=0.90+0.10*smoothstep(0.02,0.78,max(base.r,max(base.g,base.b)));
                 vec3 finished=base*material;
-                finished+=edge*(etched*(0.10+highs*0.09)+filament*(0.035+air*0.055))*detailGain;
-                finished+=base*base*(0.035+mids*0.018);
+                finished+=edge*(etched*(0.16+highs*0.13)+filament*(0.055+air*0.075))*detailGain;
+                finished+=base*base*(0.045+mids*0.024);
                 return max(finished,vec3(0.0));
             }
 

@@ -382,6 +382,7 @@ private fun StillwaterApp(audio: AsmrAudioEngine, prefs: android.content.SharedP
     // Continuous gain: 0.12x..6.00x; 1.0f preserves the original response.
     var audioSensitivity by remember { mutableStateOf(prefs.getFloat("luminous_audio_sensitivity", 1.0f)) }
     var mood by remember { mutableStateOf(prefs.getInt("luminous_mood", 0).coerceIn(0, 6)) }
+    var neonDimensionsEnabled by remember { mutableStateOf(false) }
     var reactToOtherApps by remember { mutableStateOf(false) }
 
     // Keep the original 13 indices unchanged; restored 432 Hz is the independent 14th pad.
@@ -534,6 +535,7 @@ private fun StillwaterApp(audio: AsmrAudioEngine, prefs: android.content.SharedP
                         // The view is created after the palette is selected on the menu.
                         // Always synchronize the current selection when AndroidView updates.
                         view.setMood(mood)
+                        view.setNeonDimensionsEnabled(neonDimensionsEnabled)
                     },
                     onRelease = { view ->
                         view.dispose()
@@ -855,6 +857,11 @@ private fun StillwaterApp(audio: AsmrAudioEngine, prefs: android.content.SharedP
                                     if (newValue) onRequestExternalMusic() else onStopExternalMusic()
                                 },
                                 onStopExternalMusic = { onStopExternalMusic() },
+                                neonDimensionsEnabled = neonDimensionsEnabled,
+                                onNeonDimensionsChange = { enabled ->
+                                    neonDimensionsEnabled = enabled
+                                    fractalDriftView?.setNeonDimensionsEnabled(enabled)
+                                },
                                 onUiClick = { audio.playUiClick() },
                                 onSensitivityPreview = { level, touching -> audio.previewSlider(level, touching) },
                             )

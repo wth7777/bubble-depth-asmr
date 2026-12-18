@@ -83,6 +83,8 @@ fun LuminousRealmControlPanel(
     reactToOtherApps: Boolean,
     onReactToOtherAppsChange: (Boolean) -> Unit,
     onStopExternalMusic: () -> Unit,
+    neonDimensionsEnabled: Boolean = false,
+    onNeonDimensionsChange: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier,
     onUiClick: () -> Unit = {},
     onSensitivityPreview: (Float, Boolean) -> Unit = { _, _ -> }
@@ -157,6 +159,29 @@ fun LuminousRealmControlPanel(
                 Text("BUMP", color = LrMist.copy(alpha = 0.62f), fontSize = 8.sp, letterSpacing = 0.8.sp)
             }
         }
+
+        Text(
+            "VISUAL COLLECTIONS",
+            color = LrPearl,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.SemiBold,
+            letterSpacing = 1.sp
+        )
+        LuminousActionButton(
+            label = if (neonDimensionsEnabled) "NEON DIMENSIONS  ·  ON" else "NEON DIMENSIONS",
+            tint = Color(0xFF26E6F2),
+            selected = neonDimensionsEnabled,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            onUiClick()
+            onNeonDimensionsChange(!neonDimensionsEnabled)
+        }
+        Text(
+            if (neonDimensionsEnabled) "CYAN / VIOLET / MAGENTA  ·  FOUR NEON WORLDS" else "FOUR DEDICATED NEON COMPOSITIONS",
+            color = if (neonDimensionsEnabled) Color(0xFF73F4F0) else LrMist.copy(alpha = 0.68f),
+            fontSize = 8.sp,
+            letterSpacing = 0.7.sp
+        )
 
         Text(
             "COLOR PALETTE",
