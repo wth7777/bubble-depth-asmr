@@ -2442,7 +2442,7 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
                 plane=rot2(plane,(band13*0.035+band14*0.045+band15*0.055+band16*0.065)*
                     sin(phase+spectralRadius*1.7+t*0.18));
                 float attackWave=sin(spectralRadius*(8.0+spectralCentroid*12.0)-t*3.2+phase);
-                plane+=normalize(plane+vec2(0.0001))*attackWave*spectralFlux*0.035;
+                plane+=normalize(plane+vec2(0.0001))*attackWave*spectralFlux*0.043;
                 plane+=vec2(sin(plane.y*(24.0+band14*4.0)+phase+t*0.22),
                     cos(plane.x*(27.0+band16*5.0)-phase-t*0.19))*ridgeFlow*1.42;
                 // Treble is expressed mainly as fine edge motion and reflected
@@ -2852,20 +2852,19 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
                     vec2 center=(vec2(s.x,1.0-s.y)-0.5)*aspect;
                     vec2 delta=lrScreenUv-center;
                     if(touchRealm==0){
-                        // Restored fast Tesla character: six short, irregular leader
-                        // segments shoot outward from the fingertip. No side bolts.
-                        // The historical travel/fade envelope is retained, with live
-                        // music-driven flicker and a narrow, white-hot electrical core.
+                        // Ultra-fast Tesla strike: six short, irregular leader segments snap
+                        // outward almost immediately, then disappear in under a second.
+                        // One leader only; rapid live flicker and music response remain.
                         float touchDrive=clamp(uTouchSensitivity,0.70,1.75);
                         float touchPhase=phase+touchVariant*6.28318+
                             (lrBass*0.72+mids*0.54+highs*0.92+spectralFlux*0.90+
                              spectralBeat*0.72)*touchDrive;
                         float musicEnergy=clamp((lrBass*0.30+mids*0.24+highs*0.48+
                             spectralFlux*0.62+spectralBeat*0.44)*touchDrive,0.0,1.35);
-                        float travel=smoothstep(0.015,0.48,age);
-                        float dischargeFade=1.0-smoothstep(0.80,1.65,age);
-                        float flicker=0.56+0.25*sin(uTime*(39.0+highs*22.0)+touchPhase*2.1)+
-                            0.19*sin(uTime*83.0+touchVariant*31.0+spectralFlux*8.0);
+                        float travel=smoothstep(0.004,0.22,age);
+                        float dischargeFade=1.0-smoothstep(0.38,0.92,age);
+                        float flicker=0.56+0.25*sin(uTime*(58.0+highs*30.0)+touchPhase*2.1)+
+                            0.19*sin(uTime*121.0+touchVariant*31.0+spectralFlux*8.0);
                         flicker=clamp(flicker,0.18,1.0);
 
                         // Match the older, more organic direction and proportions:
@@ -2880,7 +2879,7 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
                         for(int bi=1;bi<=6;bi++){
                             float q=float(bi)/6.0;
                             float staticJitter=(worldHash(touchVariant*91.7+float(bi)*13.1)-0.5)*0.30;
-                            float liveJitter=sin(uTime*(31.0+highs*17.0)+float(bi)*8.73+
+                            float liveJitter=sin(uTime*(49.0+highs*24.0)+float(bi)*8.73+
                                 touchPhase)*0.035;
                             float edgeEnvelope=0.72+0.28*sin(3.14159*q);
                             vec2 nextPoint=boltDir*(q*boltLength)+
