@@ -25,9 +25,9 @@ import kotlin.math.sin
 import kotlin.math.sqrt
 
 /**
- * Traditional metal singing-bowl instrument. Presents one hand-hammered bronze vessel at a time
- * in a dark, warm studio scene; horizontal swipes select bowls with distinct modal voices.
- * Audio is independent of the app's existing ASMR engine.
+ * Seven traditional metal singing bowls arranged on an elliptical orbit. The selected
+ * instrument is closest in the foreground; touch strikes, rim tracing sings, and swipes rotate.
+ * Audio remains independent of the app's existing ASMR engine and sleep-timer group.
  */
 class MetalSingingBowlView(context: Context) : View(context) {
     private val instrument = MetalBowlInstrument()
@@ -41,14 +41,25 @@ class MetalSingingBowlView(context: Context) : View(context) {
         BowlSpec("GRAND", "B3", 0xFFD5B17B.toInt(), "LONG TAIL")
     )
     private val preferences = context.getSharedPreferences("stillwater_preferences", Context.MODE_PRIVATE)
-    private var selected = preferences.getInt("metal_selected_bowl", 3).coerceIn(0, 6)
+    private var selected = preferences.getInt("metal_selected_bowl", 0).coerceIn(0, 6)
     private var masterVolume = preferences.getFloat("metal_master_volume", 1.0f).coerceIn(0f, 1.5f)
-    private var transitionStartMs = 0L
     private var animationStartMs = SystemClock.uptimeMillis()
 
     private var bowlCx = 0f
     private var bowlCy = 0f
     private var bowlRx = 0f
+    private var orbitCx = 0f
+    private var orbitCy = 0f
+    private var orbitRx = 0f
+    private var orbitRy = 0f
+    private var rotationStartAngle = 0f
+    private var rotationTargetAngle = 0f
+    private var rotationStartMs = SystemClock.uptimeMillis()
+    private var navTappedIndex = -1
+    private var lastHapticAngle = 0.0
+    private val orbitAngles = DoubleArray(7)
+    private val orbitDepths = FloatArray(7)
+    private val orbitDrawOrder = IntArray(7)
     private var sliderLeft = 0f
     private var sliderRight = 0f
     private var sliderY = 0f
@@ -58,12 +69,12 @@ class MetalSingingBowlView(context: Context) : View(context) {
     private var navStartY = 0f
     private var bowlPointerId = -1
     private var rimTouch = false
+    private var rimDriveActive = false
     private var previousAngle = 0.0
     private var previousMoveMs = 0L
     private var accumulatedAngle = 0.0
     private var rimStrength = 0f
     private var lastStrikeMs = 0L
-    private var lastTouchHapticMs = 0L
 
     private val backgroundPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val haloPaint = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -76,6 +87,12 @@ class MetalSingingBowlView(context: Context) : View(context) {
     private val rimInnerPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val basePaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val sparklePaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val orbitPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        color = 0x397E9BA6
+        strokeWidth = 2f
+    }
+    private val orbitNodePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x667E9BA6 }
     private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = 0xFFF0EEE9.toInt(); textAlign = Paint.Align.CENTER
         typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
@@ -95,9 +112,11 @@ class MetalSingingBowlView(context: Context) : View(context) {
     private val rimInnerOval = RectF()
 
     init {
-        contentDescription = "One traditional metal singing bowl at a time. Swipe left or right to change bowls. Tap to strike or trace the rim to sustain the tone."
+        contentDescription = "Seven traditional metal singing bowls arranged in an oval. Tap the front bowl to strike, trace its rim to sing, or swipe to rotate the next bowl forward."
         isFocusable = true
         instrument.setMasterVolume(masterVolume)
+        rotationStartAngle = (PI * .5 - selected * (2.0 * PI / bowls.size)).toFloat()
+        rotationTargetAngle = rotationStartAngle
     }
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
@@ -106,15 +125,19 @@ class MetalSingingBowlView(context: Context) : View(context) {
         val wf = w.toFloat()
         val hf = h.toFloat()
         bowlCx = wf * .5f
-        bowlCy = hf * .455f
-        // Match the reference: a hand-hammered metal bowl with a rounded, open rim.
-        bowlRx = min(wf * .315f, hf * .165f)
+        bowlCy = hf * .525f
+        bowlRx = min(wf * .26f, hf * .125f)
+        orbitCx = wf * .5f
+        orbitCy = hf * .385f
+        orbitRx = wf * .40f
+        orbitRy = hf * .14f
         sliderLeft = wf * .22f
         sliderRight = wf * .78f
         sliderY = hf * .835f
         backgroundPaint.shader = LinearGradient(0f, 0f, 0f, hf,
             intArrayOf(0xFF020306.toInt(), 0xFF07080B.toInt(), 0xFF030407.toInt()),
             floatArrayOf(0f, .52f, 1f), Shader.TileMode.CLAMP)
+        orbitPaint.strokeWidth = max(1.2f, wf * .0018f)
         updateBowlShaders()
     }
 
@@ -137,31 +160,65 @@ class MetalSingingBowlView(context: Context) : View(context) {
         val now = SystemClock.uptimeMillis()
         val time = (now - animationStartMs) / 1000f
         val spec = bowls[selected]
-        val transition = ((now - transitionStartMs).toFloat() / 360f).coerceIn(0f, 1f)
-        val scale = if (transition < 1f) .94f + .06f * (1f - (1f - transition) * (1f - transition)) else 1f
+        val rotation = currentCarouselAngle(now)
+        if (rimTouch && rimDriveActive && now - previousMoveMs > 180L) {
+            instrument.setRim(selected, 0f, previousAngle.toFloat())
+            rimDriveActive = false
+        }
 
         canvas.drawRect(0f, 0f, w, h, backgroundPaint)
-        canvas.drawCircle(bowlCx, bowlCy, bowlRx * 2.15f, haloPaint)
         textPaint.textSize = w * .055f
         textPaint.color = 0xFFF2E9D8.toInt()
-        canvas.drawText("METAL SINGING BOWLS", w * .5f, h * .095f, textPaint)
-        subTextPaint.textSize = w * .029f
-        canvas.drawText("HAND-HAMMERED BRONZE  ·  SEVEN DISTINCT BOWLS", w * .5f, h * .132f, subTextPaint)
+        canvas.drawText("HIMALAYAN METAL SINGING BOWLS", w * .5f, h * .075f, textPaint)
+        subTextPaint.textSize = w * .027f
+        subTextPaint.color = 0xFFB8C8D0.toInt()
+        canvas.drawText("HAND-HAMMERED BRONZE  ·  SEVEN INDIVIDUAL VOICES", w * .5f, h * .108f, subTextPaint)
 
-        canvas.save()
-        canvas.translate(bowlCx, bowlCy)
-        canvas.scale(scale, scale)
-        canvas.translate(-bowlCx, -bowlCy)
-        drawHeroBowl(canvas, spec, time, now)
-        canvas.restore()
+        // Elliptical orbit: the selected bowl is always at the front/lower point.
+        canvas.drawOval(orbitCx - orbitRx, orbitCy - orbitRy,
+            orbitCx + orbitRx, orbitCy + orbitRy, orbitPaint)
+        canvas.drawCircle(orbitCx, orbitCy, w * .004f, orbitNodePaint)
 
-        // Swipe affordances and a seven-position index make the collection discoverable.
-        val arrowY = bowlCy + bowlRx * .38f
-        subTextPaint.textSize = w * .105f
-        subTextPaint.color = 0x889FB6C2.toInt()
-        canvas.drawText("‹", w * .075f, arrowY, subTextPaint)
-        canvas.drawText("›", w * .925f, arrowY, subTextPaint)
-        val dotY = h * .735f
+        val stepAngle = 2.0 * PI / bowls.size
+        var orderCount = 0
+        for (i in bowls.indices) {
+            val angle = rotation.toDouble() + i * stepAngle
+            orbitAngles[i] = angle
+            orbitDepths[i] = sin(angle).toFloat()
+            if (i != selected) orbitDrawOrder[orderCount++] = i
+        }
+        // Tiny in-place insertion sort avoids per-frame list/Triple allocations.
+        for (i in 1 until orderCount) {
+            val key = orbitDrawOrder[i]
+            val keyDepth = orbitDepths[key]
+            var j = i - 1
+            while (j >= 0 && orbitDepths[orbitDrawOrder[j]] > keyDepth) {
+                orbitDrawOrder[j + 1] = orbitDrawOrder[j]
+                j--
+            }
+            orbitDrawOrder[j + 1] = key
+        }
+        // Draw rear bowls first and nearer bowls later so the orbit has real depth.
+        for (position in 0 until orderCount) {
+            val index = orbitDrawOrder[position]
+            val angle = orbitAngles[index]
+            val depth = orbitDepths[index]
+            val x = orbitCx + cos(angle).toFloat() * orbitRx
+            val y = orbitCy + sin(angle).toFloat() * orbitRy
+            val scale = .275f + .105f * ((depth + 1f) * .5f)
+            canvas.save()
+            canvas.translate(x, y)
+            canvas.scale(scale, scale)
+            canvas.translate(-bowlCx, -bowlCy)
+            drawHeroBowl(canvas, bowls[index], time, now, false)
+            canvas.restore()
+        }
+
+        // The selected instrument is the closest and largest bowl in the orbit.
+        canvas.drawCircle(bowlCx, bowlCy, bowlRx * 2.0f, haloPaint)
+        drawHeroBowl(canvas, spec, time, now, true)
+
+        val dotY = h * .715f
         val dotGap = w * .035f
         for (i in bowls.indices) {
             val x = w * .5f + (i - 3) * dotGap
@@ -169,29 +226,27 @@ class MetalSingingBowlView(context: Context) : View(context) {
             canvas.drawCircle(x, dotY, if (i == selected) w * .009f else w * .006f, sparklePaint)
         }
 
-        textPaint.textSize = w * .052f
+        textPaint.textSize = w * .050f
         textPaint.color = spec.color
-        canvas.drawText("${spec.name}  ·  ${spec.note}", w * .5f, h * .785f, textPaint)
-        subTextPaint.textSize = w * .027f
+        canvas.drawText("${spec.name}  ·  ${spec.note}", w * .5f, h * .755f, textPaint)
+        subTextPaint.textSize = w * .026f
         subTextPaint.color = 0xFFD0DCE0.toInt()
+        canvas.drawText("${spec.quality} RESONANCE  ·  SPLIT METAL MODES", w * .5f, h * .781f, subTextPaint)
         canvas.drawText("MASTER VOLUME  ${(masterVolume * 100f).toInt()}%  ·  BOOST TO 150%", w * .5f, h * .812f, subTextPaint)
         canvas.drawLine(sliderLeft, sliderY, sliderRight, sliderY, sliderTrack)
         sliderFill.color = spec.color
         val thumbX = sliderLeft + (sliderRight - sliderLeft) * (masterVolume / 1.5f)
         canvas.drawLine(sliderLeft, sliderY, thumbX, sliderY, sliderFill)
         canvas.drawCircle(thumbX, sliderY, w * .018f, sliderThumb)
-        subTextPaint.textSize = w * .028f
+        subTextPaint.textSize = w * .027f
         subTextPaint.color = 0xFFC4B9A8.toInt()
-        canvas.drawText("SWIPE TO CHANGE  ·  TAP TO CHIME  ·  TRACE THE RIM TO SING", w * .5f, h * .925f, subTextPaint)
-        canvas.drawText("Lift to release · let the metal resonance fade", w * .5f, h * .963f, subTextPaint)
+        canvas.drawText("TAP THE BOWL TO STRIKE  ·  TRACE ITS RIM TO SING", w * .5f, h * .925f, subTextPaint)
+        canvas.drawText("SWIPE AROUND THE OVAL TO ROTATE THE NEXT BOWL FORWARD", w * .5f, h * .962f, subTextPaint)
 
-        // Keep gentle tactile pulses going only while a finger is physically down
-        // on the bowl. The pointer is cleared on UP, POINTER_UP, and CANCEL.
-        if (bowlPointerId != -1 && now - lastTouchHapticMs >= 95L) {
-            performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
-            lastTouchHapticMs = now
+        val rotationProgress = ((now - rotationStartMs).toFloat() / 520f).coerceIn(0f, 1f)
+        if ((rimTouch && rimDriveActive) || rotationProgress < 1f || now - lastStrikeMs < 850L) {
+            postInvalidateOnAnimation()
         }
-        if (now - lastStrikeMs < 1000L || bowlPointerId != -1 || transition < 1f) postInvalidateOnAnimation()
     }
 
     /** Rebuild only on size/selection changes; no shader or RectF churn per frame. */
@@ -226,15 +281,15 @@ class MetalSingingBowlView(context: Context) : View(context) {
 
     }
 
-    private fun drawHeroBowl(canvas: Canvas, spec: BowlSpec, time: Float, now: Long) {
+    private fun drawHeroBowl(canvas: Canvas, spec: BowlSpec, time: Float, now: Long, isHero: Boolean) {
         val r = bowlRx
         val top = bowlCy - r * .62f
         val bottom = bowlCy + r * .92f
         val left = bowlCx - r * .96f
         val right = bowlCx + r * .96f
-        val active = rimTouch
-        val pulse = if (active) .5f + .5f * sin(time * 5.4f) else
-            (1f - ((now - lastStrikeMs).coerceAtLeast(0L) / 1000f)).coerceIn(0f, 1f)
+        val active = isHero && rimTouch && rimDriveActive
+        val pulse = if (!isHero) 0f else if (active) .5f + .5f * sin(time * 5.4f) else
+            (1f - ((now - lastStrikeMs).coerceAtLeast(0L) / 1200f)).coerceIn(0f, 1f)
 
         // Tight contact shadow only; remove the old oversized luminous oval under the bowl.
         canvas.drawOval(bowlCx - r * .70f, bottom + r * .005f,
@@ -323,30 +378,24 @@ class MetalSingingBowlView(context: Context) : View(context) {
                     invalidate()
                     return true
                 }
-                if (isNavigationStart(x, y)) {
-                    navPointerId = id
-                    navStartX = x
-                    navStartY = y
-                    return true
-                }
                 if (isInsideBowl(x, y)) {
                     bowlPointerId = id
                     val dx = (x - bowlCx) / bowlRx
-                    val dy = (y - (bowlCy - bowlRx * .62f + bowlRx * .12f)) / (bowlRx * .15f)
+                    val rimCenterY = bowlCy - bowlRx * .62f + bowlRx * .12f
+                    val dy = (y - rimCenterY) / (bowlRx * .15f)
                     val ellipticalRadius = sqrt(dx * dx + dy * dy)
                     rimTouch = ellipticalRadius in .78f..1.23f
+                    rimDriveActive = rimTouch
                     previousAngle = kotlin.math.atan2(dy.toDouble(), dx.toDouble())
                     previousMoveMs = event.eventTime
                     accumulatedAngle = 0.0
+                    lastHapticAngle = 0.0
                     rimStrength = if (rimTouch) .22f else 0f
-                    // Immediate contact feedback, followed by gentle pulses from onDraw
-                    // for as long as this pointer remains on the bowl.
                     performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP)
-                    lastTouchHapticMs = event.eventTime
                     if (rimTouch) {
-                        instrument.setRim(selected, rimStrength)
+                        instrument.setRim(selected, rimStrength, previousAngle.toFloat())
                     } else {
-                        instrument.strike(selected)
+                        instrument.strike(selected, event.getPressure(index).coerceIn(.18f, 1f))
                         lastStrikeMs = event.eventTime
                     }
                     invalidate()
@@ -355,6 +404,7 @@ class MetalSingingBowlView(context: Context) : View(context) {
                 navPointerId = id
                 navStartX = x
                 navStartY = y
+                navTappedIndex = hitTestOrbitBowl(x, y)
                 return true
             }
             MotionEvent.ACTION_MOVE -> {
@@ -374,28 +424,37 @@ class MetalSingingBowlView(context: Context) : View(context) {
                 val id = event.getPointerId(event.actionIndex)
                 if (id == volumePointerId) volumePointerId = -1
                 if (id == bowlPointerId) {
-                    if (rimTouch) instrument.setRim(selected, 0f)
+                    if (rimTouch && rimDriveActive) instrument.setRim(selected, 0f, previousAngle.toFloat())
                     bowlPointerId = -1
                     rimTouch = false
+                    rimDriveActive = false
                     rimStrength = 0f
                 }
                 if (id == navPointerId) {
                     val dx = event.getX(event.actionIndex) - navStartX
                     val dy = event.getY(event.actionIndex) - navStartY
-                    if (abs(dx) > max(width * .14f, 52f) && abs(dy) < height * .19f) {
+                    if (abs(dx) > max(width * .12f, 44f) && abs(dy) < height * .20f) {
                         selectBowl(if (dx < 0f) 1 else -1)
+                    } else if (navTappedIndex >= 0) {
+                        val target = navTappedIndex
+                        selectBowlTo(target)
+                        instrument.strike(target, .72f)
+                        lastStrikeMs = event.eventTime
                     }
                     navPointerId = -1
+                    navTappedIndex = -1
                 }
                 invalidate()
                 return true
             }
             MotionEvent.ACTION_CANCEL -> {
-                if (rimTouch) instrument.setRim(selected, 0f)
+                if (rimTouch && rimDriveActive) instrument.setRim(selected, 0f, previousAngle.toFloat())
                 volumePointerId = -1
                 navPointerId = -1
                 bowlPointerId = -1
+                navTappedIndex = -1
                 rimTouch = false
+                rimDriveActive = false
                 rimStrength = 0f
                 invalidate()
                 return true
@@ -411,36 +470,75 @@ class MetalSingingBowlView(context: Context) : View(context) {
         var delta = angle - previousAngle
         while (delta > PI) delta -= 2.0 * PI
         while (delta < -PI) delta += 2.0 * PI
-        accumulatedAngle += abs(delta)
+        val movement = abs(delta)
+        accumulatedAngle += movement
         val elapsed = (eventTime - previousMoveMs).coerceAtLeast(1L).toFloat() / 1000f
-        val angularSpeed = (abs(delta) / elapsed).toFloat()
-        val target = (.28f + (angularSpeed / 4.6f).coerceIn(0f, .62f) + (accumulatedAngle / (2.0 * PI)).toFloat().coerceAtMost(.18f)).coerceIn(.25f, 1f)
-        rimStrength += (target - rimStrength) * .42f
-        instrument.setRim(selected, rimStrength)
+        val angularSpeed = (movement / elapsed).toFloat()
+        val target = (.24f + (angularSpeed / 4.8f).coerceIn(0f, .58f) +
+            (accumulatedAngle / (2.0 * PI)).toFloat().coerceAtMost(.18f)).coerceIn(.22f, 1f)
+        rimStrength += (target - rimStrength) * .38f
+        instrument.setRim(selected, rimStrength, angle.toFloat())
+        rimDriveActive = true
+
+        // A gentle tick follows actual rim travel, not a constant notification buzz.
+        if (accumulatedAngle - lastHapticAngle >= .48 && movement > .015) {
+            performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
+            lastHapticAngle = accumulatedAngle
+        }
         previousAngle = angle
         previousMoveMs = eventTime
     }
 
     private fun selectBowl(step: Int) {
-        val next = (selected + step + bowls.size) % bowls.size
-        if (next == selected) return
-        if (rimTouch) instrument.setRim(selected, 0f)
+        if (step == 0) return
+        if (rimTouch && rimDriveActive) instrument.setRim(selected, 0f, previousAngle.toFloat())
         bowlPointerId = -1
         rimTouch = false
-        selected = next
-        transitionStartMs = SystemClock.uptimeMillis()
+        rimDriveActive = false
+        rimStrength = 0f
+        val now = SystemClock.uptimeMillis()
+        rotationStartAngle = currentCarouselAngle(now)
+        selected = (selected + step + bowls.size) % bowls.size
+        rotationTargetAngle = rotationStartAngle - step * (2.0 * PI / bowls.size).toFloat()
+        rotationStartMs = now
         preferences.edit().putInt("metal_selected_bowl", selected).apply()
         updateBowlShaders()
         invalidate()
     }
 
-    private fun isNavigationStart(x: Float, y: Float): Boolean =
-        x < width * .14f || x > width * .86f || y < height * .19f || y > height * .70f
+    private fun currentCarouselAngle(now: Long): Float {
+        val t = ((now - rotationStartMs).toFloat() / 520f).coerceIn(0f, 1f)
+        val eased = 1f - (1f - t) * (1f - t) * (1f - t)
+        return rotationStartAngle + (rotationTargetAngle - rotationStartAngle) * eased
+    }
+
+    private fun hitTestOrbitBowl(x: Float, y: Float): Int {
+        val rotation = currentCarouselAngle(SystemClock.uptimeMillis())
+        for (i in bowls.indices) {
+            if (i == selected) continue
+            val angle = rotation.toDouble() + i * (2.0 * PI / bowls.size)
+            val depth = sin(angle).toFloat()
+            val scale = .275f + .105f * ((depth + 1f) * .5f)
+            val cx = orbitCx + cos(angle).toFloat() * orbitRx
+            val cy = orbitCy + sin(angle).toFloat() * orbitRy
+            val dx = (x - cx) / (bowlRx * scale * 1.06f)
+            val dy = (y - (cy + bowlRx * scale * .12f)) / (bowlRx * scale * .80f)
+            if (dx * dx + dy * dy <= 1.18f) return i
+        }
+        return -1
+    }
 
     private fun isInsideBowl(x: Float, y: Float): Boolean {
         val dx = (x - bowlCx) / (bowlRx * 1.04f)
         val dy = (y - (bowlCy + bowlRx * .12f)) / (bowlRx * .78f)
         return dx * dx + dy * dy <= 1.12f
+    }
+
+    private fun selectBowlTo(index: Int) {
+        if (index !in bowls.indices || index == selected) return
+        var step = (index - selected + bowls.size) % bowls.size
+        if (step > bowls.size / 2) step -= bowls.size
+        selectBowl(step)
     }
 
     private fun isOnVolumeSlider(y: Float): Boolean = y in (height * .80f)..(height * .875f)
@@ -489,8 +587,8 @@ private class MetalBowlInstrument {
         }, "Stillwater-Metal-Bowls").apply { priority = Thread.NORM_PRIORITY + 1; start() }
     }
 
-    fun strike(index: Int) = dsp.strike(index)
-    fun setRim(index: Int, amount: Float) = dsp.setRim(index, amount)
+    fun strike(index: Int, intensity: Float = .82f) = dsp.strike(index, intensity)
+    fun setRim(index: Int, amount: Float, angleRadians: Float = 0f) = dsp.setRim(index, amount, angleRadians)
     fun setMasterVolume(amount: Float) = dsp.setMasterVolume(amount)
 
     fun close() {
