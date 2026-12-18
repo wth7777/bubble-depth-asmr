@@ -368,7 +368,6 @@ private fun StillwaterApp(audio: AsmrAudioEngine, prefs: android.content.SharedP
     var expandedSoundSection by remember { mutableStateOf<String?>(null) }
     var sandView by remember { mutableStateOf<SandDriftView?>(null) }
     var fractalDriftView by remember { mutableStateOf<FractalDriftView?>(null) }
-    var organicWorldIndex by remember { mutableIntStateOf(0) }
     var sandSiftVolume by remember { mutableStateOf(prefs.getFloat("sand_sift_volume", 0.72f)) }
     var shorelineEnabled by remember { mutableStateOf(prefs.getBoolean("sand_shoreline_enabled", false)) }
     // Bioluminescent Night is retired from the Sand Drift controls. Force the
@@ -517,53 +516,6 @@ private fun StillwaterApp(audio: AsmrAudioEngine, prefs: android.content.SharedP
                 Box(Modifier.fillMaxWidth().padding(16.dp), contentAlignment = Alignment.TopStart) {
                     GlassButton("‹  MENU") { playing = false }
                 }
-            } else if (playing && selectedDrift == "organic") {
-                AndroidView(
-                    modifier = Modifier.fillMaxSize(),
-                    factory = { context ->
-                        val activity = context.findMainActivity()
-                        FractalDriftView(context) { disposedView ->
-                            activity?.unregisterFractalDriftView(disposedView)
-                        }.also { view ->
-                            activity?.registerFractalDriftView(view)
-                            fractalDriftView = view
-                            view.setOrganicWorldsMode(true, organicWorldIndex)
-                        }
-                    },
-                    update = { view ->
-                        view.setAudioReactive(true)
-                        view.setAudioSensitivity(audioSensitivity)
-                        view.setMood(mood)
-                        view.setOrganicWorldsMode(true, organicWorldIndex)
-                    },
-                    onRelease = { view ->
-                        view.setOrganicWorldsMode(false)
-                        view.dispose()
-                        fractalDriftView = null
-                    }
-                )
-                val organicNames = listOf("CORAL CATHEDRAL", "MYCELIAL CANOPY", "CRYSTAL ORGANISM", "ABYSSAL LIFE", "NEURAL FOREST", "LIVING KELP FOREST")
-                Box(Modifier.fillMaxWidth().padding(16.dp), contentAlignment = Alignment.TopStart) {
-                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        GlassButton("‹  MENU") { playing = false }
-                        GlassPanel {
-                            Text("ORGANIC WORLDS · EXPERIMENTAL", color = Gold, fontSize = 11.sp, letterSpacing = 1.5.sp, fontWeight = FontWeight.SemiBold)
-                            Text(organicNames[organicWorldIndex], color = Pearl, fontSize = 14.sp, fontWeight = FontWeight.Medium)
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                                GlassButton("‹  PREVIOUS") {
-                                    organicWorldIndex = (organicWorldIndex + 5) % 6
-                                    fractalDriftView?.setOrganicWorldIndex(organicWorldIndex)
-                                    audio.playUiClick()
-                                }
-                                GlassButton("NEXT  ›") {
-                                    organicWorldIndex = (organicWorldIndex + 1) % 6
-                                    fractalDriftView?.setOrganicWorldIndex(organicWorldIndex)
-                                    audio.playUiClick()
-                                }
-                            }
-                        }
-                    }
-                }
             } else if (playing && selectedDrift == "fractal") {
                 AndroidView(
                     modifier = Modifier.fillMaxSize(),
@@ -655,7 +607,7 @@ private fun StillwaterApp(audio: AsmrAudioEngine, prefs: android.content.SharedP
                     Spacer(Modifier.height(14.dp))
                     PlayOrb {
                         audio.playUiClick()
-                        if ((selectedDrift == "fractal" || selectedDrift == "organic") && oggEnabled.any { it }) {
+                        if (selectedDrift == "fractal" && oggEnabled.any { it }) {
                             onRequestInternalAudioAnalysisPermission()
                         }
                         playing = true
@@ -688,15 +640,6 @@ private fun StillwaterApp(audio: AsmrAudioEngine, prefs: android.content.SharedP
                                 selectedDrift = "fractal"
                                 prefs.edit().putString("selected_drift", "fractal").apply()
                                 expandedDrift = if (expandedDrift == "fractal") null else "fractal"
-                            }
-                        }
-                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            DriftModeChoice("ORGANIC WORLDS · EXPERIMENTAL", selectedDrift == "organic", Color(0xFF83D9C6), Modifier.fillMaxWidth()) {
-                                audio.playUiClick()
-                                selectedDrift = "organic"
-                                prefs.edit().putString("selected_drift", "organic").apply()
-                                expandedDrift = null
-                                organicWorldIndex = 0
                             }
                         }
                         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
