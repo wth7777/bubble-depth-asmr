@@ -47,7 +47,7 @@ private fun nextLuminousSessionSeed(context: Context): LuminousSessionSeed {
     val prefs = context.getSharedPreferences("luminous_realms_session", Context.MODE_PRIVATE)
     val previousSpecies = prefs.getInt("last_opening_species", -1)
     val settings = context.getSharedPreferences("stillwater_preferences", Context.MODE_PRIVATE)
-    val mood = settings.getInt("luminous_mood", 0).coerceIn(0, 5)
+    val mood = settings.getInt("luminous_mood", 0).coerceIn(0, 6)
     val seed = Random.nextFloat()
     var species = Random.nextInt(0, 4)
     if (species == previousSpecies) species = (species + Random.nextInt(1, 4)) % 4
@@ -57,9 +57,9 @@ private fun nextLuminousSessionSeed(context: Context): LuminousSessionSeed {
 }
 
 /**
- * Bounded scene-content scheduler for the expanded 75-fractal / 26-Atlas catalog.
- * Family history prevents quick repeats and each appearance receives a fresh
- * structural seed. The hybrid procedural Atlas receives a modest selection bias.
+ * Bounded scene-content scheduler. Every individual design receives one equal ticket
+ * in a single flat shuffled catalog; a design cannot repeat until the catalog pass
+ * completes. No engine or family has a selection bias.
  */
 private data class LuminousSceneFrame(
     val cycle: Int,
@@ -71,65 +71,51 @@ private data class LuminousSceneFrame(
 
 /**
  * Single-owner director for every original and new Luminous Realms scene.
- * Each four-scene shuffled bag contains all four scene engines exactly once,
- * in randomized order. Family histories prevent quick visual repeats within
- * each engine. Only one scene engine is active for any 25-second appearance.
+ * One flat shuffled bag contains every individual design exactly once, giving
+ * every design equal probability over a complete catalog pass. Only one scene
+ * engine is active for any 25-second appearance.
  */
 private class LuminousSceneDirector(seed: Float) {
     private val random = Random((seed * 2_147_483_647f).toInt() xor 0x6D31A27)
-    private val sceneBag = mutableListOf<Int>()
-    private val recentSceneTypes = mutableListOf<Int>()
-    private val recentFamilies = Array(4) { mutableListOf<Int>() }
+    private val designBag = mutableListOf<Pair<Int, Int>>()
     private var cycle = -1
     private var currentType = 0
     private var currentFamily = 0
     private var currentVariant = 0f
+    private var previousDesign: Pair<Int, Int>? = null
 
+    // A flat catalog is essential: every individual design, not every engine,
+    // receives exactly one ticket in each shuffled catalog pass.
     private fun familyCount(type: Int): Int = when (type) {
-        0 -> 75 // Original 67 fractal presets + eight new mathematical families
-        1, 2 -> 16 // Original kaleidoscope and neural collections
-        else -> 26 // Twenty-two existing Atlas families + four new living systems
+        0 -> 75 // Original fractal presets and mathematical fractal families
+        1, 2 -> 16 // Kaleidoscope and neural collections
+        else -> 34 // 26 existing Atlas designs + eight new mathematical artworks
     }
 
-    private fun chooseSceneType(): Int {
-        if (sceneBag.isEmpty()) {
-            val previous = recentSceneTypes.lastOrNull()
-            val nextBag = (0..3).shuffled(random).toMutableList()
-            if (previous != null && nextBag[0] == previous) {
-                val swapIndex = 1 + random.nextInt(3)
-                val first = nextBag[0]
-                nextBag[0] = nextBag[swapIndex]
-                nextBag[swapIndex] = first
+    private fun chooseDesign(): Pair<Int, Int> {
+        if (designBag.isEmpty()) {
+            val nextBag = (0..3).flatMap { type ->
+                (0 until familyCount(type)).map { family -> type to family }
+            }.shuffled(random).toMutableList()
+            // Preserve the no-immediate-repeat guarantee across catalog refills.
+            if (previousDesign != null && nextBag.firstOrNull() == previousDesign) {
+                val swapIndex = nextBag.indexOfFirst { it != previousDesign }
+                if (swapIndex > 0) {
+                    val first = nextBag[0]
+                    nextBag[0] = nextBag[swapIndex]
+                    nextBag[swapIndex] = first
+                }
             }
-            sceneBag.addAll(nextBag)
+            designBag.addAll(nextBag)
         }
-        return sceneBag.removeAt(0)
-    }
-
-    private fun chooseFamily(type: Int): Int {
-        val count = familyCount(type)
-        val history = recentFamilies[type]
-        val historyWindow = when (type) {
-            0 -> 11 // 12 fractal appearances before a preset can repeat
-            1, 2 -> 7
-            else -> 7
-        }
-        val excluded = history.takeLast(historyWindow).toSet()
-        val candidates = (0 until count).filterNot { it in excluded }
-        val selected = if (candidates.isEmpty()) random.nextInt(count)
-            else if (type == 3 && 18 !in excluded && random.nextFloat() < 0.28f) 18
-            else candidates[random.nextInt(candidates.size)]
-        history.add(selected)
-        while (history.size > historyWindow + 1) history.removeAt(0)
-        return selected
+        return designBag.removeAt(0).also { previousDesign = it }
     }
 
     private fun advance() {
-        currentType = chooseSceneType()
-        currentFamily = chooseFamily(currentType)
+        val selected = chooseDesign()
+        currentType = selected.first
+        currentFamily = selected.second
         currentVariant = random.nextFloat()
-        recentSceneTypes.add(currentType)
-        while (recentSceneTypes.size > 4) recentSceneTypes.removeAt(0)
         cycle++
     }
 
@@ -143,8 +129,6 @@ private class LuminousSceneDirector(seed: Float) {
         val targetCycle = (safeTime / 25f).toInt()
         while (cycle < targetCycle) advance()
         val phase = (safeTime / 25f) - targetCycle
-        // Preserve the proven sequential fade: outgoing scene fully disappears,
-        // clean gap at the boundary, then one incoming scene appears.
         val fadeOut = smoothstep(0.91f, 0.965f, phase)
         val fadeIn = smoothstep(0.0f, 0.055f, phase)
         val visibility = if (phase < 0.055f) fadeIn else 1f - fadeOut
@@ -218,11 +202,11 @@ class FractalDriftView(
     fun setAudioSensitivity(value: Float) {
         renderer?.audioSensitivity = value.coerceIn(0.12f, 6.00f)
     }
-    /** Six persistent palette identities: Blue, Teal, Ember, Emerald Gold, Violet Nebula, Prismatic Infinity. */
-    fun setColorScheme(value: Int) { renderer?.colorScheme = value.coerceIn(0, 5) }
+    /** Seven persistent palette identities, including the high-saturation Tropical Flava palette. */
+    fun setColorScheme(value: Int) { renderer?.colorScheme = value.coerceIn(0, 6) }
     /** Host palette callback. Keep both legacy palette uniforms in sync. */
     fun setMood(value: Int) {
-        val palette = value.coerceIn(0, 5)
+        val palette = value.coerceIn(0, 6)
         renderer?.let {
             it.colorScheme = palette
             it.mood = palette
@@ -627,7 +611,44 @@ private class FractalRenderer(
                 2 -> "NEURAL"
                 else -> "MATHEMATICAL_ATLAS"
             }
-            Log.i("FractalDrift", "SCENE_DIRECTOR cycle=${sceneFrame.cycle} type=$sceneName family=${sceneFrame.familyId} variant=${sceneFrame.structuralVariant}")
+            val familyName = if (sceneFrame.sceneType == 3) when (sceneFrame.familyId) {
+                26 -> "CLIFFORD_ATTRACTOR"
+                27 -> "SAMILA_TRANSFORMS"
+                28 -> "TESLA_ELECTRIC_GARDEN"
+                29 -> "CRYSTAL_BLOOM"
+                30 -> "HARMONIC_SCULPTURE"
+                31 -> "PRISMATIC_FLOW_RIBBONS"
+                32 -> "LIQUID_TOPOGRAPHY"
+                33 -> "MAURER_ROSE_GARDEN"
+                0 -> "HYPERBOLIC_TESSELLATION"
+                1 -> "APERIODIC_TILING"
+                2 -> "MODULO_GARDEN"
+                3 -> "ATTRACTOR_FIELD"
+                4 -> "APOLLONIAN_GASKET"
+                5 -> "MATHEMATICAL_GROWTH"
+                6 -> "LSYSTEM_GARDEN"
+                7 -> "PHYLLOTAXIS"
+                8 -> "GUILLOCHE"
+                9 -> "MOBIUS_FORMS"
+                10 -> "CELLULAR_FORMS"
+                11 -> "INTERFERENCE"
+                12 -> "FLOWING_FBM"
+                13 -> "VORONOI_CRYSTAL"
+                14 -> "REACTION_DIFFUSION"
+                15 -> "CELLULAR_AUTOMATA"
+                16 -> "STOCHASTIC_LSYSTEM"
+                17 -> "DOMAIN_WARP"
+                18 -> "HYBRID_PROCEDURAL"
+                19 -> "PERLIN_RIBBONS"
+                20 -> "DELAUNAY"
+                21 -> "BOID_SWARM"
+                22 -> "LIVING_CORAL"
+                23 -> "COSMIC_CURRENTS"
+                24 -> "CHAOTIC_SILK"
+                25 -> "NEURAL_GARDEN"
+                else -> "ATLAS_${sceneFrame.familyId}"
+            } else "${sceneName}_${sceneFrame.familyId}"
+            Log.i("FractalDrift", "SCENE_DIRECTOR cycle=${sceneFrame.cycle} type=$sceneName family=$familyName id=${sceneFrame.familyId} variant=${sceneFrame.structuralVariant} selection=FLAT_EQUAL_CATALOG")
             lastSceneDirectorCycle = sceneFrame.cycle
         }
         val audio = if (audioReactive) FractalAudioBus.snapshot()
@@ -819,26 +840,13 @@ private class FractalRenderer(
                 synchronized(seeds) { seeds.clear() }
                 // Finger-down remains exclusively a live warp gesture. Choose one
                 // bounded touch outcome now; the one object is created only on ACTION_UP.
-                // One fractal, circle/mandala, or one of four colored-orb treatments.
-                // All outcomes share the same single-seed slot and fixed shader budget.
-                val outcome = Random.nextInt(100)
-                // Keep Tesla prominent within the fractal outcomes without removing
-                // any of the other eighteen historical touch-fractal species.
-                val touchSpeciesCode = if (Random.nextFloat() < 0.38f) {
-                    11 // type 10 in touchFractalField = historical radial Tesla
-                } else {
-                    val otherSpecies = Random.nextInt(0, 18)
-                    if (otherSpecies >= 10) otherSpecies + 2 else otherSpecies + 1
-                }
-                val touchRealm = when {
-                    outcome < 56 -> 0 // fractal species
-                    outcome < 72 -> 1 // circle / mandala burst
-                    outcome < 79 -> 2 // orbital glass beads
-                    outcome < 86 -> 3 // free glass-orb scatter
-                    outcome < 93 -> 4 // liquid beads: gather and bloom
-                    else -> 5 // neural sparks: connected luminous orbs
-                }
-                pendingTouchKind = 2f + touchSpeciesCode * 0.01f + touchRealm * 0.001f
+                // Touch events are procedural art only: no touch-fractal lottery.
+                // Nine curated outcomes have identical probability. The hundredth
+                // digit is a small deterministic style variant; the thousandth
+                // digit carries the touch realm through the existing seed channel.
+                val touchRealm = Random.nextInt(1, 10)
+                val touchStyle = Random.nextInt(0, 10)
+                pendingTouchKind = 2f + touchStyle * 0.01f + touchRealm * 0.001f
 
                 // Directional surprises remain, but happen less often
                 // and use smaller, gentler camera adjustments.
@@ -1287,6 +1295,23 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
                 return c.z*mix(vec3(1.0),clamp(p-1.0,0.0,1.0),c.y);
             }
 
+            // Cycles only through a curated tropical hue rail: coral, mango, lime,
+            // turquoise, cyan, electric ocean blue and hot pink. It never sweeps
+            // through the full HSV wheel, so purple/gray/earthy detours are avoided.
+            float tropicalHue(float x){
+                float p=fract(x)*7.0;
+                float segment=floor(p),f=smoothstep(0.0,1.0,fract(p));
+                float a=0.02,b=0.11;
+                if(segment<1.0){a=0.02;b=0.11;}
+                else if(segment<2.0){a=0.11;b=0.27;}
+                else if(segment<3.0){a=0.27;b=0.47;}
+                else if(segment<4.0){a=0.47;b=0.54;}
+                else if(segment<5.0){a=0.54;b=0.61;}
+                else if(segment<6.0){a=0.61;b=0.91;}
+                else {a=0.91;b=1.02;}
+                return fract(mix(a,b,f));
+            }
+
             vec3 moodPrimary(float x){
                 float v=0.50+0.34*(0.5+0.5*sin(x*6.28318));
                 if(uPalette<0.5) return hsv2rgb(vec3(0.605+0.018*sin(x*4.0),0.88,v)); // Cosmic Blue
@@ -1294,7 +1319,9 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
                 if(uPalette<2.5) return hsv2rgb(vec3(0.085+0.018*sin(x*4.0),0.92,v)); // Solar Ember
                 if(uPalette<3.5) return hsv2rgb(vec3(0.118+0.012*sin(x*3.0),0.82,v)); // Emerald Gold: gold is dominant
                 if(uPalette<4.5) return hsv2rgb(vec3(0.775+0.025*sin(x*3.2),0.82,v)); // Violet Nebula
-                return hsv2rgb(vec3(fract(x*0.31+0.07),0.86,v));                       // Prismatic Infinity
+                if(uPalette<5.5) return hsv2rgb(vec3(fract(x*0.31+0.07),0.86,v));       // Prismatic Infinity
+                // Tropical Flava: bright cyan, turquoise, coral, mango, lime and hot pink.
+                return hsv2rgb(vec3(tropicalHue(x*0.37+0.13*sin(x*2.0)),0.99,1.0));
             }
 
             vec3 moodAccent(float x){
@@ -1303,7 +1330,9 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
                 if(uPalette<2.5) return hsv2rgb(vec3(0.125+0.025*sin(x*3.0),0.72,0.98));
                 if(uPalette<3.5) return hsv2rgb(vec3(0.345+0.014*sin(x*3.0),0.76,0.92)); // emerald secondary to gold
                 if(uPalette<4.5) return hsv2rgb(vec3(0.625+0.025*sin(x*3.0),0.72,0.98)); // electric blue/lavender
-                return hsv2rgb(vec3(fract(x*0.31+0.40),0.78,0.98));
+                if(uPalette<5.5) return hsv2rgb(vec3(fract(x*0.31+0.40),0.78,0.98));
+                // Fixed tropical accent family: mango, hot pink, lime and lagoon blue.
+                return hsv2rgb(vec3(tropicalHue(x*0.41+0.37),0.98,1.0));
             }
 
             vec3 palette(float x,float species,float family){
@@ -1313,11 +1342,13 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
                 float detail=0.5+0.5*sin(x*6.28318+species*1.7+family*0.9+uMood*0.4);
                 vec3 mainColor=moodPrimary(x+species*0.07+family*0.03);
                 vec3 accentColor=moodAccent(x+family*0.11);
-                float accentMask=smoothstep(0.82,0.985,detail)*(uPalette>4.5?0.34:0.22);
+                float accentMask=smoothstep(0.82,0.985,detail)*(uPalette>4.5?0.42:0.22);
+                // Tropical Flava stays vivid: both color families are high-saturation,
+                // high-value tropical hues, never muted or earthy tones.
                 return mix(mainColor,accentColor,accentMask);
             }
 
-            // Four stable 2D signature variations for each of the six moods.
+            // Four stable 2D signature variations for each of the seven moods.
             // Variant changes only at a realm boundary, never randomly per frame.
             float moodPattern(vec2 p,float time,int mood,int variant){
                 float r=max(length(p),0.0001),a=atan(p.y,p.x),q=0.0;
@@ -1346,11 +1377,16 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
                     else if(variant==1) q=exp(-abs(sin(a*4.0-r*5.0+sin(r*2.0+time*0.05)))*24.0)*exp(-r*0.14);
                     else if(variant==2) q=exp(-abs(sin(log(r+0.16)*9.0+a*3.0))*25.0)*exp(-r*0.18);
                     else q=exp(-abs(sin(p.x*5.0+sin(p.y*4.0+time*0.05))*sin(p.y*4.0-p.x*3.0))*28.0)*exp(-r*0.12);
-                } else { // Prismatic Infinity: spectrum rosettes, folded grids, kaleidoscopic waves
+                } else if(mood==5) { // Prismatic Infinity: spectrum rosettes, folded grids, kaleidoscopic waves
                     if(variant==0) q=exp(-abs(sin(a*12.0+sin(r*4.0-time*0.07)*2.0))*25.0)*exp(-r*0.16);
                     else if(variant==1) q=exp(-abs(sin(p.x*4.2+sin(p.y*3.1+time*0.06))*sin(p.y*4.7-p.x*2.2))*27.0)*exp(-r*0.10);
                     else if(variant==2) q=exp(-abs(sin(a*5.0+log(r+0.18)*7.0+time*0.05))*24.0)*exp(-r*0.16);
                     else q=exp(-abs(sin(r*9.0+sin(a*7.0+time*0.06)*1.3))*23.0)*exp(-r*0.15);
+                } else { // Tropical Flava: sunburst petals, wave lattice, hibiscus-like geometry
+                    if(variant==0) q=exp(-abs(sin(a*7.0+sin(a*3.0+time*0.10)*1.4+r*2.2))*25.0)*exp(-r*0.14);
+                    else if(variant==1) q=exp(-abs(sin(p.x*4.8+sin(p.y*2.6+time*0.09)*1.8)*sin(p.y*4.2-p.x*1.7))*28.0)*exp(-r*0.11);
+                    else if(variant==2) q=exp(-abs(sin(a*10.0+sin(r*5.0-time*0.08)*1.2))*25.0)*exp(-abs(r-(0.18+0.07*sin(a*5.0)))*1.8);
+                    else q=exp(-abs(sin(r*8.0+sin(a*6.0+time*0.09)*1.6+a*2.0))*24.0)*exp(-r*0.13);
                 }
                 return clamp(q,0.0,1.0);
             }
@@ -1365,88 +1401,13 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
                 else if(mood==2){float curl=abs(sin(a*3.0-r*5.0+age*1.5+phase));motif=exp(-abs(curl-r*1.6)*17.0)*exp(-r*0.55);}
                 else if(mood==3){float branch=abs(sin(a*5.0+sin(a*2.0)*1.2+phase));motif=exp(-abs(branch-r*2.1)*18.0)*exp(-abs(r-(0.09+age*0.075))*3.5);}
                 else if(mood==4){float petals=abs(sin(a*8.0+sin(r*5.0+phase)*1.3+age*0.7));motif=exp(-abs(petals-r*2.3)*18.0)*exp(-abs(r-(0.08+age*0.09))*3.7);}
-                else {float prism=abs(sin(a*11.0+sin(a*3.0+phase)*1.1+r*2.8-age*0.5));motif=exp(-abs(prism-r*2.0)*18.0)*exp(-abs(r-(0.10+age*0.08))*3.4);}
+                else if(mood==5){float prism=abs(sin(a*11.0+sin(a*3.0+phase)*1.1+r*2.8-age*0.5));motif=exp(-abs(prism-r*2.0)*18.0)*exp(-abs(r-(0.10+age*0.08))*3.4);}
+                else {float hibiscus=abs(sin(a*6.0+sin(a*2.0+phase)*1.5+age*0.8));motif=exp(-abs(hibiscus-r*2.15)*20.0)*exp(-abs(r-(0.09+age*0.09))*4.0);}
                 return motif*growth*fade;
             }
 
-            // Nineteen independent touch-only fractal families. Each uses a fixed iteration
-            // budget and a local orbit trap, so touch complexity remains bounded on Pixel 8a.
-            vec2 touchFractalField(vec2 p, int type, float phase){
-                vec2 z=p;
-                vec2 c=vec2(-0.19+0.08*cos(phase),0.66+0.08*sin(phase*0.73));
-                vec2 previous=vec2(0.0);
-                float trap=4.0;
-                float iteration=0.0;
-                if(type==10){ // Tesla coil: bounded radial trunk with branching electrical filaments
-                    float radius=max(length(p),0.0001);
-                    float angle=atan(p.y,p.x);
-                    float sectors=9.0;
-                    float sectorAngle=6.2831853/sectors;
-                    float folded=abs(mod(angle+sectorAngle*0.5,sectorAngle)-sectorAngle*0.5);
-                    float radialPhase=log(radius+0.12)*5.4-phase*0.42;
-                    float trunk=abs(folded-(0.055+0.030*sin(radialPhase*1.55)));
-                    float branchWave=abs(sin(radialPhase*2.15+folded*sectors*2.65+
-                        sin(radialPhase*3.1+phase)*0.48));
-                    float branch=abs(branchWave-0.22);
-                    float fork=abs(sin(radialPhase*1.35-folded*sectors*1.25+phase*0.35));
-                    float filament=min(trunk*1.55,branch*0.58+trunk*0.42);
-                    filament=min(filament,fork*0.32+trunk*0.48);
-                    return vec2(0.0,filament);
-                }
-                if(type>=11){
-                    float r=max(length(p),0.0001),a=atan(p.y,p.x),d=1.0;
-                    if(type==11){ float vein=abs(sin(a*5.0+log(r+0.12)*3.0+phase)); d=min(abs(p.x-0.12*sin(p.y*5.0)),vein*0.12); }
-                    else if(type==12){ vec2 z=p; for(int j=0;j<7;j++){ z=abs(z); z=vec2(z.x-z.y,z.x+z.y)*0.70710678; } d=abs(z.x*z.y); }
-                    else if(type==13){ float aa=abs(mod(a+1.04719755*0.5,1.04719755)-1.04719755*0.5); d=min(abs(aa),abs(r-0.54)*0.25); }
-                    else if(type==14){ vec2 z=p*1.4+0.5; for(int j=0;j<6;j++){ z=abs(z); if(z.x<z.y)z=z.yx; z=z*2.0-1.0; } d=abs(z.x+z.y-0.2); }
-                    else if(type==15){ vec2 z=p; vec2 jc=vec2(-0.2+0.08*cos(phase),0.66+0.08*sin(phase*0.7)); float tr=1.0; for(int j=0;j<14;j++){ z=cmul(z,z)+jc; tr=min(tr,abs(length(z)-0.72)); } d=tr; }
-                    else if(type==16){ d=abs(r-(0.34+0.18*abs(sin(a*2.0+sin(r*5.0-phase*0.01))))); }
-                    else if(type==17){ float best=1.0; for(int j=0;j<14;j++){ float fj=float(j); vec2 c=0.055*sqrt(fj)*vec2(cos(fj*2.3999632+phase*0.01),sin(fj*2.3999632+phase*0.01)); best=min(best,length(p-c)); } d=best; }
-                    else { float best=1.0; for(int j=0;j<7;j++){ float fj=float(j); vec2 a0=vec2(0.06*sin(fj+phase*0.01),-0.7+fj*0.2); vec2 b0=a0+vec2(0.15*sin(fj*1.7),0.22); best=min(best,segmentDistance(p,a0,b0)); best=min(best,segmentDistance(p,(a0+b0)*0.5,(a0+b0)*0.5+vec2(0.14,0.13))); } d=best; }
-                    return vec2(0.0,d);
-                }
-                for(int i=0;i<14;i++){
-                    vec2 old=z;
-                    if(type==0){ // Burning Ship: folded quadratic flame
-                        z=abs(z); z=vec2(z.x*z.x-z.y*z.y,2.0*z.x*z.y)+c;
-                    }else if(type==1){ // Tricorn: conjugate quadratic
-                        z=vec2(z.x*z.x-z.y*z.y,-2.0*z.x*z.y)+c;
-                    }else if(type==2){ // Newton cubic basin
-                        vec2 f=cpow3(z)-vec2(1.0,0.0);
-                        vec2 fp=3.0*cmul(z,z);
-                        z-=cdiv(f,fp+vec2(0.0004,0.0001))*0.72;
-                        trap=min(trap,abs(length(z)-1.0));
-                    }else if(type==3){ // Phoenix recurrence with memory
-                        z=cmul(z,z)+c+previous*vec2(-0.24,0.035); previous=old;
-                    }else if(type==4){ // Celtic fold
-                        z=vec2(abs(z.x),z.y); z=cmul(z,z)+c;
-                        trap=min(trap,abs(z.x-z.y));
-                    }else if(type==5){ // Buffalo: full absolute-value fold
-                        z=abs(z); z=cmul(z,z)+c;
-                        trap=min(trap,abs(z.x+z.y));
-                    }else if(type==6){ // Dendrite Julia
-                        c=vec2(0.0,0.72); z=cmul(z,z)+c;
-                        trap=min(trap,abs(z.x));
-                    }else if(type==7){ // Sierpinski-style triangular fold
-                        z=abs(z); if(z.x+z.y>1.0) z=vec2(1.0-z.y,1.0-z.x);
-                        z=z*2.05-vec2(0.52,0.48); z=cmul(z,z)+c*0.24;
-                        trap=min(trap,abs(z.x+z.y-0.5));
-                    }else if(type==8){ // Kleinian-inspired rational lace map
-                        vec2 z2=cmul(z,z);
-                        z=cdiv(z2+c*0.35,z2*0.34+vec2(0.82,0.06));
-                        z=rot2(z,0.045+0.018*sin(phase));
-                        trap=min(trap,abs(length(z)-0.72));
-                    }else{ // Cubic Multibrot bloom
-                        z=cpow3(z)+c*0.72;
-                        trap=min(trap,abs(length(z)-0.85));
-                    }
-                    float r=length(z);
-                    trap=min(trap,min(abs(z.x),abs(z.y)));
-                    if(r>10.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
-                    iteration=float(i+1);
-                }
-                return vec2(iteration/14.0,trap);
-            }
+            // Touch events intentionally contain no fractal renderer. Their nine
+            // curated procedural-art outcomes are drawn in the one-seed compositor.
 
             // Sixteen distinct kaleidoscope families. Every family uses a different
             // geometric construction; the three deterministic visit variants alter
@@ -1661,8 +1622,8 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
             }
 
 """
-        private const val FRAGMENT_PART_B1 = """            // LUMINOUS MATHEMATICAL ATLAS — 26 FAMILIES
-            // Twenty-six bounded 2D mathematical-art generators. All loops have compile-time
+        private const val FRAGMENT_PART_B1 = """            // LUMINOUS MATHEMATICAL ATLAS — 34 FAMILIES
+            // Thirty-four bounded 2D mathematical-art generators. All loops have compile-time
             // bounds; no raymarching, dynamic allocation, texture feedback or extra pass.
             float mathLine(vec2 p, vec2 a, vec2 b, float width){
                 vec2 ab=b-a; float h=clamp(dot(p-a,ab)/max(dot(ab,ab),0.00001),0.0,1.0);
@@ -1982,6 +1943,106 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
                 return clamp(field*0.30+center*0.38,0.0,1.0);
             }
 
+            // Clifford-inspired attractor field. A fixed 12-step recurrence keeps
+            // the structure deterministic and bounded on mobile fragment hardware.
+            float cliffordAttractorAtlas(vec2 p,float phase,float variant){
+                float a=1.35+0.42*sin(variant*6.28318),b=1.72+0.38*cos(variant*5.1);
+                float c=0.62+0.24*cos(phase*0.17),d=0.58+0.25*sin(phase*0.13);
+                vec2 z=p*0.34+vec2(0.13*sin(phase*0.21),0.11*cos(phase*0.17));
+                float trap=4.0,energy=0.0;
+                for(int i=0;i<12;i++){
+                    vec2 next=vec2(sin(a*z.y)+c*cos(a*z.x),sin(b*z.x)-d*cos(b*z.y));
+                    z=mix(z,next,0.78);
+                    trap=min(trap,length(z-p*0.34));
+                    energy+=exp(-dot(z,z)*1.8);
+                }
+                float fil=exp(-trap*(17.0+variant*7.0));
+                float folds=0.5+0.5*cos((z.x-z.y)*8.0+phase*0.31);
+                return clamp(fil*(0.55+folds*0.45)+energy*0.012,0.0,1.0);
+            }
+            // Samila-inspired parametric transforms: polar, nonlinear and
+            // rotational mappings create distinct organic mathematical plates.
+            float samilaTransformAtlas(vec2 p,float phase,float variant){
+                float r=length(p),a=atan(p.y,p.x);
+                float k1=3.0+floor(variant*5.0),k2=5.0+floor(fract(variant*7.31)*7.0);
+                float radial= r + 0.105*sin(a*k1+phase*0.23)
+                    +0.072*cos(a*k2-r*5.0-phase*0.19);
+                float warped=a+0.34*sin(r*5.2-phase*0.16)+0.16*sin(a*3.0+phase*0.11);
+                float petals=abs(sin(warped*k1+sin(warped*k2+phase*0.2)*0.62));
+                float rings=abs(sin(radial*(17.0+variant*9.0)+phase*0.32));
+                float lattice=abs(sin((p.x+0.23*sin(p.y*3.0+phase))*7.0)*
+                    cos((p.y+0.19*cos(p.x*3.2-phase))*8.0));
+                float structure=exp(-abs(petals-radial*1.55)*19.0);
+                return clamp(structure*(0.54+0.46*exp(-rings*5.0))+
+                    exp(-abs(lattice-0.28)*22.0)*0.22,0.0,1.0);
+            }
+            // Restored Tesla radial electrical garden as a background artwork,
+            // independent of touch events and reliably selectable as Atlas #28.
+            float teslaElectricGardenAtlas(vec2 p,float phase,float variant){
+                float r=max(length(p),0.0001),a=atan(p.y,p.x);
+                float sectors=9.0+floor(variant*3.0);
+                float sector=6.2831853/sectors;
+                float folded=abs(mod(a+sector*0.5,sector)-sector*0.5);
+                float radial=log(r+0.14)*(5.1+variant*1.2)-phase*0.38;
+                float trunk=abs(folded-(0.045+0.025*sin(radial*1.55)));
+                float branches=abs(sin(radial*2.0+folded*sectors*2.4+
+                    sin(radial*3.0+phase)*0.42));
+                float forks=abs(sin(radial*1.28-folded*sectors*1.18+phase*0.31));
+                float filament=min(trunk*1.45,abs(branches-0.22)*0.52+trunk*0.38);
+                filament=min(filament,forks*0.29+trunk*0.43);
+                float glow=exp(-filament*(42.0+variant*12.0));
+                float corona=exp(-abs(r-(0.20+0.035*sin(phase*0.22)))*13.0)*0.18;
+                return clamp(glow+corona,0.0,1.0);
+            }
+
+            // Crystal Bloom: layered radial petals with faceted crystalline seams.
+            float crystalBloomAtlas(vec2 p,float phase,float variant){
+                float r=max(length(p),0.0001),a=atan(p.y,p.x);
+                float petals=abs(sin(a*(8.0+floor(variant*5.0))+0.34*sin(r*8.0-phase*0.2)));
+                float petalEdge=exp(-abs(petals-r*(1.65+variant*0.48))*21.0);
+                float facets=exp(-abs(sin(r*22.0-a*4.0+phase*0.22))*24.0);
+                float core=exp(-r*r*17.0);
+                return clamp(petalEdge*(0.58+0.42*facets)+core*0.42,0.0,1.0);
+            }
+            // Harmonic sculpture: interlaced Lissajous curves and overtone echoes.
+            float harmonicSculptureAtlas(vec2 p,float phase,float variant){
+                vec2 q=rot2(p,0.12*sin(phase*0.17));
+                float fx=5.0+floor(variant*5.0),fy=4.0+floor(fract(variant*3.7)*6.0);
+                float xCurve=sin(q.y*fx+phase*0.13),yCurve=sin(q.x*fy-phase*0.11);
+                float weave=abs(xCurve-yCurve*0.82);
+                float overtone=abs(sin(q.x*(fx+fy*0.5)+sin(q.y*3.0+phase)));
+                return clamp(exp(-weave*24.0)*0.82+exp(-abs(overtone-0.32)*26.0)*0.34,0.0,1.0);
+            }
+            // Prismatic flow ribbons: several smooth, drifting parametric strands.
+            float prismaticFlowAtlas(vec2 p,float phase,float variant){
+                float flowA=abs(sin(p.y*(4.2+variant*2.0)+sin(p.x*3.0+phase*0.16)*1.1+phase*0.21)-p.x*1.8);
+                float flowB=abs(sin(p.x*(3.5+variant*2.4)-cos(p.y*2.8-phase*0.13)*0.9+phase*0.17)-p.y*1.55);
+                float flowC=abs(sin((p.x+p.y)*3.1+sin(p.x*4.0-phase*0.15))-0.18*cos(p.y*5.0));
+                return clamp(exp(-flowA*18.0)*0.68+exp(-flowB*19.0)*0.62+
+                    exp(-flowC*22.0)*0.28,0.0,1.0);
+            }
+            // Liquid topography: nested elevation contours with slow domain drift.
+            float liquidTopographyAtlas(vec2 p,float phase,float variant){
+                vec2 q=p+vec2(0.12*sin(p.y*2.6+phase*0.12),0.10*cos(p.x*2.2-phase*0.10));
+                float terrain=length(q)*(18.0+variant*8.0)+
+                    1.7*sin(q.x*3.2+phase*0.18)+1.4*cos(q.y*3.7-phase*0.16)+
+                    0.7*sin((q.x+q.y)*5.0+phase*0.11);
+                float contours=exp(-abs(sin(terrain))*25.0);
+                float secondary=exp(-abs(sin(terrain*0.48+0.8))*31.0)*0.42;
+                return clamp(contours+secondary,0.0,1.0);
+            }
+            // Maurer rose: a rose curve with angularly stepped connecting chords.
+            float maurerRoseAtlas(vec2 p,float phase,float variant){
+                float r=length(p),a=atan(p.y,p.x);
+                float petals=5.0+2.0*floor(variant*4.0);
+                float rose=abs(r-(0.48+0.25*cos(petals*a+phase*0.12)));
+                float stepAngle=0.19+variant*0.13;
+                float chord=abs(sin(a/stepAngle+phase*0.035));
+                float web=exp(-abs(chord-r*1.45)*23.0);
+                float ring=exp(-abs(r-0.48)*18.0);
+                return clamp(exp(-rose*25.0)*0.78+web*0.34+ring*0.12,0.0,1.0);
+            }
+
             vec3 mathematicalAtlas(vec2 p,float t,float seed,float bass,float mids,float highs,int mode,float variant){
                 float phase=t+seed*97.0+variant*13.7;
                 // Music reshapes the mathematical coordinates, not just their brightness.
@@ -2018,7 +2079,15 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
                 else if(mode==22) v=livingCoralAtlas(q,phase,variant);
                 else if(mode==23) v=cosmicCurrentsAtlas(q,phase,variant);
                 else if(mode==24) v=chaoticSilkAtlas(q,phase,variant);
-                else v=neuralGardenAtlas(q,phase,variant);
+                else if(mode==25) v=neuralGardenAtlas(q,phase,variant);
+                else if(mode==26) v=cliffordAttractorAtlas(q,phase,variant);
+                else if(mode==27) v=samilaTransformAtlas(q,phase,variant);
+                else if(mode==28) v=teslaElectricGardenAtlas(q,phase,variant);
+                else if(mode==29) v=crystalBloomAtlas(q,phase,variant);
+                else if(mode==30) v=harmonicSculptureAtlas(q,phase,variant);
+                else if(mode==31) v=prismaticFlowAtlas(q,phase,variant);
+                else if(mode==32) v=liquidTopographyAtlas(q,phase,variant);
+                else v=maurerRoseAtlas(q,phase,variant);
                 float shimmer=0.82+0.18*sin(t*0.7+phase*0.03+v*8.0)+highs*0.22;
                 vec3 c1=palette(v*2.8+phase*0.018,float(mode)+1.0,variant*7.0);
                 vec3 c2=moodAccent(v*3.2+phase*0.027+variant);
@@ -2216,10 +2285,10 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
                 float innerContour=exp(-abs(fractalSample.y-0.11)*22.0)*surfaceMask;
                 col*=1.0-innerContour*0.12;
 
-                // Distinct mood signature: four 2D pattern variations for each of six palettes.
+                // Distinct mood signature: four 2D pattern variations for each of seven palettes.
                 // The variation advances with the realm cycle while the selected
                 // mood's dominant color remains stable across all four variations.
-                int moodId=int(clamp(floor(uPalette+0.5),0.0,5.0));
+                int moodId=int(clamp(floor(uPalette+0.5),0.0,6.0));
                 int moodVariant=cycle%4;
                 float signature=moodPattern(plane*0.72,t,moodId,moodVariant);
                 vec3 signatureColor=mix(moodPrimary(phase),moodAccent(phase+1.7),0.16);
@@ -2477,10 +2546,8 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
                 float lrVignette=1.0-smoothstep(0.52,1.28,length(lrScreenUv));
                 col*=0.76+0.24*lrVignette;
 
-                // Local white-orb correction: preserve the rendered fractal underneath.
-                // The former mix(col, sky, ...) replaced this whole region with near-black.
-                // Here we compress only the neutral highlight excess, retaining hue,
-                // chromatic detail, relief and the underlying animated fractal field.
+                // Local white-orb correction: compress neutral highlight excess while
+                // retaining chromatic detail and the underlying scene composition.
                 vec2 cornerOrbDelta=(vUv-vec2(0.305,0.912))*vec2(uResolution.x/uResolution.y,1.0);
                 float cornerOrbMask=1.0-smoothstep(0.012,0.030,length(cornerOrbDelta));
                 float cornerMin=min(col.r,min(col.g,col.b));
@@ -2493,7 +2560,7 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
                 col=max(col-vec3(cornerWhiteExcess*cornerNeutralCut),vec3(0.0));
 
                 // SINGLE ACTIVE ENGINE: the director selects exactly one of the
-                // original fractal, kaleidoscope, neural, or new mathematical Atlas
+                // original fractal, kaleidoscope, neural, or expanded mathematical Atlas
                 // compositions. The other three are not blended underneath it.
                 vec3 selectedSceneColor=col;
                 if(sceneType==1){
@@ -2507,10 +2574,8 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
                 }
                 col=mix(sky,selectedSceneColor,sceneVisibility);
 
-                // One randomized touch outcome is rendered independently of the
-                // background scene: fractal (including Tesla), circles, or particles.
-                // This preserves the one-touch/one-object rule while restoring the
-                // complete circle and particle cycle on every background family.
+                // One randomized procedural-art touch outcome is rendered independently
+                // of the background scene. No touch-fractal branch remains.
                 vec3 touchTint=vec3(0.0);
                 vec3 touchAdornment=vec3(0.0);
                 for(int i=0;i<1;i++){
@@ -2591,80 +2656,51 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
                         }
                         float core=exp(-dot(delta,delta)*95.0)*particleFade*0.24;
                         touchAdornment+=tropicalPrism(touchVariant*4.0+age*0.15)*core;
+                    }else if(touchRealm>=6&&touchRealm<=9){
+                        float radius=max(length(delta),0.0001);
+                        float angle=atan(delta.y,delta.x);
+                        float touchDrive=clamp(uTouchSensitivity,0.70,1.75);
+                        float musicShape=(lrBass*0.16+mids*0.13+highs*0.10)*touchDrive;
+                        float field=0.0;
+                        if(touchRealm==6){ // Prismatic flow ribbons
+                            float ribbonA=abs(sin(angle*3.0+sin(delta.y*13.0+age)*0.72+age*0.85)-radius*3.2);
+                            float ribbonB=abs(sin(angle*5.0-delta.x*11.0-age*0.62)-radius*2.2);
+                            field=exp(-ribbonA*(17.0+musicShape*5.0))*0.72+
+                                exp(-ribbonB*(20.0+musicShape*5.0))*0.48;
+                        }else if(touchRealm==7){ // Harmonic / Lissajous sculpture
+                            float harmonic=sin(delta.x*(18.0+musicShape*5.0)+age*0.7)*
+                                cos(delta.y*(13.0+musicShape*4.0)-age*0.53);
+                            float weave=abs(harmonic-0.22*sin(angle*4.0+age));
+                            field=exp(-weave*25.0)*(0.65+0.35*cos(angle*8.0+age));
+                        }else if(touchRealm==8){ // Crystal bloom with faceted radial petals
+                            float petals=abs(sin(angle*(7.0+floor(touchVariant*5.0))+
+                                sin(radius*12.0-age)*0.38));
+                            float facet=abs(sin(radius*24.0-angle*3.0+age*0.55));
+                            field=exp(-abs(petals-radius*2.6)*20.0)*0.72+
+                                exp(-abs(facet-0.35)*22.0)*0.34;
+                        }else{ // Liquid topography contours
+                            float terrain=radius*(24.0+musicShape*8.0)+
+                                1.8*sin(angle*3.0+age*0.38)+1.1*cos(angle*5.0-age*0.27);
+                            field=exp(-abs(sin(terrain))*23.0)*
+                                (0.58+0.42*exp(-radius*0.7));
+                        }
+                        float touchFade=fade*(1.0-smoothstep(4.8,6.2,age));
+                        float reveal=smoothstep(0.02,0.24,age);
+                        vec3 proceduralHue=tropicalPrism(touchVariant*4.1+age*0.12+
+                            float(touchRealm)*0.47+angle*0.11);
+                        float pulse=1.0+lrBass*0.14*touchDrive+mids*0.10*touchDrive+
+                            highs*0.13*touchDrive;
+                        float edgeGlow=field*reveal*touchFade*pulse;
+                        touchAdornment+=proceduralHue*edgeGlow*0.78;
+                        touchAdornment+=vec3(0.72,0.88,1.0)*pow(clamp(field,0.0,1.0),4.0)*
+                            touchFade*(0.18+highs*0.18*touchDrive);
                     }
-                    if(touchRealm!=0)continue;
-                    float lifeFadeFractal=1.0-smoothstep(4.45,6.2,age);
-                    float birthFadeFractal=smoothstep(0.0,0.14,age);
-                    float fractalFade=lifeFadeFractal*birthFadeFractal;
-                    float exitChoice=worldHash(s.x*47.3+s.y*83.1+touchVariant*19.7);
-                    float exitStart=1.8+worldHash(touchVariant*37.1+4.7)*1.65;
-                    float exitProgress=smoothstep(exitStart,exitStart+0.95,age);
-                    vec2 exitDirection=vec2(0.0);
-                    float exitSide=floor(worldHash(touchVariant*71.9+2.3)*4.0);
-                    if(exitSide<1.0)exitDirection=vec2(-1.0,0.0);
-                    else if(exitSide<2.0)exitDirection=vec2(1.0,0.0);
-                    else if(exitSide<3.0)exitDirection=vec2(0.0,1.0);
-                    else exitDirection=vec2(0.0,-1.0);
-                    float directionalExit=step(0.24,exitChoice)*step(exitChoice,0.49);
-                    vec2 exitOffset=exitDirection*exitProgress*1.35*directionalExit;
-                    float rapidCollapse=1.0-smoothstep(1.75,2.45,age)*step(exitChoice,0.24);
-                    fractalFade*=rapidCollapse;
-                    fractalFade*=1.0-smoothstep(0.68,1.0,exitProgress)*directionalExit;
-                    vec2 movingCenter=center+exitOffset;
-                    delta=lrScreenUv-movingCenter;
-                    float localInfluence=exp(-dot(delta,delta)*12.5)*fractalFade;
-                    float touchDrive=clamp(uTouchSensitivity,0.70,1.75);
-                    // Use the already-smoothed musical bands for structural response. Beat
-                    // transients and spectral flux are deliberately excluded from motion so
-                    // sensitivity never makes the fractal spin or shake erratically.
-                    float touchEnergy=clamp((lrBass*0.42+mids*0.38+highs*0.20)*touchDrive,0.0,1.35);
-                    float touchPhase=phase+touchVariant*6.28318+age*0.18+
-                        (lrBass*0.12+mids*0.10+highs*0.08)*touchDrive;
-                    float touchScale=mix(3.1,6.2,worldHash(touchVariant*31.7));
-                    // Each fractal has its own signed angular velocity and acceleration.
-                    // A slow sinusoidal drift adds personality without frame jitter; spin
-                    // remains independent of the music-sensitivity control.
-                    float spinDirection=worldHash(touchVariant*13.7+5.1)<0.5?-1.0:1.0;
-                    float spinRate=mix(0.55,2.65,worldHash(touchVariant*29.3+7.2))*spinDirection;
-                    float spinAcceleration=(worldHash(touchVariant*43.9+1.8)-0.5)*0.62;
-                    float spinAngle=touchVariant*6.28318+spinRate*age+
-                        0.5*spinAcceleration*age*age+0.18*sin(age*2.1+touchVariant*8.0)+
-                        exitProgress*directionalExit*atan(exitDirection.y,exitDirection.x);
-                    float ordinaryShrink=1.0+age*0.34;
-                    float collapseScale=1.0+smoothstep(1.75,2.45,age)*step(exitChoice,0.24)*5.2;
-                    float shrinkScale=ordinaryShrink*collapseScale*(1.0+exitProgress*directionalExit*0.35);
-                    vec2 miniCoord=rot2(delta*touchScale*shrinkScale,spinAngle)+
-                        vec2(0.12*sin(age+touchPhase),0.10*cos(age*0.7-touchPhase));
-                    // Music gently bends the actual fractal coordinates; only continuous,
-                    // smoothed bands participate, keeping the response fluid rather than jittery.
-                    float musicTwist=(mids*0.24+highs*0.22+spectralCentroid*0.14)*touchDrive;
-                    miniCoord+=vec2(sin(miniCoord.y*3.1+touchPhase),
-                        cos(miniCoord.x*2.7-touchPhase))*musicTwist*0.20;
-                    int touchType=int(floor(fract(s.w)*100.0))-1;
-                    if(touchType<0) touchType=int(floor(touchVariant*11.0));
-                    vec2 dedicatedMini=touchFractalField(miniCoord*0.88,touchType,touchPhase+age*0.34);
-                    // Sensitivity now changes visible filament width and branch reveal,
-                    // rather than rotation speed. Tesla's distance field uses y; the other
-                    // families also use x as their orbit-trap/branch detail measure.
-                    float lineWidth= mix(14.0,8.0,touchEnergy/1.35);
-                    float branchReveal=mix(0.82,0.58,touchEnergy/1.35);
-                    float fractalShape=(1.0-smoothstep(0.12,branchReveal,dedicatedMini.x))*
-                        exp(-dedicatedMini.y*lineWidth)*localInfluence;
-                    float touchMusicGain=0.48+touchEnergy*0.92+highs*0.10*touchDrive+
-                        spectralBeat*0.08*touchDrive;
-                    touchMusicGain=clamp(touchMusicGain,0.0,2.05);
-                    // High frequencies brighten and shift the colour; bass/mids lift
-                    // saturation and glow. This is a visible colour response, not spin.
-                    float touchHueShift=(mids*0.10+highs*0.22)*touchDrive;
-                    vec3 fractalColor=palette(age*0.09+phase+touchHueShift,
-                        float(touchType)+1.0,float(touchType)+2.0);
-                    vec3 musicTint=vec3(lrBass*0.10,mids*0.14,highs*0.22)*touchDrive;
-                    float halo=exp(-length(delta)*5.2)*fractalShape*(0.12+touchEnergy*0.16);
-                    touchTint+=(fractalColor+musicTint)*(fractalShape+halo)*touchMusicGain;
+                    // Defensive no-op for invalid legacy realm 0; all selectable
+                    // touch outcomes are non-fractal procedural artworks.
                 }
 
-                // Touch adornments and fractals are independent of the active scene
-                // engine. They still respect the camera's clean transition gap.
+                // Touch adornments are independent of the active scene engine and
+                // respect the camera's clean transition gap.
                 col+=(touchTint+touchAdornment)*sceneVisibility;
 
                 col=max(col,vec3(0.0));

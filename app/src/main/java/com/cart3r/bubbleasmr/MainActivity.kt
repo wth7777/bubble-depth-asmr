@@ -381,7 +381,7 @@ private fun StillwaterApp(audio: AsmrAudioEngine, prefs: android.content.SharedP
     // Sensitivity and palette selections for Luminous Realms fractal drift.
     // Continuous gain: 0.12x..6.00x; 1.0f preserves the original response.
     var audioSensitivity by remember { mutableStateOf(prefs.getFloat("luminous_audio_sensitivity", 1.0f)) }
-    var mood by remember { mutableStateOf(prefs.getInt("luminous_mood", 0).coerceIn(0, 5)) }
+    var mood by remember { mutableStateOf(prefs.getInt("luminous_mood", 0).coerceIn(0, 6)) }
     var reactToOtherApps by remember { mutableStateOf(false) }
 
     // Keep the original 13 indices unchanged; restored 432 Hz is the independent 14th pad.
@@ -462,7 +462,7 @@ private fun StillwaterApp(audio: AsmrAudioEngine, prefs: android.content.SharedP
         audio.setBinauralEnabled(binauralEnabled)
         // Persist Luminous Realms sensitivity and palette.
         audioSensitivity = prefs.getFloat("luminous_audio_sensitivity", 1.0f)
-        mood = prefs.getInt("luminous_mood", 0).coerceIn(0, 5)
+        mood = prefs.getInt("luminous_mood", 0).coerceIn(0, 6)
     }
     LaunchedEffect(expandedSoundSection) {
         if (expandedSoundSection != null) {
@@ -879,7 +879,7 @@ private fun StillwaterApp(audio: AsmrAudioEngine, prefs: android.content.SharedP
                                 onAudioSensitivityChange = { audioSensitivity = it; fractalDriftView?.setAudioSensitivity(it) },
                                 colorScheme = mood,
                                 onColorSchemeChange = {
-                                    mood = it.coerceIn(0, 5)
+                                    mood = it.coerceIn(0, 6)
                                     prefs.edit().putInt("luminous_mood", mood).apply()
                                     fractalDriftView?.setMood(mood)
                                 },

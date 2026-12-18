@@ -103,7 +103,8 @@ fun LuminousRealmControlPanel(
         Triple("Solar Ember", Color(0xFFE89B70), 2),
         Triple("Emerald Gold", Color(0xFFE6C66F), 3),
         Triple("Violet Nebula", Color(0xFFB79AFF), 4),
-        Triple("Prismatic Infinity", Color(0xFFF1A7D8), 5)
+        Triple("Prismatic Infinity", Color(0xFFF1A7D8), 5),
+        Triple("Tropical Flava", Color(0xFF00FFFF), 6)
     )
 
     Column(
