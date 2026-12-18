@@ -80,6 +80,18 @@ class MetalSingingBowlView(context: Context) : View(context) {
     private var lastStrikeMs = 0L
 
     private val backgroundPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val nightHazePaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val moonPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val moonCutoutPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val starPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val horizonPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND
+    }
+    // Fixed normalized star coordinates: no random generation or allocation in onDraw.
+    private val starX = floatArrayOf(.055f,.12f,.19f,.27f,.34f,.42f,.49f,.57f,.65f,.73f,.81f,.90f,.96f,
+        .08f,.16f,.24f,.32f,.40f,.48f,.56f,.64f,.72f,.80f,.88f,.94f,.03f,.29f,.52f,.69f,.85f,.97f)
+    private val starY = floatArrayOf(.16f,.24f,.13f,.20f,.15f,.26f,.12f,.19f,.11f,.23f,.14f,.20f,.12f,
+        .31f,.36f,.29f,.34f,.30f,.38f,.32f,.36f,.28f,.34f,.30f,.39f,.43f,.47f,.42f,.46f,.41f,.48f)
     private val haloPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val bodyPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val frontVeilPaint = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -146,8 +158,17 @@ class MetalSingingBowlView(context: Context) : View(context) {
         sliderRight = wf * .78f
         sliderY = hf * .835f
         backgroundPaint.shader = LinearGradient(0f, 0f, 0f, hf,
-            intArrayOf(0xFF020306.toInt(), 0xFF07080B.toInt(), 0xFF030407.toInt()),
-            floatArrayOf(0f, .52f, 1f), Shader.TileMode.CLAMP)
+            intArrayOf(0xFF030817.toInt(), 0xFF071329.toInt(), 0xFF080F20.toInt(), 0xFF030713.toInt()),
+            floatArrayOf(0f, .36f, .72f, 1f), Shader.TileMode.CLAMP)
+        nightHazePaint.shader = RadialGradient(wf * .30f, hf * .27f, hf * .56f,
+            intArrayOf(0x243B5E9C, 0x12324D83, 0x00324D83),
+            floatArrayOf(0f, .54f, 1f), Shader.TileMode.CLAMP)
+        moonPaint.shader = RadialGradient(wf * .82f, hf * .19f, wf * .055f,
+            intArrayOf(0x30B7D2F0, 0x14A9C9E8, 0x00A9C9E8),
+            floatArrayOf(0f, .48f, 1f), Shader.TileMode.CLAMP)
+        moonCutoutPaint.color = 0xFF071329.toInt()
+        horizonPaint.strokeWidth = max(1f, wf * .0012f)
+        horizonPaint.color = 0x183F6698
         orbitPaint.strokeWidth = max(1.2f, wf * .0018f)
         updateBowlShaders()
     }
@@ -177,7 +198,7 @@ class MetalSingingBowlView(context: Context) : View(context) {
             rimDriveActive = false
         }
 
-        canvas.drawRect(0f, 0f, w, h, backgroundPaint)
+        drawMidnightSanctuary(canvas, w, h)
         textPaint.textSize = w * .055f
         textPaint.color = 0xFFF2E9D8.toInt()
         canvas.drawText("HIMALAYAN METAL SINGING BOWLS", w * .5f, h * .075f, textPaint)
@@ -258,6 +279,26 @@ class MetalSingingBowlView(context: Context) : View(context) {
         if ((rimTouch && rimDriveActive) || rotationProgress < 1f || now - lastStrikeMs < 850L) {
             postInvalidateOnAnimation()
         }
+    }
+
+    /** Quiet Midnight Sanctuary backdrop. The bowls remain the brightest foreground subject. */
+    private fun drawMidnightSanctuary(canvas: Canvas, w: Float, h: Float) {
+        canvas.drawRect(0f, 0f, w, h, backgroundPaint)
+        canvas.drawCircle(w * .30f, h * .27f, h * .56f, nightHazePaint)
+        canvas.drawCircle(w * .82f, h * .19f, w * .055f, moonPaint)
+        // A small crescent moon is deliberately dim and kept above the orbiting bowls.
+        canvas.drawCircle(w * .82f, h * .19f, w * .021f, moonPaint)
+        canvas.drawCircle(w * .831f, h * .181f, w * .019f, moonCutoutPaint)
+        for (i in starX.indices) {
+            val alpha = if (i % 5 == 0) 68 else 36
+            starPaint.color = (alpha shl 24) or (if (i % 7 == 0) 0x00B9D9F7 else 0x00D3E3F5)
+            val radius = w * if (i % 9 == 0) .0022f else .00125f
+            canvas.drawCircle(starX[i] * w, starY[i] * h, radius, starPaint)
+        }
+        horizonPaint.alpha = 22
+        canvas.drawLine(w * .08f, h * .675f, w * .92f, h * .675f, horizonPaint)
+        // The lower haze is nearly invisible; it separates the instrument from the footer.
+        canvas.drawCircle(w * .54f, h * .80f, h * .22f, nightHazePaint)
     }
 
     /** Rebuild only on size/selection changes; no shader or RectF churn per frame. */

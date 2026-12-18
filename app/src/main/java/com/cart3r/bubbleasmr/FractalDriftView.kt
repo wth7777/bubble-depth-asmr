@@ -63,7 +63,7 @@ private fun nextLuminousSessionSeed(context: Context): LuminousSessionSeed {
  */
 private data class LuminousSceneFrame(
     val cycle: Int,
-    val sceneType: Int, // 0 fractal, 1 kaleidoscope, 2 neural, 3 mathematical Atlas
+    val sceneType: Int, // 0 fractal, 1 kaleidoscope, 2 neural, 3 mathematical Atlas, 4 Neon Dimensions
     val familyId: Int,
     val visibility: Float,
     val structuralVariant: Float
@@ -89,12 +89,13 @@ private class LuminousSceneDirector(seed: Float) {
     private fun familyCount(type: Int): Int = when (type) {
         0 -> 75 // Original fractal presets and mathematical fractal families
         1, 2 -> 16 // Kaleidoscope and neural collections
-        else -> 59 // 45 existing Atlas designs + fourteen curated mathematical-art compositions
+        3 -> 59 // 45 existing Atlas designs + fourteen curated mathematical-art compositions
+        else -> 4 // Neon Crystal Cathedral, Plasma Silk, Hyperbolic Neon, Living Neon Lattice
     }
 
     private fun chooseDesign(): Pair<Int, Int> {
         if (designBag.isEmpty()) {
-            val nextBag = (0..3).flatMap { type ->
+            val nextBag = (0..4).flatMap { type ->
                 (0 until familyCount(type)).map { family -> type to family }
             }.shuffled(random).toMutableList()
             // Preserve the no-immediate-repeat guarantee across catalog refills.
@@ -639,9 +640,15 @@ private class FractalRenderer(
                 0 -> "FRACTAL"
                 1 -> "KALEIDOSCOPE"
                 2 -> "NEURAL"
-                else -> "MATHEMATICAL_ATLAS"
+                3 -> "MATHEMATICAL_ATLAS"
+                else -> "NEON_DIMENSIONS"
             }
-            val familyName = if (sceneFrame.sceneType == 3) when (sceneFrame.familyId) {
+            val familyName = if (sceneFrame.sceneType == 4) when (sceneFrame.familyId) {
+                0 -> "NEON_CRYSTAL_CATHEDRAL"
+                1 -> "PLASMA_SILK"
+                2 -> "HYPERBOLIC_NEON"
+                else -> "LIVING_NEON_LATTICE"
+            } else if (sceneFrame.sceneType == 3) when (sceneFrame.familyId) {
                 25 -> "CLIFFORD_ATTRACTOR"
                 26 -> "SAMILA_TRANSFORMS"
                 27 -> "TESLA_ELECTRIC_GARDEN"
@@ -1094,7 +1101,7 @@ private class FractalRenderer(
             const float PI=3.14159265359;
 
             float hash21(vec2 p){
-                p=fract(p*vec2(123.34,456.21)); p+=dot(p,p+45.32);
+                p=fract(p*vec2(123.34,456.21)); p+=vec2(dot(p,p+vec2(45.32)));
                 return fract(p.x*p.y);
             }
             float worldHash(float x){return fract(sin(x*127.1+uWorldSeed*311.7)*43758.5453);}
@@ -2690,6 +2697,110 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
                 vec3 c2=moodAccent(v*3.2+phase*0.027+variant);
                 return (c1*0.72+c2*0.28)*clamp(v*shimmer,0.0,1.25);
             }
+            // NEON DIMENSIONS: four deliberately art-directed 2D procedural compositions.
+            // Fixed iteration counts and analytic fields keep cost bounded on mobile GLES 3.0.
+            float neonHash(vec2 p){
+                p=fract(p*vec2(123.34,456.21)); p+=vec2(dot(p,p+vec2(45.32)));
+                return fract(p.x*p.y);
+            }
+            float neonSegment(vec2 p,vec2 a,vec2 b){
+                vec2 pa=p-a,ba=b-a;
+                float h=clamp(dot(pa,ba)/max(dot(ba,ba),0.0001),0.0,1.0);
+                return length(pa-ba*h);
+            }
+            vec3 neonDimensions(vec2 p,float t,float bass,float mids,float highs,float air,
+                                float spark,int family,float variant){
+                float r=max(length(p),0.0001),a=atan(p.y,p.x);
+                vec2 q=p;
+                float primary=0.0,secondary=0.0,facet=0.0,cellEdge=0.0,core=0.0;
+                float flow=t*0.045+bass*0.025;
+                if(family==0){ // Neon Crystal Cathedral: radial facets, cut planes, nested crystal seams.
+                    float sectors=7.0+floor(variant*5.0);
+                    float wedge=abs(mod(a+3.14159265/sectors,6.2831853/sectors)-3.14159265/sectors);
+                    float radial=abs(sin(log(r+0.16)*(8.0+variant*2.0)-flow));
+                    float facetPlane=abs(sin((q.x*0.74+q.y*0.42)*7.0+sin(q.y*3.0+flow)*0.6));
+                    primary=exp(-wedge*(36.0+highs*5.0))*exp(-radial*18.0);
+                    secondary=exp(-facetPlane*(23.0+mids*3.0))*exp(-r*0.10);
+                    facet=exp(-abs(sin(a*sectors*0.5+log(r+0.22)*4.0+flow))*31.0);
+                    core=exp(-r*r*1.8);
+                }else if(family==1){ // Plasma Silk: nested advected ribbons and interference folds.
+                    q.x+=sin(q.y*2.8+flow*2.0)*0.16+sin(q.y*7.1-flow)*0.035;
+                    q.y+=cos(q.x*2.3-flow*1.4)*0.12+sin(q.x*6.2+flow)*0.03;
+                    float silkA=sin(q.x*4.2+sin(q.y*2.1+flow)*1.7+flow);
+                    float silkB=sin(q.y*5.0-sin(q.x*1.8-flow)*1.5-flow*0.7);
+                    primary=exp(-abs(silkA)*25.0);
+                    secondary=exp(-abs(silkB)*29.0);
+                    facet=exp(-abs(sin((silkA+silkB)*3.4+q.x*1.4))*34.0);
+                    core=exp(-abs(silkA-silkB)*4.0)*exp(-r*0.20);
+                }else if(family==2){ // Hyperbolic Neon: Poincare-like compressed geodesic lace.
+                    float disk=1.0-smoothstep(0.92,1.02,r*0.47);
+                    float compressed=log(1.0+r*0.72);
+                    float geodesic=sin(a*9.0+compressed*13.0+flow);
+                    float crossArc=sin(a*5.0-compressed*17.0-flow*0.8);
+                    primary=exp(-abs(geodesic)*30.0)*disk;
+                    secondary=exp(-abs(crossArc)*34.0)*disk;
+                    facet=exp(-abs(sin(compressed*25.0+sin(a*4.0)*1.2))*28.0)*disk;
+                    core=exp(-abs(r-0.82)*13.0)*disk;
+                }else{ // Living Neon Lattice: bounded 3x3 cellular field with filigree bridges.
+                    vec2 cell=q*2.05+vec2(sin(flow+q.y)*0.12,cos(flow*0.8+q.x)*0.12);
+                    vec2 ip=floor(cell),fp=fract(cell);
+                    float d1=10.0,d2=10.0;
+                    vec2 nearest=vec2(0.0);
+                    for(int y=-1;y<=1;y++){
+                        for(int x=-1;x<=1;x++){
+                            vec2 g=vec2(float(x),float(y));
+                            vec2 jitter=vec2(neonHash(ip+g),neonHash(ip+g+vec2(17.7)))*0.68+vec2(0.16);
+                            vec2 delta=g+jitter-fp;
+                            float d=dot(delta,delta);
+                            if(d<d1){d2=d1;d1=d;nearest=delta;}else if(d<d2){d2=d;}
+                        }
+                    }
+                    primary=exp(-sqrt(d1)*7.5);
+                    cellEdge=exp(-abs(sqrt(d2)-sqrt(d1))*48.0);
+                    secondary=exp(-abs(sqrt(d1)-0.34)*27.0);
+                    facet=exp(-abs(sin(atan(nearest.y,nearest.x)*6.0+flow))*22.0)*primary;
+                    core=exp(-d1*5.5);
+                }
+                float fine=exp(-abs(sin(p.x*23.0+sin(p.y*4.2+flow)*1.3)*
+                    sin(p.y*21.0-p.x*1.6-flow*0.7))*25.0);
+                float pulse=0.86+0.14*sin(t*0.31+variant*6.28318+r*1.4)+bass*0.10;
+                float energy=clamp(primary*0.72+secondary*0.34+facet*0.22+cellEdge*0.52,0.0,1.7);
+                vec3 cyan=hsv2rgb(vec3(0.515+0.018*sin(r*2.0+flow),0.96,1.0));
+                vec3 magenta=hsv2rgb(vec3(0.865+0.025*sin(a*2.0-flow),0.94,1.0));
+                vec3 violet=hsv2rgb(vec3(0.735+0.018*cos(r*3.0+flow),0.88,0.98));
+                vec3 mint=hsv2rgb(vec3(0.455+0.012*sin(a*4.0),0.82,0.92));
+                vec3 color=vec3(0.0015,0.0025,0.012);
+                color+=cyan*(primary*(0.42+highs*0.22)+cellEdge*0.30);
+                color+=magenta*(secondary*(0.34+mids*0.16)+facet*0.18);
+                color+=violet*(facet*0.22+core*0.16);
+                color+=mint*(fine*(0.035+air*0.08));
+                color+=mix(cyan,magenta,0.5)*(pow(clamp(energy,0.0,1.0),2.0)*0.20);
+                color*=pulse;
+                color+=vec3(0.18,0.58,0.95)*spark*(0.025+fine*0.08);
+                float vignette=1.0-smoothstep(0.78,1.62,r);
+                return color*(0.72+0.28*vignette);
+            }
+
+            // A restrained finishing pass gives every legacy composition more surface
+            // hierarchy: etched contours, fine filigree and a soft material-light response.
+            // It is analytic, single-pass and intentionally much lighter than bloom buffers.
+            vec3 proceduralFinish(vec3 base,vec2 p,float t,float phase,float bass,float mids,
+                                  float highs,float air,int sceneType){
+                float r=length(p),a=atan(p.y,p.x);
+                float contour=exp(-abs(sin(r*12.5+sin(a*3.0+t*0.035)*0.65+phase))*34.0);
+                float lace=exp(-abs(sin(a*8.0+log(r+0.22)*5.2-phase*0.24))*39.0)*exp(-r*0.20);
+                float etched=max(contour*0.105,lace*0.075);
+                float filament=pow(max(0.0,sin(p.x*19.0+sin(p.y*3.6+t*0.025)*1.2)*
+                    sin(p.y*17.0-p.x*1.35)),14.0);
+                float detailGain=sceneType==4?0.0:1.0;
+                vec3 edge=mix(moodAccent(phase*0.11+r*0.26),moodPrimary(a*0.17+phase*0.07),0.42);
+                float material=0.94+0.06*smoothstep(0.02,0.78,max(base.r,max(base.g,base.b)));
+                vec3 finished=base*material;
+                finished+=edge*(etched*(0.10+highs*0.09)+filament*(0.035+air*0.055))*detailGain;
+                finished+=base*base*(0.035+mids*0.018);
+                return max(finished,vec3(0.0));
+            }
+
             void main(){
                 float t=uTime;
                 // One director owns all visual families. Scene type selects exactly
@@ -3167,7 +3278,12 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
                     selectedSceneColor=mathematicalAtlas(
                         plane*0.62,t,uWorldSeed,lrBass,mids,highs,sceneFamily,uAtlasScene.w
                     );
+                }else if(sceneType==4){
+                    selectedSceneColor=neonDimensions(
+                        plane*0.72,t,lrBass,mids,highs,airDetail,uSparkPulse,sceneFamily,uAtlasScene.w
+                    );
                 }
+                selectedSceneColor=proceduralFinish(selectedSceneColor,plane,t,phase,lrBass,mids,highs,airDetail,sceneType);
                 float trebleEnergy=clamp(band17*0.16+band18*0.20+band19*0.25+band20*0.29,0.0,0.20);
                 float fineGlint=pow(max(0.0,sin(plane.x*37.0+sin(plane.y*13.0+phase)*1.7+t*0.16)),18.0);
                 vec3 glintTint=moodAccent(phase*0.07+length(plane)*0.31+uWorldSeed);
