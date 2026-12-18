@@ -2922,7 +2922,7 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
                         touchTint+=hotWhite*(trunkCore*1.65+branchCore*0.94)*electricalGain;
                         touchTint+=electricBlue*contactCorona*(0.72+musicEnergy*0.52)*dischargeFade;
                         touchTint+=hotWhite*contactSpark*(1.20+musicEnergy*0.65)*dischargeFade;
-                    }                    }else if(touchRealm==1){
+                    }else if(touchRealm==1){
                         float radius=length(delta);
                         float angle=atan(delta.y,delta.x);
                         float expanding=0.045+age*0.155;
