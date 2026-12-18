@@ -2887,35 +2887,20 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
                             previousPoint=nextPoint;
                         }
 
-                        // Two unequal, short forks. Their slight bends keep them from
-                        // reading as a symmetric graphic or a radial multi-bolt pattern.
-                        float branchDistance=2.0;
-                        vec2 forkA=boltDir*(boltLength*0.36)+boltSide*0.008;
-                        vec2 forkAMid=forkA+rot2(boltDir,0.76)*(boltLength*0.105)+
-                            boltSide*(0.012+0.006*sin(touchPhase+uTime*13.0));
-                        vec2 forkAEnd=forkAMid+rot2(boltDir,0.94)*(boltLength*0.115);
-                        branchDistance=min(branchDistance,segmentDistance(delta,forkA,forkAMid));
-                        branchDistance=min(branchDistance,segmentDistance(delta,forkAMid,forkAEnd));
-                        vec2 forkB=boltDir*(boltLength*0.69)-boltSide*0.006;
-                        vec2 forkBMid=forkB+rot2(boltDir,-0.68)*(boltLength*0.085)-
-                            boltSide*(0.010+0.005*sin(touchPhase*1.3+uTime*11.0));
-                        vec2 forkBEnd=forkBMid+rot2(boltDir,-0.88)*(boltLength*0.085);
-                        branchDistance=min(branchDistance,segmentDistance(delta,forkB,forkBMid));
-                        branchDistance=min(branchDistance,segmentDistance(delta,forkBMid,forkBEnd));
-
+                        // Single-strike cleanup: no secondary fork geometry or
+                        // branch-distance fields. The main leader carries the entire
+                        // electrical silhouette; its natural kinks provide the detail.
                         float trunkHalo=exp(-mainDistance*38.0);
                         float trunkCore=exp(-mainDistance*225.0);
-                        float branchHalo=exp(-branchDistance*34.0);
-                        float branchCore=exp(-branchDistance*178.0);
                         float contactCorona=exp(-dot(delta,delta)*470.0);
                         float contactSpark=exp(-dot(delta,delta)*1720.0);
                         float electricalGain=dischargeFade*flicker*(0.84+musicEnergy*0.72);
                         vec3 electricBlue=vec3(0.18,0.53,1.0);
                         vec3 electricViolet=vec3(0.39,0.23,0.96);
                         vec3 hotWhite=vec3(0.91,0.97,1.0);
-                        touchTint+=electricViolet*(trunkHalo*0.42+branchHalo*0.28)*electricalGain;
-                        touchTint+=electricBlue*(trunkHalo*0.72+branchHalo*0.48)*electricalGain;
-                        touchTint+=hotWhite*(trunkCore*1.82+branchCore*0.72)*electricalGain;
+                        touchTint+=electricViolet*(trunkHalo*0.42)*electricalGain;
+                        touchTint+=electricBlue*(trunkHalo*0.72)*electricalGain;
+                        touchTint+=hotWhite*(trunkCore*1.82)*electricalGain;
                         touchTint+=electricBlue*contactCorona*(0.74+musicEnergy*0.54)*dischargeFade;
                         touchTint+=hotWhite*contactSpark*(1.25+musicEnergy*0.68)*dischargeFade;
                     }else if(touchRealm==1){
