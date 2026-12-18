@@ -551,7 +551,8 @@ class AsmrAudioEngine(context: Context) : SleepAudioParticipant {
                     val target = if (noiseEnabled[noiseIndex]) 1.0 else 0.0
                     colorNoiseGates[noiseIndex] += (target - colorNoiseGates[noiseIndex]) *
                         if (target > colorNoiseGates[noiseIndex]) 0.00018 else 0.000075
-                    val sample = noiseSample * 0.085 * colorNoiseGates[noiseIndex] *
+                    val noiseMixerGain = if (noiseIndex == 0) 0.10 else 0.085
+                    val sample = noiseSample * noiseMixerGain * colorNoiseGates[noiseIndex] *
                         master * noiseVolumes[noiseIndex].coerceIn(0f, 1f) * coloredNoiseGroupGain
                     left += sample
                     right += sample
