@@ -89,7 +89,7 @@ private class LuminousSceneDirector(seed: Float) {
     private fun familyCount(type: Int): Int = when (type) {
         0 -> 75 // Original fractal presets and mathematical fractal families
         1, 2 -> 16 // Kaleidoscope and neural collections
-        else -> 34 // 26 existing Atlas designs + eight new mathematical artworks
+        else -> 33 // 25 retained original Atlas designs + eight new mathematical artworks
     }
 
     private fun chooseDesign(): Pair<Int, Int> {
@@ -612,40 +612,39 @@ private class FractalRenderer(
                 else -> "MATHEMATICAL_ATLAS"
             }
             val familyName = if (sceneFrame.sceneType == 3) when (sceneFrame.familyId) {
-                26 -> "CLIFFORD_ATTRACTOR"
-                27 -> "SAMILA_TRANSFORMS"
-                28 -> "TESLA_ELECTRIC_GARDEN"
-                29 -> "CRYSTAL_BLOOM"
-                30 -> "HARMONIC_SCULPTURE"
-                31 -> "PRISMATIC_FLOW_RIBBONS"
-                32 -> "LIQUID_TOPOGRAPHY"
-                33 -> "MAURER_ROSE_GARDEN"
+                25 -> "CLIFFORD_ATTRACTOR"
+                26 -> "SAMILA_TRANSFORMS"
+                27 -> "TESLA_ELECTRIC_GARDEN"
+                28 -> "CRYSTAL_BLOOM"
+                29 -> "HARMONIC_SCULPTURE"
+                30 -> "PRISMATIC_FLOW_RIBBONS"
+                31 -> "LIQUID_TOPOGRAPHY"
+                32 -> "MAURER_ROSE_GARDEN"
                 0 -> "HYPERBOLIC_TESSELLATION"
                 1 -> "APERIODIC_TILING"
                 2 -> "MODULO_GARDEN"
                 3 -> "ATTRACTOR_FIELD"
                 4 -> "APOLLONIAN_GASKET"
                 5 -> "MATHEMATICAL_GROWTH"
-                6 -> "LSYSTEM_GARDEN"
-                7 -> "PHYLLOTAXIS"
-                8 -> "GUILLOCHE"
-                9 -> "MOBIUS_FORMS"
-                10 -> "CELLULAR_FORMS"
-                11 -> "INTERFERENCE"
-                12 -> "FLOWING_FBM"
-                13 -> "VORONOI_CRYSTAL"
-                14 -> "REACTION_DIFFUSION"
-                15 -> "CELLULAR_AUTOMATA"
-                16 -> "STOCHASTIC_LSYSTEM"
-                17 -> "DOMAIN_WARP"
-                18 -> "HYBRID_PROCEDURAL"
-                19 -> "PERLIN_RIBBONS"
-                20 -> "DELAUNAY"
-                21 -> "BOID_SWARM"
-                22 -> "LIVING_CORAL"
-                23 -> "COSMIC_CURRENTS"
-                24 -> "CHAOTIC_SILK"
-                25 -> "NEURAL_GARDEN"
+                6 -> "PHYLLOTAXIS"
+                7 -> "GUILLOCHE"
+                8 -> "MOBIUS_FORMS"
+                9 -> "CELLULAR_FORMS"
+                10 -> "INTERFERENCE"
+                11 -> "FLOWING_FBM"
+                12 -> "VORONOI_CRYSTAL"
+                13 -> "REACTION_DIFFUSION"
+                14 -> "CELLULAR_AUTOMATA"
+                15 -> "STOCHASTIC_LSYSTEM"
+                16 -> "DOMAIN_WARP"
+                17 -> "HYBRID_PROCEDURAL"
+                18 -> "PERLIN_RIBBONS"
+                19 -> "DELAUNAY"
+                20 -> "BOID_SWARM"
+                21 -> "LIVING_CORAL"
+                22 -> "COSMIC_CURRENTS"
+                23 -> "CHAOTIC_SILK"
+                24 -> "NEURAL_GARDEN"
                 else -> "ATLAS_${sceneFrame.familyId}"
             } else "${sceneName}_${sceneFrame.familyId}"
             Log.i("FractalDrift", "SCENE_DIRECTOR cycle=${sceneFrame.cycle} type=$sceneName family=$familyName id=${sceneFrame.familyId} variant=${sceneFrame.structuralVariant} selection=FLAT_EQUAL_CATALOG")
@@ -1622,7 +1621,7 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
             }
 
 """
-        private const val FRAGMENT_PART_B1 = """            // LUMINOUS MATHEMATICAL ATLAS — 34 FAMILIES
+        private const val FRAGMENT_PART_B1 = """            // LUMINOUS MATHEMATICAL ATLAS — 33 FAMILIES
             // Thirty-four bounded 2D mathematical-art generators. All loops have compile-time
             // bounds; no raymarching, dynamic allocation, texture feedback or extra pass.
             float mathLine(vec2 p, vec2 a, vec2 b, float width){
@@ -1701,19 +1700,6 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
                 float branch=abs(sin(a*(5.0+floor(variant*7.0))+log(r+0.12)*4.0+phase*0.018));
                 return max(exp(-abs(maze-0.24)*19.0),max(exp(-abs(spots-0.38)*24.0),exp(-branch*24.0)*0.42));
             }
-            float lsystemAtlas(vec2 p,float phase,float variant){
-                float best=0.0;
-                for(int i=0;i<7;i++){
-                    float fi=float(i); float y=-0.72+fi*0.22;
-                    float sway=sin(phase*0.018+fi*0.8)*0.12;
-                    vec2 a=vec2(sway,y); vec2 b=vec2(sway+(0.18+variant*0.10)*sin(fi*1.7),y+0.24);
-                    best=max(best,mathLine(p,a,b,0.009-fi*0.0007));
-                    vec2 mid=(a+b)*0.5;
-                    best=max(best,mathLine(p,mid,mid+vec2(-0.14,0.13),0.006));
-                    best=max(best,mathLine(p,mid,mid+vec2(0.14,0.13),0.006));
-                }
-                return best;
-            }
             float phyllotaxisAtlas(vec2 p,float phase,float variant){
                 float best=0.0;
                 for(int i=0;i<24;i++){
@@ -1764,21 +1750,46 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
                 return mix(mix(a,b,f.x),mix(c,d,f.x),f.y);
             }
             float flowingFbmAtlas(vec2 p,float phase,float variant){
-                float sum=0.0,amp=0.5; vec2 q=p;
-                for(int i=0;i<4;i++){ sum+=valueNoise2(q*(2.0+variant*0.7)+phase*0.002)*amp; q=rot2(q*2.03,0.31); amp*=0.5; }
-                float ridge=abs(sum-0.48); return exp(-ridge*(18.0+variant*8.0));
+                // Four fixed octaves, ridge folding and a second low-cost contour rail.
+                vec2 drift=vec2(0.11*sin(phase*0.012),0.09*cos(phase*0.010));
+                vec2 q=rot2(p+drift,0.16*sin(phase*0.008));
+                float sum=0.0,amp=0.52;
+                for(int i=0;i<4;i++){
+                    float fi=float(i);
+                    sum+=valueNoise2(q*(2.05+variant*0.55)+fi*3.17)*amp;
+                    q=rot2(q*2.01,0.27+fi*0.035); amp*=0.48;
+                }
+                float ridge=1.0-abs(sum-0.48)*2.0;
+                float contour=exp(-abs(fract(sum*5.2)-0.5)*23.0);
+                float fine=valueNoise2(p*13.0+drift*2.0);
+                return clamp(pow(max(ridge,0.0),1.35)*0.72+contour*0.22+fine*0.10,0.0,1.0);
             }
             float voronoiCrystalAtlas(vec2 p,float phase,float variant){
-                vec2 q=p*(5.0+variant*2.0); vec2 cell=floor(q), f=fract(q); float f1=2.0,f2=2.0;
-                for(int y=-1;y<=1;y++)for(int x=-1;x<=1;x++){ vec2 id=cell+vec2(float(x),float(y)); vec2 off=vec2(mathHash(id+vec2(2.1,4.7)),mathHash(id+vec2(8.3,1.9))); vec2 d=vec2(float(x),float(y))+off*0.78-f; float n=length(d); if(n<f1){f2=f1;f1=n;}else if(n<f2)f2=n; }
-                return exp(-abs(f2-f1-0.08)*48.0);
+                vec2 q=rot2(p,0.08*sin(phase*0.012))*(5.0+variant*1.8);
+                vec2 cell=floor(q), f=fract(q); float f1=2.0,f2=2.0; vec2 nearest=vec2(0.0);
+                for(int y=-1;y<=1;y++)for(int x=-1;x<=1;x++){
+                    vec2 id=cell+vec2(float(x),float(y));
+                    vec2 off=vec2(mathHash(id+vec2(2.1,4.7)),mathHash(id+vec2(8.3,1.9)))-0.5;
+                    vec2 d=vec2(float(x),float(y))+0.5+off*0.62-f; float n=length(d);
+                    if(n<f1){f2=f1;f1=n;nearest=d;}else if(n<f2)f2=n;
+                }
+                float seam=exp(-abs(f2-f1-0.055)*54.0);
+                float facet=exp(-abs(f1-0.34)*13.0)*0.42;
+                float glint=exp(-dot(nearest,nearest)*34.0)*0.16;
+                return clamp(seam*0.72+facet+glint,0.0,1.0);
             }
             float reactionDiffusionAtlas(vec2 p,float phase,float variant){
-                // Gray-Scott/Turing-inspired analytic field; no per-frame grid simulation.
-                float a=sin(p.x*(5.0+variant)+sin(p.y*2.0+phase*0.018)*1.6);
-                float b=cos(p.y*(5.6+variant)-sin(p.x*1.8-phase*0.015)*1.4);
-                float c=sin((p.x+p.y)*3.2+sin(p.x*4.0-p.y*2.0)*0.8);
-                return max(exp(-abs(a*b-0.22)*25.0),exp(-abs(c-0.18)*22.0)*0.72);
+                // Analytic Gray-Scott/Turing-inspired field; no texture feedback or grid simulation.
+                vec2 flow=vec2(0.08*sin(p.y*2.1+phase*0.012),0.07*cos(p.x*2.0-phase*0.011));
+                vec2 q=p+flow;
+                float a=sin(q.x*(5.0+variant)+sin(q.y*2.0+phase*0.018)*1.6);
+                float b=cos(q.y*(5.6+variant)-sin(q.x*1.8-phase*0.015)*1.4);
+                float c=sin((q.x+q.y)*3.2+sin(q.x*4.0-q.y*2.0)*0.8);
+                float cells=sin(q.x*11.0+sin(q.y*7.0+phase*0.01))*sin(q.y*10.0);
+                float islands=exp(-abs(a*b-0.22)*25.0);
+                float labyrinth=exp(-abs(c-0.18)*22.0)*0.72;
+                float micro=exp(-abs(cells-0.12)*18.0)*0.18;
+                return clamp(max(islands,labyrinth)+micro,0.0,1.0);
             }
             float cellularAutomataAtlas(vec2 p,float phase,float variant){
                 // Actual bounded Rule-90 evolution in a 32-cell row, 16 rows deep.
@@ -2060,33 +2071,32 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
                 else if(mode==3) v=attractorAtlas(q,phase,variant);
                 else if(mode==4) v=apollonianAtlas(q,phase,variant);
                 else if(mode==5) v=growthAtlas(q,phase,variant);
-                else if(mode==6) v=lsystemAtlas(q,phase,variant);
-                else if(mode==7) v=phyllotaxisAtlas(q,phase,variant);
-                else if(mode==8) v=guillocheAtlas(q,phase,variant);
-                else if(mode==9) v=mobiusAtlas(q,phase,variant);
-                else if(mode==10) v=cellularAtlas(q,phase,variant);
-                else if(mode==11) v=interferenceAtlas(q,phase,variant);
-                else if(mode==12) v=flowingFbmAtlas(q,phase,variant);
-                else if(mode==13) v=voronoiCrystalAtlas(q,phase,variant);
-                else if(mode==14) v=reactionDiffusionAtlas(q,phase,variant);
-                else if(mode==15) v=cellularAutomataAtlas(q,phase,variant);
-                else if(mode==16) v=stochasticLSystemAtlas(q,phase,variant);
-                else if(mode==17) v=domainWarpAtlas(q,phase,variant);
-                else if(mode==18) v=hybridProceduralAtlas(q,phase,variant);
-                else if(mode==19) v=perlinRibbonAtlas(q,phase,variant);
-                else if(mode==20) v=delaunayAtlas(q,phase,variant);
-                else if(mode==21) v=boidSwarmAtlas(q,phase,variant);
-                else if(mode==22) v=livingCoralAtlas(q,phase,variant);
-                else if(mode==23) v=cosmicCurrentsAtlas(q,phase,variant);
-                else if(mode==24) v=chaoticSilkAtlas(q,phase,variant);
-                else if(mode==25) v=neuralGardenAtlas(q,phase,variant);
-                else if(mode==26) v=cliffordAttractorAtlas(q,phase,variant);
-                else if(mode==27) v=samilaTransformAtlas(q,phase,variant);
-                else if(mode==28) v=teslaElectricGardenAtlas(q,phase,variant);
-                else if(mode==29) v=crystalBloomAtlas(q,phase,variant);
-                else if(mode==30) v=harmonicSculptureAtlas(q,phase,variant);
-                else if(mode==31) v=prismaticFlowAtlas(q,phase,variant);
-                else if(mode==32) v=liquidTopographyAtlas(q,phase,variant);
+                else if(mode==6) v=phyllotaxisAtlas(q,phase,variant);
+                else if(mode==7) v=guillocheAtlas(q,phase,variant);
+                else if(mode==8) v=mobiusAtlas(q,phase,variant);
+                else if(mode==9) v=cellularAtlas(q,phase,variant);
+                else if(mode==10) v=interferenceAtlas(q,phase,variant);
+                else if(mode==11) v=flowingFbmAtlas(q,phase,variant);
+                else if(mode==12) v=voronoiCrystalAtlas(q,phase,variant);
+                else if(mode==13) v=reactionDiffusionAtlas(q,phase,variant);
+                else if(mode==14) v=cellularAutomataAtlas(q,phase,variant);
+                else if(mode==15) v=stochasticLSystemAtlas(q,phase,variant);
+                else if(mode==16) v=domainWarpAtlas(q,phase,variant);
+                else if(mode==17) v=hybridProceduralAtlas(q,phase,variant);
+                else if(mode==18) v=perlinRibbonAtlas(q,phase,variant);
+                else if(mode==19) v=delaunayAtlas(q,phase,variant);
+                else if(mode==20) v=boidSwarmAtlas(q,phase,variant);
+                else if(mode==21) v=livingCoralAtlas(q,phase,variant);
+                else if(mode==22) v=cosmicCurrentsAtlas(q,phase,variant);
+                else if(mode==23) v=chaoticSilkAtlas(q,phase,variant);
+                else if(mode==24) v=neuralGardenAtlas(q,phase,variant);
+                else if(mode==25) v=cliffordAttractorAtlas(q,phase,variant);
+                else if(mode==26) v=samilaTransformAtlas(q,phase,variant);
+                else if(mode==27) v=teslaElectricGardenAtlas(q,phase,variant);
+                else if(mode==28) v=crystalBloomAtlas(q,phase,variant);
+                else if(mode==29) v=harmonicSculptureAtlas(q,phase,variant);
+                else if(mode==30) v=prismaticFlowAtlas(q,phase,variant);
+                else if(mode==31) v=liquidTopographyAtlas(q,phase,variant);
                 else v=maurerRoseAtlas(q,phase,variant);
                 float shimmer=0.82+0.18*sin(t*0.7+phase*0.03+v*8.0)+highs*0.22;
                 vec3 c1=palette(v*2.8+phase*0.018,float(mode)+1.0,variant*7.0);
