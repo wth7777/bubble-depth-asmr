@@ -2852,10 +2852,9 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
                     vec2 center=(vec2(s.x,1.0-s.y)-0.5)*aspect;
                     vec2 delta=lrScreenUv-center;
                     if(touchRealm==0){
-                        // Fingertip Tesla discharge: the exact release coordinate is the
-                        // electrical contact point. The trunk grows away from the finger,
-                        // with bounded jagged segments, branching forks, a bright contact
-                        // corona and audio-driven flicker/brightness.
+                        // Single fingertip-origin Tesla discharge. One dominant leader,
+                        // two restrained side forks, a narrow white-hot core and a soft
+                        // blue/violet corona. Fixed segment count keeps GLES cost bounded.
                         float touchDrive=clamp(uTouchSensitivity,0.70,1.75);
                         float touchPhase=phase+touchVariant*6.28318+
                             (lrBass*0.72+mids*0.54+highs*0.92+spectralFlux*0.90+
@@ -2864,64 +2863,61 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
                             spectralFlux*0.62+spectralBeat*0.44)*touchDrive,0.0,1.35);
                         float growth=smoothstep(0.015,0.30,age);
                         float dischargeFade=1.0-smoothstep(1.85,3.05,age);
-                        float flicker=0.70+0.20*sin(uTime*(24.0+highs*18.0)+touchPhase*2.1)+
-                            0.10*sin(uTime*51.0+touchVariant*31.0);
-                        flicker=clamp(flicker,0.30,1.0);
+                        float flicker=0.68+0.19*sin(uTime*(27.0+highs*16.0)+touchPhase*2.1)+
+                            0.13*sin(uTime*57.0+touchVariant*31.0+spectralFlux*5.0);
+                        flicker=clamp(flicker,0.28,1.0);
 
-                        // Aim generally from the fingertip toward the screen interior.
-                        // The trunk's first point is always (0,0), i.e. the touch-up spot.
+                        // The leader grows away from the exact touch-up coordinate.
                         vec2 boltDir=normalize(vec2(-center.x*0.42,
                             center.y>0.0?-1.0:1.0));
                         vec2 boltSide=vec2(-boltDir.y,boltDir.x);
-                        float boltLength=(0.43+0.10*worldHash(touchVariant*73.1))*
-                            (1.0+musicEnergy*0.12)*growth;
+                        float boltLength=(0.46+0.075*worldHash(touchVariant*73.1))*
+                            (1.0+musicEnergy*0.10)*growth;
                         float mainDistance=2.0;
                         vec2 previousPoint=vec2(0.0);
                         for(int bi=1;bi<=8;bi++){
                             float q=float(bi)/8.0;
-                            float envelope=sin(PI*q);
-                            float randomKink=(worldHash(touchVariant*97.3+float(bi)*17.7)-0.5)*0.19;
-                            float liveKink=sin(q*31.0+uTime*(18.0+highs*12.0)+touchPhase)*0.018;
+                            float envelope=0.30+0.70*sin(PI*q);
+                            float coarseKink=(worldHash(touchVariant*97.3+float(bi)*17.7)-0.5)*0.17;
+                            float fineKink=(worldHash(touchVariant*41.7+float(bi)*29.3)-0.5)*0.045;
+                            float liveKink=sin(q*34.0+uTime*(19.0+highs*13.0)+touchPhase)*0.014;
                             vec2 nextPoint=boltDir*(q*boltLength)+
-                                boltSide*(randomKink+liveKink)*envelope;
+                                boltSide*(coarseKink+fineKink+liveKink)*envelope;
                             mainDistance=min(mainDistance,segmentDistance(delta,previousPoint,nextPoint));
                             previousPoint=nextPoint;
                         }
 
-                        // Three major forks split from the trunk, with two fine secondary
-                        // forks. All branches remain attached to the same lightning stem.
+                        // Two unequal, short forks. Their slight bends keep them from
+                        // reading as a symmetric graphic or a radial multi-bolt pattern.
                         float branchDistance=2.0;
-                        vec2 forkA=boltDir*(boltLength*0.30)+boltSide*0.010;
-                        vec2 forkAEnd=forkA+rot2(boltDir,0.78)*(boltLength*0.27);
-                        branchDistance=min(branchDistance,segmentDistance(delta,forkA,forkAEnd));
-                        vec2 forkB=boltDir*(boltLength*0.52)-boltSide*0.008;
-                        vec2 forkBEnd=forkB+rot2(boltDir,-0.72)*(boltLength*0.30);
-                        branchDistance=min(branchDistance,segmentDistance(delta,forkB,forkBEnd));
-                        vec2 forkC=boltDir*(boltLength*0.73)+boltSide*0.006;
-                        vec2 forkCEnd=forkC+rot2(boltDir,0.88)*(boltLength*0.22);
-                        branchDistance=min(branchDistance,segmentDistance(delta,forkC,forkCEnd));
-                        vec2 fineA=forkA+rot2(boltDir,0.78)*(boltLength*0.12);
-                        vec2 fineAEnd=fineA+rot2(boltDir,1.20)*(boltLength*0.12);
-                        branchDistance=min(branchDistance,segmentDistance(delta,fineA,fineAEnd));
-                        vec2 fineB=forkB+rot2(boltDir,-0.72)*(boltLength*0.13);
-                        vec2 fineBEnd=fineB+rot2(boltDir,-1.12)*(boltLength*0.11);
-                        branchDistance=min(branchDistance,segmentDistance(delta,fineB,fineBEnd));
+                        vec2 forkA=boltDir*(boltLength*0.36)+boltSide*0.008;
+                        vec2 forkAMid=forkA+rot2(boltDir,0.76)*(boltLength*0.105)+
+                            boltSide*(0.012+0.006*sin(touchPhase+uTime*13.0));
+                        vec2 forkAEnd=forkAMid+rot2(boltDir,0.94)*(boltLength*0.115);
+                        branchDistance=min(branchDistance,segmentDistance(delta,forkA,forkAMid));
+                        branchDistance=min(branchDistance,segmentDistance(delta,forkAMid,forkAEnd));
+                        vec2 forkB=boltDir*(boltLength*0.69)-boltSide*0.006;
+                        vec2 forkBMid=forkB+rot2(boltDir,-0.68)*(boltLength*0.085)-
+                            boltSide*(0.010+0.005*sin(touchPhase*1.3+uTime*11.0));
+                        vec2 forkBEnd=forkBMid+rot2(boltDir,-0.88)*(boltLength*0.085);
+                        branchDistance=min(branchDistance,segmentDistance(delta,forkB,forkBMid));
+                        branchDistance=min(branchDistance,segmentDistance(delta,forkBMid,forkBEnd));
 
-                        float trunkHalo=exp(-mainDistance*34.0);
-                        float trunkCore=exp(-mainDistance*190.0);
-                        float branchHalo=exp(-branchDistance*30.0);
-                        float branchCore=exp(-branchDistance*145.0);
-                        float contactCorona=exp(-dot(delta,delta)*430.0);
-                        float contactSpark=exp(-dot(delta,delta)*1550.0);
-                        float electricalGain=dischargeFade*flicker*(0.82+musicEnergy*0.72);
-                        vec3 electricBlue=vec3(0.20,0.57,1.0);
-                        vec3 electricViolet=vec3(0.43,0.24,1.0);
-                        vec3 hotWhite=vec3(0.88,0.96,1.0);
-                        touchTint+=electricViolet*(trunkHalo*0.54+branchHalo*0.42)*electricalGain;
-                        touchTint+=electricBlue*(trunkHalo*0.66+branchHalo*0.52)*electricalGain;
-                        touchTint+=hotWhite*(trunkCore*1.65+branchCore*0.94)*electricalGain;
-                        touchTint+=electricBlue*contactCorona*(0.72+musicEnergy*0.52)*dischargeFade;
-                        touchTint+=hotWhite*contactSpark*(1.20+musicEnergy*0.65)*dischargeFade;
+                        float trunkHalo=exp(-mainDistance*38.0);
+                        float trunkCore=exp(-mainDistance*225.0);
+                        float branchHalo=exp(-branchDistance*34.0);
+                        float branchCore=exp(-branchDistance*178.0);
+                        float contactCorona=exp(-dot(delta,delta)*470.0);
+                        float contactSpark=exp(-dot(delta,delta)*1720.0);
+                        float electricalGain=dischargeFade*flicker*(0.84+musicEnergy*0.72);
+                        vec3 electricBlue=vec3(0.18,0.53,1.0);
+                        vec3 electricViolet=vec3(0.39,0.23,0.96);
+                        vec3 hotWhite=vec3(0.91,0.97,1.0);
+                        touchTint+=electricViolet*(trunkHalo*0.42+branchHalo*0.28)*electricalGain;
+                        touchTint+=electricBlue*(trunkHalo*0.72+branchHalo*0.48)*electricalGain;
+                        touchTint+=hotWhite*(trunkCore*1.82+branchCore*0.72)*electricalGain;
+                        touchTint+=electricBlue*contactCorona*(0.74+musicEnergy*0.54)*dischargeFade;
+                        touchTint+=hotWhite*contactSpark*(1.25+musicEnergy*0.68)*dischargeFade;
                     }else if(touchRealm==1){
                         float radius=length(delta);
                         float angle=atan(delta.y,delta.x);
