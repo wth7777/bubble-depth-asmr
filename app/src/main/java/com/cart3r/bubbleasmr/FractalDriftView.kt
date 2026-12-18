@@ -200,6 +200,14 @@ class FractalDriftView(
     }
 
     fun setAudioReactive(value: Boolean) { renderer?.audioReactive = value }
+    /** Select the isolated Organic Worlds test gallery without entering the shuffled catalog. */
+    fun setOrganicWorldsMode(enabled: Boolean, index: Int = 0) {
+        renderer?.organicWorldsMode = enabled
+        renderer?.organicWorldIndex = index.coerceIn(0, 5)
+    }
+    fun setOrganicWorldIndex(index: Int) {
+        renderer?.organicWorldIndex = index.coerceIn(0, 5)
+    }
     /** Continuous response gain: 0.12x..6.00x; 1.00x preserves the original response. */
     fun setAudioSensitivity(value: Float) {
         renderer?.audioSensitivity = value.coerceIn(0.12f, 6.00f)
@@ -510,6 +518,8 @@ private class FractalRenderer(
     @Volatile var colorScheme = 0
     @Volatile var thermalStatus = PowerManager.THERMAL_STATUS_NONE
     @Volatile var mood = sessionSeed.initialMood
+    @Volatile var organicWorldsMode = false
+    @Volatile var organicWorldIndex = 0
     private var lastSceneDirectorCycle = -1
     private var program = 0
     private var startNs = 0L
@@ -633,7 +643,12 @@ private class FractalRenderer(
             if (program == 0) return
         val nowNs = System.nanoTime()
         val t = (nowNs - startNs) / 1_000_000_000f
-        val sceneFrame = sceneDirector.sample(t)
+        val scheduledFrame = sceneDirector.sample(t)
+        // Organic Worlds is a direct-selection gallery: it bypasses the 25-second
+        // shuffled catalog and never consumes or changes its selection bag.
+        val sceneFrame = if (organicWorldsMode) {
+            scheduledFrame.copy(sceneType = 4, familyId = organicWorldIndex, visibility = 1f)
+        } else scheduledFrame
         if (sceneFrame.cycle != lastSceneDirectorCycle) {
             val sceneName = when (sceneFrame.sceneType) {
                 0 -> "FRACTAL"
@@ -2690,6 +2705,100 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
                 vec3 c2=moodAccent(v*3.2+phase*0.027+variant);
                 return (c1*0.72+c2*0.28)*clamp(v*shimmer,0.0,1.25);
             }
+            // ORGANIC WORLDS: bounded 2.5D branching silhouettes. Geometry is analytic,
+            // fixed-loop and depth-layered; no raymarching, volume textures or dynamic buffers.
+            float organicBranchField(vec2 p, float phase, float bend, float spread, float levels) {
+                float field = 0.0;
+                vec2 origin = vec2(0.0, -0.92);
+                vec2 direction = vec2(0.0, 1.0);
+                float scale = 0.72;
+                for (int level=0; level<6; level++) {
+                    if (float(level) >= levels) break;
+                    float sway = sin(phase + float(level)*1.31 + bend)*0.12;
+                    vec2 next = origin + direction*scale + vec2(sway, 0.0);
+                    float d = segmentDistance(p, origin, next);
+                    float width = (0.030/(1.0+float(level)*0.62));
+                    field += exp(-d*d/(width*width))* (1.0-float(level)*0.105);
+                    vec2 branchDir = normalize(vec2(direction.x + spread, direction.y*0.82));
+                    vec2 branchDir2 = normalize(vec2(direction.x - spread, direction.y*0.82));
+                    vec2 branchEnd = next + branchDir*scale*0.58;
+                    vec2 branchEnd2 = next + branchDir2*scale*0.58;
+                    float db1 = segmentDistance(p, next, branchEnd);
+                    float db2 = segmentDistance(p, next, branchEnd2);
+                    float bw = width*0.68;
+                    field += exp(-db1*db1/(bw*bw))*0.72/(1.0+float(level)*0.35);
+                    field += exp(-db2*db2/(bw*bw))*0.72/(1.0+float(level)*0.35);
+                    origin = next;
+                    direction = normalize(direction + vec2(sin(phase+float(level))*bend, 0.0));
+                    scale *= 0.72;
+                }
+                return field;
+            }
+            vec3 organicWorldColor(vec2 p, float t, int kind, float bass, float mids,
+                                   float highs, float detail, float thermal) {
+                float depth = 0.0;
+                vec3 color = vec3(0.0);
+                float quality = thermal >= 3.0 ? 3.0 : (thermal >= 2.0 ? 4.0 : 5.0);
+                float breathe = bass*0.10 + sin(t*0.62)*0.018;
+                float branch = 0.0;
+                vec2 q = p;
+                if (kind == 0) { // Coral Cathedral: branching fan towers with bulbous tips
+                    q.x *= 1.10; q.y += 0.02;
+                    branch = organicBranchField(q, t*0.22, 0.72+breathe, 0.52, quality);
+                    float polyps = exp(-abs(sin(atan(q.y,q.x)*17.0 + length(q)*23.0))*24.0) *
+                                   exp(-abs(length(q)-0.48)*7.0);
+                    depth = branch + polyps*(0.18+highs*0.34);
+                    color = palette(depth*1.7+t*0.025, 4.0, 0.31);
+                } else if (kind == 1) { // Mycelial Canopy: fine interwoven filaments
+                    q.y += 0.10*sin(q.x*2.0+t*0.16);
+                    float a = organicBranchField(q, t*0.17, 0.42, 0.78, quality);
+                    float b = organicBranchField(vec2(-q.x+0.17,q.y+0.12), t*0.19+2.1, 0.35, 0.66, quality);
+                    float nodes = exp(-abs(sin(q.x*13.0+sin(q.y*9.0+t*0.2)*1.7))*32.0);
+                    depth = a*0.62+b*0.62+nodes*0.10;
+                    color = mix(vec3(0.16,0.62,0.55), palette(depth*2.0+t*0.018,5.0,0.63),0.68);
+                } else if (kind == 2) { // Crystal Organism: faceted radial spires
+                    float a = atan(q.y,q.x);
+                    float radius = length(q);
+                    float facets = abs(sin(a*7.0+0.16*sin(t*0.25)));
+                    float lattice = exp(-abs(radius-(0.20+facets*0.34))*34.0);
+                    float ribs = exp(-abs(sin(a*7.0+radius*5.0))*28.0)*smoothstep(0.12,0.28,radius);
+                    depth = lattice*0.85+ribs*0.45;
+                    color = mix(vec3(0.30,0.75,0.92),palette(depth*2.2+t*0.02,6.0,0.82),0.72);
+                } else if (kind == 3) { // Abyssal Life: suspended bells and trailing tendrils
+                    float sway = sin(t*0.38+q.y*3.2)*0.12;
+                    vec2 bell = vec2(q.x-sway,q.y-0.34);
+                    float dome = exp(-abs(length(vec2(bell.x*1.3,bell.y*1.55))-0.30)*28.0);
+                    float tentacle = 0.0;
+                    for(int j=0;j<4;j++){
+                        float x0=(float(j)-1.5)*0.13;
+                        float curveX=x0+sin(q.y*5.0+t*0.42+float(j))*0.055;
+                        tentacle += exp(-abs(q.x-curveX)*95.0)*smoothstep(-0.85,0.15,q.y);
+                    }
+                    depth=dome*0.9+tentacle*0.34;
+                    color=mix(vec3(0.18,0.55,0.78),palette(depth*2.0+t*0.03,2.0,0.51),0.7);
+                } else if (kind == 4) { // Neural Forest: branching axons and synaptic nodes
+                    branch=organicBranchField(q, t*0.28,0.52,0.70,quality);
+                    float synapse=exp(-abs(sin(q.x*18.0+q.y*11.0+t*0.6))*42.0);
+                    depth=branch*0.8+synapse*(0.12+highs*0.25);
+                    color=mix(vec3(0.24,0.32,0.72),palette(depth*2.1+t*0.04,3.0,0.92),0.78);
+                } else { // Living Kelp Forest: tall ribbons with drifting leaf blades
+                    float sway=sin(q.y*2.8+t*0.22)*0.18;
+                    float stems=0.0;
+                    for(int k=0;k<5;k++){
+                        float x=(float(k)-2.0)*0.30+sway;
+                        float d=abs(q.x-x-sin(q.y*4.0+t*0.18+float(k))*0.055);
+                        stems+=exp(-d*52.0)*smoothstep(-0.95,-0.25,q.y);
+                        float leaf=sin(q.y*13.0+float(k)*2.4+t*0.24);
+                        stems+=exp(-abs(q.x-x-leaf*0.11)*38.0)*exp(-abs(fract(q.y*3.0+float(k)*0.19)-0.5)*8.0)*0.35;
+                    }
+                    depth=stems;
+                    color=mix(vec3(0.12,0.48,0.36),palette(depth*1.9+t*0.02,1.0,0.44),0.72);
+                }
+                float softHalo=exp(-max(0.0,0.18-depth)*8.0)*0.10;
+                float audioLift=0.22+bass*0.28+mids*0.20+highs*0.18+detail*0.12;
+                float dimensionalShade=0.72+0.28*smoothstep(0.04,0.72,depth)+softHalo;
+                return color*audioLift*dimensionalShade + vec3(0.025,0.045,0.075)*softHalo;
+            }
             void main(){
                 float t=uTime;
                 // One director owns all visual families. Scene type selects exactly
@@ -3166,6 +3275,11 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
                 }else if(sceneType==3){
                     selectedSceneColor=mathematicalAtlas(
                         plane*0.62,t,uWorldSeed,lrBass,mids,highs,sceneFamily,uAtlasScene.w
+                    );
+                }
+                else if(sceneType==4){
+                    selectedSceneColor=organicWorldColor(
+                        plane*0.78,t,sceneFamily,lrBass,mids,highs,airDetail,uThermalLevel
                     );
                 }
                 float trebleEnergy=clamp(band17*0.16+band18*0.20+band19*0.25+band20*0.29,0.0,0.20);
