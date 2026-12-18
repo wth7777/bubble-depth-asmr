@@ -161,35 +161,13 @@ fun LuminousRealmControlPanel(
         }
 
         Text(
-            "VISUAL COLLECTIONS",
+            "COLOR PALETTES / VISUAL COLLECTIONS",
             color = LrPearl,
             fontSize = 11.sp,
             fontWeight = FontWeight.SemiBold,
             letterSpacing = 1.sp
-        )
-        LuminousActionButton(
-            label = if (neonDimensionsEnabled) "NEON DIMENSIONS  ·  ON" else "NEON DIMENSIONS",
-            tint = Color(0xFF26E6F2),
-            selected = neonDimensionsEnabled,
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            onUiClick()
-            onNeonDimensionsChange(!neonDimensionsEnabled)
-        }
-        Text(
-            if (neonDimensionsEnabled) "CYAN / VIOLET / MAGENTA  ·  FOUR NEON WORLDS" else "FOUR DEDICATED NEON COMPOSITIONS",
-            color = if (neonDimensionsEnabled) Color(0xFF73F4F0) else LrMist.copy(alpha = 0.68f),
-            fontSize = 8.sp,
-            letterSpacing = 0.7.sp
         )
 
-        Text(
-            "COLOR PALETTE",
-            color = LrPearl,
-            fontSize = 11.sp,
-            fontWeight = FontWeight.SemiBold,
-            letterSpacing = 1.sp
-        )
         for (rowStart in palettes.indices step 2) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 for (index in rowStart until minOf(rowStart + 2, palettes.size)) {
@@ -204,7 +182,19 @@ fun LuminousRealmControlPanel(
                         onColorSchemeChange(paletteIndex)
                     }
                 }
-                if (rowStart + 1 >= palettes.size) Spacer(Modifier.weight(1f))
+                if (rowStart + 1 >= palettes.size) {
+                    // Neon is a visual collection selector and uses the same peer-button
+                    // component, dimensions, radius, typography and selected treatment.
+                    LuminousPaletteButton(
+                        label = "Neon Dimensions",
+                        tint = Color(0xFFA78BFA),
+                        selected = neonDimensionsEnabled,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        onUiClick()
+                        onNeonDimensionsChange(!neonDimensionsEnabled)
+                    }
+                }
             }
         }
 
