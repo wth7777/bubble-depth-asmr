@@ -311,7 +311,7 @@ private fun LuminousButtonSurface(
                 ),
                 RoundedCornerShape(radius)
             )
-            .luminousTopCenterIllumination(tint, enabled = selected)
+            .luminousTopCenterIllumination(tint, enabled = selected || pressed)
             .clickable(interactionSource = interaction, indication = null, onClick = onClick)
             .padding(horizontal = 5.dp, vertical = 6.dp),
         horizontalAlignment = Alignment.CenterHorizontally,

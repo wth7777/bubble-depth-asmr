@@ -514,7 +514,7 @@ private fun StillwaterApp(audio: AsmrAudioEngine, prefs: android.content.SharedP
                     factory = { context -> MetalSingingBowlView(context) }
                 )
                 Box(Modifier.fillMaxWidth().padding(16.dp), contentAlignment = Alignment.TopStart) {
-                    GlassButton("‹  MENU") { playing = false }
+                    GlassButton("‹  MENU") { audio.playUiClick(); playing = false }
                 }
             } else if (playing && selectedDrift == "fractal") {
                 AndroidView(
@@ -543,6 +543,7 @@ private fun StillwaterApp(audio: AsmrAudioEngine, prefs: android.content.SharedP
                 Box(Modifier.fillMaxWidth().padding(16.dp), contentAlignment = Alignment.TopStart) {
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         GlassButton("‹  MENU") {
+                            audio.playUiClick()
                             playing = false
                         }
                     }
@@ -576,8 +577,8 @@ private fun StillwaterApp(audio: AsmrAudioEngine, prefs: android.content.SharedP
                 Box(Modifier.fillMaxWidth().padding(16.dp), contentAlignment = Alignment.TopStart) {
                     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            GlassButton("‹  MENU") { playing = false; sandView?.setSandSoundEnabled(false); sandView = null }
-                            GlassButton("SMOOTH SAND") { sandView?.resetSurface() }
+                            GlassButton("‹  MENU") { audio.playUiClick(); playing = false; sandView?.setSandSoundEnabled(false); sandView = null }
+                            GlassButton("SMOOTH SAND") { audio.playUiClick(); sandView?.resetSurface() }
 
                         }
                     }
@@ -591,7 +592,7 @@ private fun StillwaterApp(audio: AsmrAudioEngine, prefs: android.content.SharedP
                     update = { it.setAudioEngine(audio); it.setColorMode(bubbleColorMode); it.setBubbleSize(bubbleSize); it.setWaterUndercurrent(waterUndercurrent) }
                 )
                 Box(Modifier.fillMaxWidth().padding(16.dp), contentAlignment = Alignment.TopStart) {
-                    GlassButton("‹  MENU") { playing = false }
+                    GlassButton("‹  MENU") { audio.playUiClick(); playing = false }
                 }
             } else {
                 MenuBackdrop()
@@ -658,6 +659,8 @@ private fun StillwaterApp(audio: AsmrAudioEngine, prefs: android.content.SharedP
                     ) {
                         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     if (expandedDrift == "bubble") {
+                        val waterInteraction = remember { MutableInteractionSource() }
+                        val waterPress = rememberPressFeedback(waterInteraction)
                         GlassPanel {
                             Text("BUBBLE SIZE", color = Gold, fontSize = 11.sp, letterSpacing = 2.sp, fontWeight = FontWeight.SemiBold)
                             Text("Choose the feel of your bubble garden", color = Mist.copy(alpha = .82f), fontSize = 11.sp)
@@ -682,11 +685,12 @@ private fun StillwaterApp(audio: AsmrAudioEngine, prefs: android.content.SharedP
                         GlassPanel {
                             Row(
                                 Modifier.fillMaxWidth().heightIn(min = 42.dp)
+                                    .graphicsLayer { scaleX = waterPress.scale; scaleY = waterPress.scale }
                                     .clip(RoundedCornerShape(13.dp))
                                     .background(if (waterUndercurrent) Teal.copy(alpha = .13f) else Color(0x16000000))
                                     .border(1.dp, if (waterUndercurrent) Teal.copy(alpha = .62f) else Color(0x22FFFFFF), RoundedCornerShape(13.dp))
-                                    .topCenterIllumination(Teal)
-                                    .clickable {
+                                    .topCenterIllumination(Teal, enabled = waterUndercurrent || waterPress.pressed)
+                                    .clickable(interactionSource = waterInteraction, indication = null) {
                                         audio.playUiClick()
                                         waterUndercurrent = !waterUndercurrent
                                         prefs.edit().putBoolean("water_undercurrent", waterUndercurrent).apply()
@@ -763,75 +767,37 @@ private fun StillwaterApp(audio: AsmrAudioEngine, prefs: android.content.SharedP
                                     color = Mist.copy(alpha = .82f),
                                     fontSize = 11.sp
                                 )
-                                Row(
-                                    Modifier.fillMaxWidth()
-                                        .clip(RoundedCornerShape(14.dp))
-                                        .background(if (!shorelineEnabled) Teal.copy(alpha = .13f) else Color(0x16000000))
-                                        .border(
-                                            1.dp,
-                                            if (!shorelineEnabled) Teal.copy(alpha = .55f) else Color(0x22FFFFFF),
-                                            RoundedCornerShape(14.dp)
-                                        )
-                                        .clickable {
-                                            audio.playUiClick()
-                                            shorelineEnabled = false
-                                            bioluminescentNightEnabled = false
-                                            prefs.edit()
-                                                .putBoolean("sand_shoreline_enabled", false)
-                                                .putBoolean("sand_bioluminescent_night", false)
-                                                .apply()
-                                            sandView?.setShorelineEnabled(false)
-                                            sandView?.setBioluminescentNightEnabled(false)
-                                        }
-                                        .padding(12.dp),
-                                    verticalAlignment = Alignment.CenterVertically
+                                PolishedSelectionRow(
+                                    title = "Dry Sand",
+                                    subtitle = "The original untouched beach experience",
+                                    selected = !shorelineEnabled,
+                                    tint = Teal
                                 ) {
-                                    Column(Modifier.weight(1f)) {
-                                        Text("Dry Sand", color = Pearl, fontSize = 14.sp, fontWeight = FontWeight.Medium)
-                                        Text(
-                                            "The original untouched beach experience",
-                                            color = Mist.copy(alpha = .78f),
-                                            fontSize = 11.sp
-                                        )
-                                    }
-                                    if (!shorelineEnabled) {
-                                        Text("SELECTED", color = Teal, fontSize = 9.sp, letterSpacing = 1.sp)
-                                    }
+                                    audio.playUiClick()
+                                    shorelineEnabled = false
+                                    bioluminescentNightEnabled = false
+                                    prefs.edit()
+                                        .putBoolean("sand_shoreline_enabled", false)
+                                        .putBoolean("sand_bioluminescent_night", false)
+                                        .apply()
+                                    sandView?.setShorelineEnabled(false)
+                                    sandView?.setBioluminescentNightEnabled(false)
                                 }
-                                Row(
-                                    Modifier.fillMaxWidth()
-                                        .clip(RoundedCornerShape(14.dp))
-                                        .background(if (shorelineEnabled) Teal.copy(alpha = .13f) else Color(0x16000000))
-                                        .border(
-                                            1.dp,
-                                            if (shorelineEnabled) Teal.copy(alpha = .55f) else Color(0x22FFFFFF),
-                                            RoundedCornerShape(14.dp)
-                                        )
-                                        .clickable {
-                                            audio.playUiClick()
-                                            shorelineEnabled = true
-                                            bioluminescentNightEnabled = false
-                                            prefs.edit()
-                                                .putBoolean("sand_shoreline_enabled", true)
-                                                .putBoolean("sand_bioluminescent_night", false)
-                                                .apply()
-                                            sandView?.setShorelineEnabled(true)
-                                            sandView?.setBioluminescentNightEnabled(false)
-                                        }
-                                        .padding(12.dp),
-                                    verticalAlignment = Alignment.CenterVertically
+                                PolishedSelectionRow(
+                                    title = "Gentle Shoreline",
+                                    subtitle = "Irregular waves, wet sand and soft foam",
+                                    selected = shorelineEnabled,
+                                    tint = Teal
                                 ) {
-                                    Column(Modifier.weight(1f)) {
-                                        Text("Gentle Shoreline", color = Pearl, fontSize = 14.sp, fontWeight = FontWeight.Medium)
-                                        Text(
-                                            "Irregular waves, wet sand and soft foam",
-                                            color = Mist.copy(alpha = .78f),
-                                            fontSize = 11.sp
-                                        )
-                                    }
-                                    if (shorelineEnabled) {
-                                        Text("SELECTED", color = Teal, fontSize = 9.sp, letterSpacing = 1.sp)
-                                    }
+                                    audio.playUiClick()
+                                    shorelineEnabled = true
+                                    bioluminescentNightEnabled = false
+                                    prefs.edit()
+                                        .putBoolean("sand_shoreline_enabled", true)
+                                        .putBoolean("sand_bioluminescent_night", false)
+                                        .apply()
+                                    sandView?.setShorelineEnabled(true)
+                                    sandView?.setBioluminescentNightEnabled(false)
                                 }
 
                             }
@@ -1067,19 +1033,37 @@ private fun StillwaterApp(audio: AsmrAudioEngine, prefs: android.content.SharedP
                                     Text(formatSleepRemaining(sleepTimerRemaining!!), color = Color.White, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Light)
                                 }
                                 if (sleepTimerFinished) {
-                                    Button(
-                                        onClick = { audio.playUiClick(); sleepService?.stopTimer() },
-                                        modifier = Modifier.fillMaxWidth().topCenterIllumination(sleepGold)
-                                    ) { Text("Restore Sound Settings Audio") }
+                                    PolishedActionButton(
+                                        label = "Restore Sound Settings Audio",
+                                        modifier = Modifier.fillMaxWidth(),
+                                        tint = sleepGold
+                                    ) {
+                                        audio.playUiClick()
+                                        sleepService?.stopTimer()
+                                    }
                                 } else {
                                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                         if (sleepTimerPaused) {
-                                            Button(onClick = { audio.playUiClick(); sleepService?.resumeTimer() }, modifier = Modifier.weight(1f).topCenterIllumination(sleepGold)) { Text("Resume") }
+                                            PolishedActionButton("Resume", Modifier.weight(1f), sleepGold) {
+                                                audio.playUiClick(); sleepService?.resumeTimer()
+                                            }
                                         } else {
-                                            Button(onClick = { audio.playUiClick(); sleepService?.pauseTimer() }, modifier = Modifier.weight(1f).topCenterIllumination(sleepGold)) { Text("Pause") }
+                                            PolishedActionButton("Pause", Modifier.weight(1f), sleepGold) {
+                                                audio.playUiClick(); sleepService?.pauseTimer()
+                                            }
                                         }
-                                        Button(onClick = { audio.playUiClick(); sleepService?.addFifteenMinutes() }, modifier = Modifier.weight(1f).topCenterIllumination(sleepGold)) { Text("+15 min") }
-                                        Button(onClick = { audio.playUiClick(); sleepService?.stopTimer() }, modifier = Modifier.weight(1f).topCenterIllumination(sleepGold), colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF593D43), contentColor = Color.White)) { Text("Stop") }
+                                        PolishedActionButton("+15 min", Modifier.weight(1f), sleepGold) {
+                                            audio.playUiClick(); sleepService?.addFifteenMinutes()
+                                        }
+                                        PolishedActionButton(
+                                            label = "Stop",
+                                            modifier = Modifier.weight(1f),
+                                            tint = sleepGold,
+                                            containerColor = Color(0xFF593D43),
+                                            contentColor = Color.White
+                                        ) {
+                                            audio.playUiClick(); sleepService?.stopTimer()
+                                        }
                                     }
                                 }
                             } else {
@@ -1089,15 +1073,15 @@ private fun StillwaterApp(audio: AsmrAudioEngine, prefs: android.content.SharedP
                                     presets.chunked(3).forEach { line ->
                                         Row(horizontalArrangement = Arrangement.spacedBy(7.dp), verticalAlignment = Alignment.CenterVertically) {
                                             line.forEach { minutes ->
-                                                FilterChip(
+                                                PolishedFilterChip(
+                                                    label = "$minutes min",
                                                     selected = timerDuration == minutes,
-                                                    onClick = {
-                                                        audio.playUiClick()
-                                                        timerDuration = minutes
-                                                        prefs.edit().putInt("sleep_timer_duration_choice", minutes).apply()
-                                                    },
-                                                    label = { Text("$minutes min") }
-                                                )
+                                                    tint = sleepGold
+                                                ) {
+                                                    audio.playUiClick()
+                                                    timerDuration = minutes
+                                                    prefs.edit().putInt("sleep_timer_duration_choice", minutes).apply()
+                                                }
                                             }
                                         }
                                     }
@@ -1105,27 +1089,28 @@ private fun StillwaterApp(audio: AsmrAudioEngine, prefs: android.content.SharedP
                                 Text("FADE", color = sleepGold, style = MaterialTheme.typography.labelMedium)
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     listOf(30, 60, 300).forEach { seconds ->
-                                        FilterChip(
+                                        PolishedFilterChip(
+                                            label = when (seconds) { 30 -> "30 sec"; 60 -> "1 min"; else -> "5 min" },
                                             selected = timerFade == seconds,
-                                            onClick = {
-                                                audio.playUiClick()
-                                                timerFade = seconds
-                                                prefs.edit().putInt("sleep_timer_fade_choice", seconds).apply()
-                                            },
-                                            modifier = Modifier.topCenterIllumination(sleepGold),
-                                            label = { Text(when (seconds) { 30 -> "30 sec"; 60 -> "1 min"; else -> "5 min" }) }
-                                        )
+                                            tint = sleepGold
+                                        ) {
+                                            audio.playUiClick()
+                                            timerFade = seconds
+                                            prefs.edit().putInt("sleep_timer_fade_choice", seconds).apply()
+                                        }
                                     }
                                 }
-                                Button(
-                                    onClick = {
-                                        audio.playUiClick()
-                                        sleepService?.startTimer(timerDuration.toLong(), timerFade.toLong())
-                                    },
-                                    modifier = Modifier.fillMaxWidth().topCenterIllumination(sleepGold),
+                                PolishedActionButton(
+                                    label = "Start Sleep Timer",
+                                    modifier = Modifier.fillMaxWidth(),
+                                    tint = sleepGold,
                                     enabled = sleepService != null,
-                                    colors = ButtonDefaults.buttonColors(containerColor = sleepGold, contentColor = Color(0xFF091522))
-                                ) { Text("Start Sleep Timer") }
+                                    containerColor = sleepGold,
+                                    contentColor = Color(0xFF091522)
+                                ) {
+                                    audio.playUiClick()
+                                    sleepService?.startTimer(timerDuration.toLong(), timerFade.toLong())
+                                }
                             }
                         }
                     }
@@ -1183,7 +1168,8 @@ private fun StillwaterApp(audio: AsmrAudioEngine, prefs: android.content.SharedP
                                     audio.setBinauralVolume(vol)
                                 },
                                 onChannelTest = { channel -> audio.setBinauralChannelTest(channel) },
-                                onTestClick = { audio.playUiClick() }
+                                onTestClick = { audio.playUiClick() },
+                                onSliderPreview = { level, touching -> audio.previewSlider(level, touching) }
                             )
                         }
                     }
@@ -1195,14 +1181,16 @@ private fun StillwaterApp(audio: AsmrAudioEngine, prefs: android.content.SharedP
                                 Text("YOUR SPACE", color = Gold, fontSize = 11.sp, letterSpacing = 2.sp)
                                 Text("More ways to unwind will arrive here.", color = Mist, fontSize = 12.sp)
                             }
-                            Text("SETTINGS", color = Pearl, fontSize = 11.sp, modifier = Modifier.clip(RoundedCornerShape(18.dp))
-                                .topCenterIllumination(Teal).clickable { showSettings = !showSettings }.padding(10.dp))
+                            SettingsToggleButton(selected = showSettings) {
+                                audio.playUiClick()
+                                showSettings = !showSettings
+                            }
                         }
                         AnimatedVisibility(showSettings, enter = fadeIn(), exit = fadeOut()) {
                             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                 Text("Stillwater remembers your sound selection and volume levels on this device.", color = Mist, fontSize = 12.sp)
                                 Text("Binaural Drift is a stereo headphone effect; use headphones to hear the left/right difference.", color = Mist.copy(alpha = .78f), fontSize = 11.sp)
-                                GlassButton("TEST VIBRATION MOTOR") { hapticTestStatus = StillwaterHapticTest.run(context) }
+                                GlassButton("TEST VIBRATION MOTOR") { audio.playUiClick(); hapticTestStatus = StillwaterHapticTest.run(context) }
                                 Text(hapticTestStatus, color = Mist, fontSize = 11.sp)
                                 Text("If the test is silent: Android Settings → Sound & vibration → Vibration & haptics. Check touch feedback and vibration intensity.", color = Mist.copy(alpha = .82f), fontSize = 11.sp)
                             }
@@ -1243,13 +1231,123 @@ private fun MenuBackdrop() {
 
 @Composable
 private fun PlayOrb(onClick: () -> Unit) {
-    Box(Modifier.size(142.dp).topCenterIllumination(Teal).clip(CircleShape).background(
+    val interaction = remember { MutableInteractionSource() }
+    val press = rememberPressFeedback(interaction, 0.975f)
+    Box(Modifier.size(142.dp).graphicsLayer { scaleX = press.scale; scaleY = press.scale }
+        .topCenterIllumination(Teal).clip(CircleShape).background(
         Brush.radialGradient(listOf(Color(0x667FC9C5), Color(0x337A9BB7), Color(0x147C7CB5), Color.Transparent))
-    ).border(1.dp, Color(0x667DD0CC), CircleShape).clickable(onClick = onClick), contentAlignment = Alignment.Center) {
+    ).border(1.dp, Color(0x667DD0CC), CircleShape)
+        .clickable(interactionSource = interaction, indication = null, onClick = onClick), contentAlignment = Alignment.Center) {
         Box(Modifier.size(104.dp).clip(CircleShape).background(Brush.radialGradient(listOf(Color(0x55FFFFFF), Color(0x2287BFC0), Color(0x117C8FAE)))).border(1.dp, Color(0x66FFFFFF), CircleShape), contentAlignment = Alignment.Center) {
             Text("DRIFT", color = Pearl, fontSize = 14.sp, letterSpacing = 3.sp, fontWeight = FontWeight.Light)
         }
     }
+}
+
+private data class PressFeedback(val pressed: Boolean, val scale: Float)
+
+@Composable
+private fun rememberPressFeedback(
+    interaction: MutableInteractionSource,
+    pressedScale: Float = 0.97f
+): PressFeedback {
+    val pressed by interaction.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (pressed) pressedScale else 1f,
+        label = "stillwaterControlPress"
+    )
+    return PressFeedback(pressed, scale)
+}
+
+@Composable
+private fun PolishedFilterChip(
+    label: String,
+    selected: Boolean,
+    tint: Color,
+    onClick: () -> Unit
+) {
+    val interaction = remember { MutableInteractionSource() }
+    val press = rememberPressFeedback(interaction, 0.965f)
+    FilterChip(
+        selected = selected,
+        onClick = onClick,
+        interactionSource = interaction,
+        modifier = Modifier.graphicsLayer { scaleX = press.scale; scaleY = press.scale }
+            .topCenterIllumination(tint, enabled = selected || press.pressed),
+        label = { Text(label) }
+    )
+}
+
+@Composable
+private fun PolishedActionButton(
+    label: String,
+    modifier: Modifier = Modifier,
+    tint: Color,
+    enabled: Boolean = true,
+    containerColor: Color = tint,
+    contentColor: Color = Night,
+    onClick: () -> Unit
+) {
+    val interaction = remember { MutableInteractionSource() }
+    val press = rememberPressFeedback(interaction, 0.97f)
+    Button(
+        onClick = onClick,
+        enabled = enabled,
+        interactionSource = interaction,
+        modifier = modifier.graphicsLayer { scaleX = press.scale; scaleY = press.scale }
+            .topCenterIllumination(tint, enabled = enabled || press.pressed),
+        colors = ButtonDefaults.buttonColors(
+            containerColor = containerColor,
+            contentColor = contentColor
+        )
+    ) { Text(label) }
+}
+
+@Composable
+private fun PolishedSelectionRow(
+    title: String,
+    subtitle: String,
+    selected: Boolean,
+    tint: Color,
+    onClick: () -> Unit
+) {
+    val interaction = remember { MutableInteractionSource() }
+    val press = rememberPressFeedback(interaction, 0.985f)
+    Row(
+        Modifier.fillMaxWidth()
+            .graphicsLayer { scaleX = press.scale; scaleY = press.scale }
+            .clip(RoundedCornerShape(14.dp))
+            .background(if (selected) tint.copy(alpha = 0.15f) else Color(0x16000000))
+            .border(1.dp, if (selected) tint.copy(alpha = 0.68f) else Color(0x22FFFFFF), RoundedCornerShape(14.dp))
+            .topCenterIllumination(tint, enabled = selected || press.pressed)
+            .clickable(interactionSource = interaction, indication = null, onClick = onClick)
+            .padding(12.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(title, color = Pearl, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+            Text(subtitle, color = Mist.copy(alpha = 0.78f), fontSize = 11.sp)
+        }
+        if (selected) Text("SELECTED", color = tint, fontSize = 9.sp, letterSpacing = 1.sp)
+    }
+}
+
+@Composable
+private fun SettingsToggleButton(selected: Boolean, onClick: () -> Unit) {
+    val interaction = remember { MutableInteractionSource() }
+    val press = rememberPressFeedback(interaction, 0.965f)
+    Text(
+        "SETTINGS",
+        color = if (selected) Teal else Pearl,
+        fontSize = 11.sp,
+        modifier = Modifier.graphicsLayer { scaleX = press.scale; scaleY = press.scale }
+            .clip(RoundedCornerShape(18.dp))
+            .background(if (selected) Teal.copy(alpha = 0.14f) else Color(0x22102638))
+            .border(1.dp, if (selected) Teal.copy(alpha = 0.65f) else Color(0x337FC4C2), RoundedCornerShape(18.dp))
+            .topCenterIllumination(Teal, enabled = selected || press.pressed)
+            .clickable(interactionSource = interaction, indication = null, onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 10.dp)
+    )
 }
 
 @Composable
@@ -1269,13 +1367,16 @@ private fun SoundCategoryButton(
     onClick: () -> Unit
 ) {
     val accent = if (selected) Gold else Teal
+    val interaction = remember { MutableInteractionSource() }
+    val press = rememberPressFeedback(interaction, 0.975f)
     Column(
         modifier = modifier
+            .graphicsLayer { scaleX = press.scale; scaleY = press.scale }
             .clip(RoundedCornerShape(14.dp))
             .background(if (selected) Color(0x332C5260) else Color(0x22172B3B))
             .border(1.dp, accent.copy(alpha = if (selected) .82f else .42f), RoundedCornerShape(14.dp))
-            .topCenterIllumination(accent)
-            .clickable(onClick = onClick)
+            .topCenterIllumination(accent, enabled = selected || press.pressed)
+            .clickable(interactionSource = interaction, indication = null, onClick = onClick)
             .padding(horizontal = 11.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp)
     ) {
@@ -1287,9 +1388,15 @@ private fun SoundCategoryButton(
 
 @Composable
 private fun GlassButton(label: String, onClick: () -> Unit) {
+    val interaction = remember { MutableInteractionSource() }
+    val press = rememberPressFeedback(interaction, 0.965f)
     Text(label, color = Pearl, fontSize = 12.sp, letterSpacing = 1.sp,
-        modifier = Modifier.clip(RoundedCornerShape(20.dp)).background(Color(0xAA102638))
-            .border(1.dp, Color(0x667FC4C2), RoundedCornerShape(20.dp)).topCenterIllumination(Teal).clickable(onClick=onClick).padding(horizontal=16.dp, vertical=11.dp))
+        modifier = Modifier.graphicsLayer { scaleX = press.scale; scaleY = press.scale }
+            .clip(RoundedCornerShape(20.dp)).background(Color(0xAA102638))
+            .border(1.dp, Color(0x667FC4C2), RoundedCornerShape(20.dp))
+            .topCenterIllumination(Teal, enabled = true)
+            .clickable(interactionSource = interaction, indication = null, onClick = onClick)
+            .padding(horizontal=16.dp, vertical=11.dp))
 }
 
 @Composable
@@ -1302,7 +1409,7 @@ private fun DriftModeChoice(label: String, selected: Boolean, tint: Color, modif
             .clip(RoundedCornerShape(18.dp))
             .background(if (selected) tint.copy(alpha = .22f) else Color(0xAA102638))
             .border(1.5.dp, if (selected) tint.copy(alpha = .95f) else Color(0x557FC4C2), RoundedCornerShape(18.dp))
-            .topCenterIllumination(tint, enabled = selected)
+            .topCenterIllumination(tint, enabled = selected || pressed)
             .clickable(interactionSource = interaction, indication = null, onClick = onClick)
             .height(58.dp).padding(horizontal = 8.dp, vertical = 7.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -1327,7 +1434,7 @@ private fun SoundPad(title: String, subtitle: String, selected: Boolean, tint: C
     Column(modifier.graphicsLayer { scaleX = scale; scaleY = scale }
         .clip(RoundedCornerShape(14.dp)).background(surface)
         .border(1.dp, if (selected) tint.copy(alpha = .72f) else Color(0x2AFFFFFF), RoundedCornerShape(14.dp))
-        .topCenterIllumination(tint, enabled = selected)
+        .topCenterIllumination(tint, enabled = selected || pressed)
         .clickable(interactionSource = interaction, indication = null, onClick = onClick)
         .padding(horizontal = 5.dp, vertical = 7.dp),
         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
@@ -1343,11 +1450,13 @@ private fun SoundPad(title: String, subtitle: String, selected: Boolean, tint: C
 @Composable
 private fun BubbleSizeChoice(title: String, subtitle: String, selected: Boolean, petite: Boolean, modifier: Modifier = Modifier, jumbo: Boolean = false, onClick: () -> Unit) {
     val tint = when { petite -> Teal; jumbo -> Lavender; else -> Gold }
-    Column(modifier.clip(RoundedCornerShape(18.dp))
+    val interaction = remember { MutableInteractionSource() }
+    val press = rememberPressFeedback(interaction, 0.97f)
+    Column(modifier.graphicsLayer { scaleX = press.scale; scaleY = press.scale }.clip(RoundedCornerShape(18.dp))
         .background(if (selected) tint.copy(alpha = .16f) else Color(0x18000000))
         .border(1.dp, if (selected) tint.copy(alpha = .72f) else Color(0x22FFFFFF), RoundedCornerShape(18.dp))
-        .topCenterIllumination(tint)
-        .clickable(onClick = onClick).padding(vertical = 13.dp, horizontal = 8.dp),
+        .topCenterIllumination(tint, enabled = selected || press.pressed)
+        .clickable(interactionSource = interaction, indication = null, onClick = onClick).padding(vertical = 13.dp, horizontal = 8.dp),
         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Box(Modifier.height(38.dp).fillMaxWidth(), contentAlignment = Alignment.Center) {
             Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -1367,11 +1476,13 @@ private fun BubbleSizeChoice(title: String, subtitle: String, selected: Boolean,
 
 @Composable
 private fun ColorModeChoice(title: String, subtitle: String, selected: Boolean, tint: Color, onClick: () -> Unit) {
-    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp))
+    val interaction = remember { MutableInteractionSource() }
+    val press = rememberPressFeedback(interaction, 0.985f)
+    Row(Modifier.fillMaxWidth().graphicsLayer { scaleX = press.scale; scaleY = press.scale }.clip(RoundedCornerShape(16.dp))
         .background(if (selected) tint.copy(alpha = .15f) else Color(0x18000000))
         .border(1.dp, if (selected) tint.copy(alpha = .65f) else Color(0x22FFFFFF), RoundedCornerShape(16.dp))
-        .topCenterIllumination(tint)
-        .clickable { onClick() }.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+        .topCenterIllumination(tint, enabled = selected || press.pressed)
+        .clickable(interactionSource = interaction, indication = null) { onClick() }.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.size(9.dp).clip(CircleShape).background(tint))
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
@@ -1401,9 +1512,17 @@ private fun VolumeControl(
             Spacer(Modifier.weight(1f))
             Text("${(value*100).toInt()}%", color=Mist, fontSize=11.sp, maxLines=1)
         }
-        Slider(value=value.coerceIn(0f,1f), onValueChange=onChange, interactionSource=interaction, colors=SliderDefaults.colors(
-            thumbColor=Pearl, activeTrackColor=Teal, inactiveTrackColor=Color(0x447C9BA7)
-        ))
+        Slider(
+            value = value.coerceIn(0f, 1f),
+            onValueChange = onChange,
+            interactionSource = interaction,
+            modifier = Modifier.topCenterIllumination(Teal, enabled = dragging),
+            colors = SliderDefaults.colors(
+                thumbColor = if (dragging) Gold else Pearl,
+                activeTrackColor = if (dragging) Gold else Teal,
+                inactiveTrackColor = Color(0x447C9BA7)
+            )
+        )
     }
 }
 

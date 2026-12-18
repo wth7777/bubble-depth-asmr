@@ -1,6 +1,13 @@
 package com.cart3r.bubbleasmr.ui
 
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsDraggedAsState
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
@@ -78,6 +85,7 @@ fun BinauralBeatPanel(
     onVolumeChange: (Float) -> Unit,
     onChannelTest: (Int) -> Unit,
     onTestClick: () -> Unit,
+    onSliderPreview: (Float, Boolean) -> Unit = { _, _ -> },
     modifier: Modifier = Modifier
 ) {
     val selectedPreset = BinauralBeatPresets.all.firstOrNull { it.id == selectedPresetId }
@@ -130,13 +138,13 @@ fun BinauralBeatPanel(
                 BinauralBeatPresets.Band.ALPHA,
                 BinauralBeatPresets.Band.BETA
             ).forEach { band ->
-                FilterChip(
-                    modifier = Modifier.binauralLamp(BinauralGold, !customMode && selectedPreset.band == band),
+                BinauralChoiceChip(
+                    label = band.displayName,
                     selected = !customMode && selectedPreset.band == band,
+                    fontSize = 11,
                     onClick = {
                         BinauralBeatPresets.all.firstOrNull { it.band == band }?.let(onPresetSelected)
-                    },
-                    label = { Text(band.displayName, fontSize = 11.sp) }
+                    }
                 )
             }
         }
@@ -146,19 +154,11 @@ fun BinauralBeatPanel(
         visiblePresets.chunked(3).forEach { line ->
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
                 line.forEach { preset ->
-                    FilterChip(
-                        modifier = Modifier.weight(1f).binauralLamp(BinauralGold, selectedPresetId == preset.id),
+                    BinauralChoiceChip(
+                        label = preset.name.removePrefix(preset.band.displayName).trim().ifBlank { "${preset.beatHz} Hz" },
                         selected = selectedPresetId == preset.id,
-                        onClick = {
-                            onPresetSelected(preset)
-                        },
-                        label = {
-                            Text(
-                                preset.name.removePrefix(preset.band.displayName).trim().ifBlank { "${preset.beatHz} Hz" },
-                                fontSize = 10.sp,
-                                maxLines = 1
-                            )
-                        }
+                        modifier = Modifier.weight(1f),
+                        onClick = { onPresetSelected(preset) }
                     )
                 }
                 repeat(3 - line.size) { Spacer(Modifier.weight(1f)) }
@@ -176,17 +176,44 @@ fun BinauralBeatPanel(
         }
         if (customMode) {
             Text("Carrier frequency · ${formatHz(effectiveCarrier.toDouble())}", color = BinauralMist, style = MaterialTheme.typography.bodySmall)
-            Slider(value = carrierHz.coerceIn(100f, 600f), onValueChange = onCarrierChange, valueRange = 100f..600f, steps = 499)
+            BinauralPreviewSlider(
+                value = carrierHz.coerceIn(100f, 600f),
+                valueRange = 100f..600f,
+                steps = 499,
+                previewLevel = { ((it - 100f) / 500f).coerceIn(0f, 1f) },
+                onValueChange = onCarrierChange,
+                onPreview = onSliderPreview
+            )
             Text("Lower carrier presets near 220 Hz are available in the Theta preset list.", color = BinauralMuted, style = MaterialTheme.typography.labelSmall)
             Text("Beat frequency · ${formatHz(effectiveBeat.toDouble())}", color = BinauralMist, style = MaterialTheme.typography.bodySmall)
-            Slider(value = beatHz.coerceIn(0.5f, 30f), onValueChange = onBeatChange, valueRange = 0.5f..30f, steps = 294)
+            BinauralPreviewSlider(
+                value = beatHz.coerceIn(0.5f, 30f),
+                valueRange = 0.5f..30f,
+                steps = 294,
+                previewLevel = { ((it - 0.5f) / 29.5f).coerceIn(0f, 1f) },
+                onValueChange = onBeatChange,
+                onPreview = onSliderPreview
+            )
             Text("Keep the beat below 30 Hz for this initial implementation. Both ear frequencies remain above zero.", color = BinauralMuted, style = MaterialTheme.typography.labelSmall)
         }
 
         Text("BINAURAL VOLUME · ${(volume.coerceIn(0f, 0.15f) / 0.15f * 100).toInt()}%", color = BinauralGold, fontSize = 10.sp, letterSpacing = 1.2.sp, fontWeight = FontWeight.SemiBold)
-        Slider(value = volume.coerceIn(0f, 0.15f), onValueChange = onVolumeChange, valueRange = 0f..0.15f)
+        BinauralPreviewSlider(
+            value = volume.coerceIn(0f, 0.15f),
+            valueRange = 0f..0.15f,
+            previewLevel = { (it / 0.15f).coerceIn(0f, 1f) },
+            onValueChange = onVolumeChange,
+            onPreview = onSliderPreview
+        )
         Text("CHANNEL CHECK", color = BinauralGold, fontSize = 10.sp, letterSpacing = 1.2.sp, fontWeight = FontWeight.SemiBold)
+        val channelTestInteraction = remember { MutableInteractionSource() }
+        val channelTestPressed by channelTestInteraction.collectIsPressedAsState()
+        val channelTestScale by animateFloatAsState(
+            targetValue = if (channelTestPressed) 0.97f else 1f,
+            label = "binauralTestPress"
+        )
         Button(
+            interactionSource = channelTestInteraction,
             onClick = {
                 onTestClick()
                 if (!channelTestRunning) {
@@ -205,7 +232,9 @@ fun BinauralBeatPanel(
                 }
             },
             enabled = stereoAvailable && !channelTestRunning,
-            modifier = Modifier.fillMaxWidth().binauralLamp(BinauralGold, channelTestRunning)
+            modifier = Modifier.fillMaxWidth()
+                .graphicsLayer { scaleX = channelTestScale; scaleY = channelTestScale }
+                .binauralLamp(BinauralGold, channelTestRunning || channelTestPressed)
         ) {
             Text(if (channelTestRunning) "LEFT  →  RIGHT" else "TEST LEFT THEN RIGHT")
         }
@@ -214,6 +243,62 @@ fun BinauralBeatPanel(
         Text("Tone generator only — it does not start built-in music or request exclusive audio focus. Other-app music may continue when Android allows simultaneous playback.", color = BinauralMuted, style = MaterialTheme.typography.labelSmall)
         Text("Use stereo headphones. The displayed beat is the frequency difference between the two ears; it is not a guaranteed medical or sleep effect.", color = BinauralMuted, style = MaterialTheme.typography.labelSmall)
     }
+}
+
+@Composable
+private fun BinauralChoiceChip(
+    label: String,
+    selected: Boolean,
+    modifier: Modifier = Modifier,
+    fontSize: Int = 10,
+    onClick: () -> Unit
+) {
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (pressed) 0.965f else 1f,
+        label = "binauralChoicePress"
+    )
+    FilterChip(
+        selected = selected,
+        onClick = onClick,
+        interactionSource = interaction,
+        modifier = modifier.graphicsLayer { scaleX = scale; scaleY = scale }
+            .binauralLamp(BinauralGold, selected || pressed),
+        label = { Text(label, fontSize = fontSize.sp, maxLines = 1) }
+    )
+}
+
+@Composable
+private fun BinauralPreviewSlider(
+    value: Float,
+    valueRange: ClosedFloatingPointRange<Float>,
+    previewLevel: (Float) -> Float,
+    onValueChange: (Float) -> Unit,
+    onPreview: (Float, Boolean) -> Unit,
+    steps: Int = 0
+) {
+    val interaction = remember { MutableInteractionSource() }
+    val dragging by interaction.collectIsDraggedAsState()
+    LaunchedEffect(dragging, value) {
+        onPreview(if (dragging) previewLevel(value) else 0f, dragging)
+    }
+    DisposableEffect(Unit) {
+        onDispose { onPreview(0f, false) }
+    }
+    Slider(
+        value = value,
+        onValueChange = onValueChange,
+        valueRange = valueRange,
+        steps = steps,
+        interactionSource = interaction,
+        modifier = Modifier.binauralLamp(BinauralGold, dragging),
+        colors = androidx.compose.material3.SliderDefaults.colors(
+            thumbColor = if (dragging) BinauralGold else BinauralMist,
+            activeTrackColor = if (dragging) BinauralGold else BinauralMist,
+            inactiveTrackColor = Color(0x557C9BA7)
+        )
+    )
 }
 
 @Composable
