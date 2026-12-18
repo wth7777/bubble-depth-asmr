@@ -89,7 +89,7 @@ private class LuminousSceneDirector(seed: Float) {
     private fun familyCount(type: Int): Int = when (type) {
         0 -> 75 // Original fractal presets and mathematical fractal families
         1, 2 -> 16 // Kaleidoscope and neural collections
-        else -> 39 // 25 retained original Atlas designs + eight existing and six new line-art compositions
+        else -> 59 // 45 existing Atlas designs + fourteen curated mathematical-art compositions
     }
 
     private fun chooseDesign(): Pair<Int, Int> {
@@ -656,6 +656,26 @@ private class FractalRenderer(
                 36 -> "ORBITAL_BEAD_MANDALAS"
                 37 -> "NEURAL_LIGHT_WEBS"
                 38 -> "LUMINOUS_FILAMENT_TRAILS"
+                39 -> "CHLADNI_CYMATIC_PLATES"
+                40 -> "FOURIER_EPICYCLE_LOOM"
+                41 -> "TRUCHET_LABYRINTH_WEAVE"
+                42 -> "KOLAM_LOOP_GARDENS"
+                43 -> "CELTIC_LIGHT_KNOTWORK"
+                44 -> "KOCH_SNOWLACE"
+                45 -> "CLIFFORD_CONSTELLATIONS"
+                46 -> "AURORA_TIDES"
+                47 -> "VORONOI_NEBULA"
+                48 -> "DE_JONG_SILK"
+                49 -> "AIZAWA_NEBULA"
+                50 -> "CRYSTAL_COLONIES"
+                51 -> "ORGANIC_MORPHOGENESIS"
+                52 -> "LIVING_CHEMISTRY"
+                53 -> "NEWTONS_DREAM"
+                54 -> "QUASICRYSTAL_GARDENS"
+                55 -> "PHYSARUM_NETWORKS"
+                56 -> "BELOUSOV_ZHABOTINSKY_WAVES"
+                57 -> "HYPERBOLIC_REALMS"
+                58 -> "MOIRE_OCEANS"
                 0 -> "HYPERBOLIC_TESSELLATION"
                 1 -> "APERIODIC_TILING"
                 2 -> "MODULO_GARDEN"
@@ -1709,8 +1729,235 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
             }
 
 """
-        private const val FRAGMENT_PART_B1 = """            // LUMINOUS MATHEMATICAL ATLAS — 39 FAMILIES
-            // Thirty-nine bounded 2D mathematical-art generators. All loops have compile-time
+        private const val FRAGMENT_PART_B0 = """            // CURATED MATHEMATICAL ATLAS ADDITIONS — 14 distinct artworks.
+            // All are bounded analytic 2D fields. Iteration counts are compile-time fixed.
+            float expansionHash(vec2 p){
+                return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453123);
+            }
+            // 45 — Clifford Constellations: orbit-trap map with a compact fixed recurrence.
+            float cliffordConstellations(vec2 p,float phase,float variant){
+                float a=-1.35+0.42*sin(variant*6.28318),b=1.62+0.31*cos(variant*5.1);
+                float c=1.18+0.34*sin(variant*3.7+1.1),d=-1.71+0.28*cos(variant*4.3);
+                vec2 z=p*0.92+vec2(0.11*sin(phase*0.035),0.09*cos(phase*0.029));
+                float trap=2.0,orbit=0.0;
+                for(int i=0;i<8;i++){
+                    vec2 n=vec2(sin(a*z.y+phase*0.006)-cos(b*z.x),sin(c*z.x)-cos(d*z.y+phase*0.005));
+                    z=clamp(n*0.78,vec2(-1.7),vec2(1.7));
+                    float r=length(z-p*0.24);
+                    trap=min(trap,r);
+                    orbit+=exp(-abs(r-0.22)*32.0)*0.055;
+                }
+                float filaments=exp(-trap*13.0)*0.76;
+                float constellation=exp(-abs(sin(atan(z.y,z.x)*9.0+length(z)*13.0+phase*0.025))*27.0)*0.24;
+                return clamp(filaments+orbit+constellation,0.0,1.25);
+            }
+            // 46 — Aurora Tides: three broad curtains with nested luminous folds.
+            float auroraTides(vec2 p,float phase,float variant){
+                float field=0.0;
+                for(int i=0;i<3;i++){
+                    float fi=float(i);
+                    float x=p.x+0.16*sin(p.y*(2.1+fi*0.35)+phase*0.035+fi*1.8);
+                    float crest=0.27*sin(x*(2.0+fi*0.28)-phase*0.045+fi*1.3)
+                        +0.12*sin(x*5.1+phase*0.021-fi*0.9);
+                    float d=abs(p.y-(fi-1.0)*0.29-crest);
+                    float curtain=exp(-d*(12.0+fi*2.0));
+                    float folds=0.5+0.5*cos(x*8.0+sin(p.y*3.0+phase*0.03)*2.0);
+                    field+=curtain*(0.52+0.48*folds);
+                    field+=exp(-abs(d-0.035)*75.0)*0.16;
+                }
+                float horizon=exp(-abs(p.y+0.62-0.06*sin(p.x*2.0+phase*0.025))*18.0)*0.16;
+                return clamp(field*0.62+horizon,0.0,1.25);
+            }
+            // 47 — Voronoi Nebula: layered cellular boundaries and soft inter-cell haze.
+            float voronoiNebula(vec2 p,float phase,float variant){
+                vec2 q=p*(4.2+variant*1.8);
+                vec2 cell=floor(q),f=fract(q);
+                float nearest=4.0,second=4.0,glow=0.0;
+                for(int y=-1;y<=1;y++) for(int x=-1;x<=1;x++){
+                    vec2 g=vec2(float(x),float(y));
+                    vec2 id=cell+g;
+                    vec2 jitter=vec2(expansionHash(id),expansionHash(id+vec2(19.1,7.7)))-0.5;
+                    vec2 site=g+0.5+0.34*jitter+0.035*vec2(sin(phase*0.025+id.y),cos(phase*0.021+id.x));
+                    float d=length(f-site);
+                    if(d<nearest){second=nearest;nearest=d;} else if(d<second){second=d;}
+                    glow+=exp(-d*d*18.0)*0.012;
+                }
+                float edge=exp(-abs(second-nearest)*34.0);
+                float inner=exp(-nearest*nearest*10.0)*0.22;
+                float haze=exp(-abs(sin(nearest*15.0+phase*0.018))*8.0)*0.12;
+                return clamp(edge*0.82+inner+haze+glow,0.0,1.25);
+            }
+            // 48 — De Jong Silk: the classic four-parameter De Jong recurrence as orbit lace.
+            float deJongSilk(vec2 p,float phase,float variant){
+                float a=-2.0+0.65*sin(variant*6.28318),b=2.0+0.52*cos(variant*4.7);
+                float c=-1.2+0.42*cos(variant*5.3),d=1.7+0.38*sin(variant*3.9);
+                vec2 z=p*0.7+vec2(0.13*sin(phase*0.018),0.11*cos(phase*0.016));
+                float field=0.0,trap=2.0;
+                for(int i=0;i<9;i++){
+                    vec2 n=vec2(sin(a*z.y)-cos(b*z.x),sin(c*z.x)-cos(d*z.y));
+                    z=clamp(n*0.82,vec2(-1.5),vec2(1.5));
+                    float r=length(z-p*0.18);
+                    trap=min(trap,r);
+                    field+=exp(-abs(r-0.31)*48.0)*0.075;
+                }
+                float silk=exp(-trap*17.0)*0.52;
+                float weave=exp(-abs(sin(z.x*13.0+z.y*9.0+phase*0.02))*24.0)*0.22;
+                return clamp(field+silk+weave,0.0,1.2);
+            }
+            // 49 — Aizawa Nebula: a 2D projected, Aizawa-inspired nonlinear orbit-trap field.
+            // This is deliberately a planar projection, not a 3D attractor renderer.
+            float aizawaNebula(vec2 p,float phase,float variant){
+                vec2 z=p*0.62+vec2(0.08*sin(phase*0.02),0.07*cos(phase*0.017));
+                float trap=2.0,lace=0.0;
+                float alpha=0.88+0.12*variant,beta=0.72+0.18*cos(variant*6.28318);
+                for(int i=0;i<8;i++){
+                    float x=z.x,y=z.y;
+                    vec2 n=vec2((x*x-y*y)*alpha-0.42*y+0.16*sin(phase*0.012),
+                        0.72*x*y+beta*y-0.28*x+0.12*cos(phase*0.011));
+                    z=clamp(n*0.88,vec2(-1.65),vec2(1.65));
+                    float r=length(z-p*0.12);
+                    trap=min(trap,r);
+                    lace+=exp(-abs(r-0.24)*36.0)*0.06;
+                }
+                float halo=exp(-abs(length(z)-0.58)*18.0)*0.18;
+                return clamp(exp(-trap*14.0)*0.66+lace+halo,0.0,1.2);
+            }
+            // 50 — Crystal Colonies: branching sixfold dendrites with faceted growth rings.
+            float crystalColonies(vec2 p,float phase,float variant){
+                float a=atan(p.y,p.x),r=length(p);
+                float sector=abs(mod(a+0.5235988,1.04719755)-0.5235988);
+                float branchPhase=sector*(8.0+floor(variant*5.0))+r*12.0-0.8*sin(r*7.0-phase*0.018);
+                float trunk=exp(-abs(sin(branchPhase))*31.0)*exp(-abs(r-0.48)*1.8);
+                float side=exp(-abs(sin(branchPhase*0.52+sin(a*6.0)*1.7))*24.0)*0.38;
+                float facets=exp(-abs(sin(r*24.0+sector*17.0+phase*0.016))*29.0)*0.17;
+                float tips=exp(-abs(sector)*52.0)*exp(-abs(r-0.72)*13.0)*0.28;
+                return clamp(trunk*0.58+side*0.34+facets+tips,0.0,1.25);
+            }
+            // 51 — Organic Morphogenesis: differential-growth-inspired folds and lobes.
+            float organicMorphogenesis(vec2 p,float phase,float variant){
+                float a=atan(p.y,p.x),r=length(p);
+                float lobes=5.0+floor(variant*5.0);
+                float growth=0.49+0.12*sin(lobes*a+0.55*sin(a*3.0+phase*0.018))
+                    +0.045*sin(a*(lobes*2.0+1.0)-phase*0.024);
+                float membrane=exp(-abs(r-growth)*52.0);
+                float fold=exp(-abs(sin(a*lobes*0.5+sin(r*9.0-phase*0.02)*1.2))*26.0)*0.31;
+                float inner=exp(-abs(r-(growth-0.12))*36.0)*0.22;
+                float cell=exp(-abs(sin(a*lobes+r*18.0+phase*0.014))*21.0)*exp(-abs(r-0.34)*3.0)*0.18;
+                return clamp(membrane*0.78+fold+inner+cell,0.0,1.25);
+            }
+            // 52 — Living Chemistry: Gray–Scott-inspired spots, labyrinths and oscillatory fronts.
+            // Analytic pattern synthesis avoids a costly persistent simulation buffer.
+            float livingChemistry(vec2 p,float phase,float variant){
+                float scale=4.0+variant*2.0;
+                float u=sin(p.x*scale+sin(p.y*2.1+phase*0.02)*1.6);
+                float v=cos(p.y*(scale*0.91)-sin(p.x*2.4-phase*0.017)*1.4);
+                float reaction=u*u*v-v*v*v*0.32;
+                float spots=exp(-abs(u*v+0.24*sin(phase*0.025))*13.0);
+                float stripes=exp(-abs(sin((u+v+reaction*0.5)*5.0+phase*0.02))*23.0)*0.42;
+                float membranes=exp(-abs(sin(u*7.0-v*6.0+phase*0.014))*30.0)*0.18;
+                return clamp(spots*0.58+stripes+membranes,0.0,1.25);
+            }
+            // 53 — Newton's Dream: Newton iteration basins for z^3 - 1, fixed six steps.
+            float newtonsDream(vec2 p,float phase,float variant){
+                vec2 z=p*(1.28+variant*0.18)+vec2(0.025*sin(phase*0.02),0.025*cos(phase*0.018));
+                float trap=2.0,rootHue=0.0;
+                for(int i=0;i<6;i++){
+                    float x=z.x,y=z.y;
+                    float x2=x*x-y*y, y2=2.0*x*y;
+                    float nx=x*x2-y*y2-1.0, ny=x*y2+y*x2;
+                    float dx=3.0*x2,dy=3.0*y2;
+                    float den=max(dx*dx+dy*dy,0.0008);
+                    float qx=(nx*dx+ny*dy)/den;
+                    float qy=(ny*dx-nx*dy)/den;
+                    z=clamp(z-vec2(qx,qy),vec2(-2.0),vec2(2.0));
+                    trap=min(trap,length(z));
+                    rootHue+=atan(z.y,z.x)*0.035;
+                }
+                float basin=exp(-length(z)*8.0);
+                float boundary=exp(-abs(sin(rootHue*18.0+atan(p.y,p.x)*3.0))*34.0);
+                float detail=exp(-trap*2.8)*0.18;
+                return clamp(basin*0.62+boundary*0.48+detail,0.0,1.25);
+            }
+            // 54 — Quasicrystal Gardens: eightfold cut-and-project-inspired quasiperiodic order.
+            float quasicrystalGardens(vec2 p,float phase,float variant){
+                float field=0.0,product=1.0;
+                float rotation=phase*0.006+variant*0.11;
+                for(int i=0;i<4;i++){
+                    float a=rotation+float(i)*0.78539816;
+                    vec2 n=vec2(cos(a),sin(a));
+                    float wave=dot(p,n)*(5.2+variant*1.2)+0.19*sin(dot(p,vec2(-n.y,n.x))*2.3);
+                    float stripe=cos(wave*1.41421356+phase*0.012);
+                    field+=exp(-abs(stripe)*18.0)*0.25;
+                    product*=0.82+0.18*stripe;
+                }
+                float vertices=exp(-abs(product)*16.0)*0.28;
+                float fine=exp(-abs(sin((p.x+p.y)*19.0+(p.x-p.y)*13.0+phase*0.018))*28.0)*0.12;
+                return clamp(field+vertices+fine,0.0,1.25);
+            }
+            // 55 — Physarum Networks: adaptive transport-like channels with flowing flux pulses.
+            float physarumNetworks(vec2 p,float phase,float variant){
+                float field=0.0,flux=0.0;
+                for(int i=0;i<8;i++){
+                    float a=float(i)*0.78539816+0.13*sin(phase*0.02+float(i));
+                    vec2 dir=vec2(cos(a),sin(a));
+                    vec2 side=vec2(-dir.y,dir.x);
+                    float along=dot(p,dir),across=abs(dot(p,side));
+                    float bend=0.11*sin(along*5.0+phase*0.025+float(i)*1.7);
+                    float channel=exp(-abs(across-bend)*46.0)*smoothstep(-0.2,0.15,along)*(1.0-smoothstep(0.15,0.98,along));
+                    float pulse=0.5+0.5*cos(along*17.0-phase*0.11+float(i)*2.0);
+                    field+=channel*0.16;
+                    flux+=channel*pulse*0.14;
+                }
+                float hub=exp(-length(p)*15.0)*0.55;
+                float nodes=exp(-abs(length(p)-0.72)*22.0)*0.14;
+                return clamp(field+flux+hub+nodes,0.0,1.25);
+            }
+            // 56 — Belousov–Zhabotinsky Waves: excitable-media target and spiral wavefronts.
+            // Oregonator-inspired phase field, not a full chemical kinetics solver.
+            float belousovZhabotinskyWaves(vec2 p,float phase,float variant){
+                vec2 c1=vec2(-0.28+0.12*sin(phase*0.012),0.05*cos(phase*0.01));
+                vec2 c2=vec2(0.31*cos(phase*0.009),0.24*sin(phase*0.011));
+                vec2 d1=p-c1,d2=p-c2;
+                float a1=atan(d1.y,d1.x),a2=atan(d2.y,d2.x);
+                float r1=length(d1),r2=length(d2);
+                float wave1=sin(r1*(17.0+variant*3.0)-a1*1.25-phase*0.16);
+                float wave2=sin(r2*14.0+a2*1.05+phase*0.13);
+                float spiral=exp(-abs(wave1)*18.0)*0.68;
+                float target=exp(-abs(wave2)*22.0)*0.42;
+                float collision=exp(-abs(wave1-wave2)*16.0)*0.16;
+                return clamp(spiral+target+collision,0.0,1.25);
+            }
+            // 57 — Hyperbolic Realms: Poincaré-disk conformal compression with geodesic-like arcs.
+            float hyperbolicRealms(vec2 p,float phase,float variant){
+                float r=min(length(p),0.985),a=atan(p.y,p.x);
+                float safe=clamp(min(r,0.985),0.0,0.985);
+                float metric=log((1.0+safe)/max(1.0-safe,0.015));
+                float sectors=7.0+floor(variant*5.0);
+                float wedge=abs(mod(a+3.1415926/sectors,6.2831853/sectors)-3.1415926/sectors);
+                float geodesic=abs(sin(wedge*sectors*1.5+metric*0.72+phase*0.018));
+                float radial=abs(sin(metric*(2.4+variant*0.5)-wedge*2.0-phase*0.014));
+                float disk=1.0-smoothstep(0.965,1.0,r);
+                float arc=exp(-geodesic*34.0)*0.62;
+                float tile=exp(-radial*25.0)*0.36;
+                float rim=exp(-abs(r-0.94)*38.0)*0.18;
+                return clamp((arc+tile+rim)*disk,0.0,1.25);
+            }
+            // 58 — Moiré Oceans: two near-frequency wave lattices create slow optical tides.
+            float moireOceans(vec2 p,float phase,float variant){
+                float angle=0.035*sin(phase*0.012)+0.11+variant*0.12;
+                vec2 q=vec2(cos(angle)*p.x-sin(angle)*p.y,sin(angle)*p.x+cos(angle)*p.y);
+                float f1=sin(p.x*19.0+sin(p.y*2.0+phase*0.018)*1.4);
+                float f2=sin(q.x*19.7+q.y*1.1-phase*0.016+0.7);
+                float beat=abs(f1-f2);
+                float moire=exp(-beat*18.0);
+                float tides=0.5+0.5*cos((f1+f2)*5.0+phase*0.022);
+                float horizon=exp(-abs(sin(p.y*3.0+sin(p.x*2.0+phase*0.02)))*22.0)*0.16;
+                return clamp(moire*(0.62+0.38*tides)+horizon,0.0,1.25);
+            }
+
+"""
+        private const val FRAGMENT_PART_B1 = """            // LUMINOUS MATHEMATICAL ATLAS — 59 FAMILIES
+            // Fifty-nine bounded 2D mathematical-art generators. All loops have compile-time
             // bounds; no raymarching, dynamic allocation, texture feedback or extra pass.
             float mathLine(vec2 p, vec2 a, vec2 b, float width){
                 vec2 ab=b-a; float h=clamp(dot(p-a,ab)/max(dot(ab,ab),0.00001),0.0,1.0);
@@ -2279,6 +2526,95 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
                 return clamp(trails+beads+echo,0.0,1.35);
             }
 
+            // Cymatic resonance plates: nodal curves from two coupled standing-wave modes.
+            // The mode pair shifts slowly, while low bands gently deform the plate geometry.
+            float chladniCymaticAtlas(vec2 p,float phase,float variant){
+                float n=3.0+floor(variant*4.0);
+                float m=5.0+floor(fract(variant*7.31)*5.0);
+                float x=p.x*2.35+0.045*sin(phase*0.11+p.y*3.0);
+                float y=p.y*2.35+0.045*cos(phase*0.095+p.x*2.7);
+                float a=cos(3.1415926*n*x)*cos(3.1415926*m*y);
+                float b=cos(3.1415926*m*x)*cos(3.1415926*n*y);
+                float node=abs(a-b);
+                float harmonic=abs(sin((a+b)*5.2+phase*0.035));
+                float plate=exp(-abs(node)*27.0)*(0.78+0.22*harmonic);
+                float rim=exp(-abs(length(p)-0.91)*34.0)*0.20;
+                return clamp(plate+rim,0.0,1.2);
+            }
+            // Fourier epicycle loom: a compact harmonic sum produces a living family
+            // of closed curves without a particle history or an iterative orbit buffer.
+            float fourierEpicycleAtlas(vec2 p,float phase,float variant){
+                float a=atan(p.y,p.x),r=length(p);
+                float f=0.0;
+                f+=0.43*sin(3.0*a+phase*0.12+variant*6.28318);
+                f+=0.27*sin(5.0*a-phase*0.085+1.4);
+                f+=0.18*cos(8.0*a+phase*0.055+variant*3.1);
+                f+=0.09*sin(13.0*a-phase*0.035);
+                float target=0.47+0.19*f;
+                float trace=exp(-abs(r-target)*72.0);
+                float inner=exp(-abs(r-(0.20+0.055*sin(4.0*a+phase*0.07)))*52.0)*0.22;
+                float satellites=exp(-abs(sin(a*6.0+phase*0.025+r*13.0))*38.0)*exp(-abs(r-0.73)*12.0)*0.12;
+                return clamp(trace+inner+satellites,0.0,1.2);
+            }
+            // Truchet labyrinth: quarter-circle tile arcs with deterministic local
+            // orientation. The tile field is animated by a slow phase drift.
+            float truchetLabyrinthAtlas(vec2 p,float phase,float variant){
+                vec2 grid=p*(5.0+floor(variant*2.0));
+                vec2 tile=floor(grid);
+                vec2 local=fract(grid)-0.5;
+                float orient=mathHash(tile+vec2(floor(phase*0.018)));
+                float d0=abs(length(local-vec2(-0.5,-0.5))-0.5);
+                float d1=abs(length(local-vec2(0.5,0.5))-0.5);
+                float d2=abs(length(local-vec2(-0.5,0.5))-0.5);
+                float d3=abs(length(local-vec2(0.5,-0.5))-0.5);
+                float da=orient<0.5?min(d0,d1):min(d2,d3);
+                float line=exp(-da*82.0);
+                float joints=exp(-dot(local,local)*42.0)*0.16;
+                return clamp(line*0.82+joints,0.0,1.15);
+            }
+            // Kolam-inspired loop gardens: continuous-looking loops weave around
+            // a dot lattice, with radial petals and small luminous seed points.
+            float kolamLoopGardenAtlas(vec2 p,float phase,float variant){
+                vec2 grid=p*(4.0+floor(variant*2.0));
+                vec2 local=fract(grid)-0.5;
+                float a=atan(local.y,local.x),r=length(local);
+                float petals=4.0+2.0*floor(variant*3.0);
+                float loopRadius=0.235+0.075*cos(petals*a+phase*0.045);
+                float loop=exp(-abs(r-loopRadius)*88.0);
+                float crossing=exp(-abs(sin(petals*a*0.5+phase*0.025))*34.0)*exp(-abs(r-0.34)*18.0)*0.20;
+                float dotCore=exp(-dot(local,local)*230.0)*0.52;
+                return clamp(loop*0.78+crossing+dotCore,0.0,1.25);
+            }
+            // Celtic light knotwork: two woven ribbon systems with alternating
+            // over-under highlights at crossings, kept as analytic 2D curves.
+            float celticLightKnotAtlas(vec2 p,float phase,float variant){
+                float scale=3.1+variant*1.4;
+                float x=p.x*scale,y=p.y*scale;
+                float waveA=y-0.36*sin(x*1.18+phase*0.045);
+                float waveB=x-0.36*sin(y*1.18-phase*0.04+1.2);
+                float dA=abs(waveA),dB=abs(waveB);
+                float strandA=exp(-dA*35.0)*(0.72+0.28*cos(x*2.0+phase*0.08));
+                float strandB=exp(-dB*35.0)*(0.72+0.28*sin(y*2.0-phase*0.07));
+                float crossing=exp(-dA*24.0-dB*24.0);
+                float overUnder=0.5+0.5*cos((x+y)*3.1415926+phase*0.11);
+                return clamp(strandA*(1.0-crossing*0.42*overUnder)+strandB*(1.0-crossing*0.42*(1.0-overUnder)),0.0,1.25);
+            }
+            // Koch snowlace: repeated triangular folding creates a crystalline
+            // snowflake-like boundary without recursive calls or dynamic loops.
+            float kochSnowlaceAtlas(vec2 p,float phase,float variant){
+                float a=atan(p.y,p.x),r=length(p);
+                float sides=6.0;
+                float sector=6.2831853/sides;
+                float folded=abs(mod(a+sector*0.5,sector)-sector*0.5);
+                float tri=cos(folded)*r;
+                float wave=sin(folded*18.0+phase*0.025+variant*2.0);
+                float boundary=0.56+0.095*wave+0.035*cos(folded*54.0-phase*0.018);
+                float edge=exp(-abs(tri-boundary)*64.0);
+                float inner=exp(-abs(r-(0.25+0.045*cos(folded*12.0+phase*0.03)))*45.0)*0.24;
+                float tips=exp(-abs(folded)*70.0)*exp(-abs(r-0.72)*20.0)*0.30;
+                return clamp(edge+inner+tips,0.0,1.25);
+            }
+
             vec3 mathematicalAtlas(vec2 p,float t,float seed,float bass,float mids,float highs,int mode,float variant){
                 float phase=t+seed*97.0+variant*13.7;
                 // Music reshapes the mathematical coordinates, not just their brightness.
@@ -2328,7 +2664,27 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
                 else if(mode==35) v=prismaticWaveGardenAtlas(q,phase,variant);
                 else if(mode==36) v=orbitalBeadMandalaAtlas(q,phase,variant);
                 else if(mode==37) v=neuralLightWebAtlas(q,phase,variant);
-                else v=luminousFilamentTrailAtlas(q,phase,variant);
+                else if(mode==38) v=luminousFilamentTrailAtlas(q,phase,variant);
+                else if(mode==39) v=chladniCymaticAtlas(q,phase,variant);
+                else if(mode==40) v=fourierEpicycleAtlas(q,phase,variant);
+                else if(mode==41) v=truchetLabyrinthAtlas(q,phase,variant);
+                else if(mode==42) v=kolamLoopGardenAtlas(q,phase,variant);
+                else if(mode==43) v=celticLightKnotAtlas(q,phase,variant);
+                else if(mode==44) v=kochSnowlaceAtlas(q,phase,variant);
+                else if(mode==45) v=cliffordConstellations(q,phase,variant);
+                else if(mode==46) v=auroraTides(q,phase,variant);
+                else if(mode==47) v=voronoiNebula(q,phase,variant);
+                else if(mode==48) v=deJongSilk(q,phase,variant);
+                else if(mode==49) v=aizawaNebula(q,phase,variant);
+                else if(mode==50) v=crystalColonies(q,phase,variant);
+                else if(mode==51) v=organicMorphogenesis(q,phase,variant);
+                else if(mode==52) v=livingChemistry(q,phase,variant);
+                else if(mode==53) v=newtonsDream(q,phase,variant);
+                else if(mode==54) v=quasicrystalGardens(q,phase,variant);
+                else if(mode==55) v=physarumNetworks(q,phase,variant);
+                else if(mode==56) v=belousovZhabotinskyWaves(q,phase,variant);
+                else if(mode==57) v=hyperbolicRealms(q,phase,variant);
+                else v=moireOceans(q,phase,variant);
                 float shimmer=0.82+0.18*sin(t*0.7+phase*0.03+v*8.0)+highs*0.22;
                 vec3 c1=palette(v*2.8+phase*0.018,float(mode)+1.0,variant*7.0);
                 vec3 c2=moodAccent(v*3.2+phase*0.027+variant);
@@ -3060,8 +3416,9 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
             }"""
         // Assemble at runtime: never let Kotlin constant-fold the complete GLSL source
         // into one JVM CONSTANT_Utf8 entry (the class-file limit is 65,535 bytes).
-        private val FRAGMENT: String = buildString(FRAGMENT_PART_A.length + FRAGMENT_PART_B1.length + FRAGMENT_PART_B2.length) {
+        private val FRAGMENT: String = buildString(FRAGMENT_PART_A.length + FRAGMENT_PART_B0.length + FRAGMENT_PART_B1.length + FRAGMENT_PART_B2.length) {
             append(FRAGMENT_PART_A)
+            append(FRAGMENT_PART_B0)
             append(FRAGMENT_PART_B1)
             append(FRAGMENT_PART_B2)
         }
