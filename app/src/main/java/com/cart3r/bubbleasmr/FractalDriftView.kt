@@ -89,7 +89,7 @@ private class LuminousSceneDirector(seed: Float) {
     private fun familyCount(type: Int): Int = when (type) {
         0 -> 75 // Original fractal presets and mathematical fractal families
         1, 2 -> 16 // Kaleidoscope and neural collections
-        else -> 33 // 25 retained original Atlas designs + eight new mathematical artworks
+        else -> 39 // 25 retained original Atlas designs + eight existing and six new line-art compositions
     }
 
     private fun chooseDesign(): Pair<Int, Int> {
@@ -129,9 +129,11 @@ private class LuminousSceneDirector(seed: Float) {
         val targetCycle = (safeTime / 25f).toInt()
         while (cycle < targetCycle) advance()
         val phase = (safeTime / 25f) - targetCycle
-        val fadeOut = smoothstep(0.91f, 0.965f, phase)
-        val fadeIn = smoothstep(0.0f, 0.055f, phase)
-        val visibility = if (phase < 0.055f) fadeIn else 1f - fadeOut
+        // The outgoing scene retreats and fades through the same short window in
+        // which the incoming scene begins its reveal. No long empty interval.
+        val fadeOut = smoothstep(0.94f, 1.0f, phase)
+        val fadeIn = smoothstep(0.0f, 0.06f, phase)
+        val visibility = if (phase < 0.06f) fadeIn else 1f - fadeOut
         return LuminousSceneFrame(
             cycle, currentType, currentFamily, visibility.coerceIn(0f, 1f), currentVariant
         )
@@ -545,6 +547,13 @@ private class FractalRenderer(
     private var lastAudioLogNs = 0L
     // LUMINOUS_SPECTRUM_TOUCH_UPGRADE_V1
     private val spectrumPacked = FloatArray(24)
+    // A second, deliberately slower render-stage envelope protects the fine bands
+    // from transient FFT fluctuations. The source bus remains unchanged.
+    private val smoothSpectrumBands = FloatArray(24)
+    private var previousSparkEnergy = 0f
+    private var sparkTarget = 0f
+    private var sparkEnvelope = 0f
+    private var nextSparkAllowedNs = 0L
         private data class SeedRequest(
         val x: Float,
         val y: Float,
@@ -620,6 +629,12 @@ private class FractalRenderer(
                 30 -> "PRISMATIC_FLOW_RIBBONS"
                 31 -> "LIQUID_TOPOGRAPHY"
                 32 -> "MAURER_ROSE_GARDEN"
+                33 -> "GLASS_BEAD_CONSTELLATIONS"
+                34 -> "LIQUID_LINE_SCULPTURES"
+                35 -> "PRISMATIC_WAVE_GARDENS"
+                36 -> "ORBITAL_BEAD_MANDALAS"
+                37 -> "NEURAL_LIGHT_WEBS"
+                38 -> "LUMINOUS_FILAMENT_TRAILS"
                 0 -> "HYPERBOLIC_TESSELLATION"
                 1 -> "APERIODIC_TILING"
                 2 -> "MODULO_GARDEN"
@@ -660,7 +675,35 @@ private class FractalRenderer(
         val sensitivity = audioSensitivity.coerceIn(0.12f, 6.00f)
         val spectrumSensitivity = ((sensitivity - 0.12f) / 5.88f).coerceIn(0f, 1f)
         val spectrumFrame = LuminousSpectrumBus.snapshot(spectrumSensitivity)
-        val spectrumLive = spectrumFrame.rms > 0.000025f
+        val spectrumLive = audioReactive && spectrumFrame.rms > 0.000025f
+        // Keep the established lower-band response. Add progressively slower
+        // attack/release envelopes to upper mids, treble and air bands so fine
+        // geometry and highlights never chatter with individual FFT frames.
+        for (i in 12 until 24) {
+            val target = if (spectrumLive) spectrumFrame.bands.getOrElse(i) { 0f }.coerceIn(0f, 1f) else 0f
+            val attackRate = when (i) {
+                in 12..15 -> 1.65f
+                in 16..19 -> 1.25f
+                else -> 0.82f
+            }
+            val releaseRate = when (i) {
+                in 12..15 -> 0.62f
+                in 16..19 -> 0.48f
+                else -> 0.34f
+            }
+            val rate = if (target > smoothSpectrumBands[i]) attackRate else releaseRate
+            val blend = 1f - kotlin.math.exp(-rate * audioDt)
+            smoothSpectrumBands[i] += (target - smoothSpectrumBands[i]) * blend
+        }
+        val sparkEnergy = maxOf(smoothSpectrumBands[20], smoothSpectrumBands[21], smoothSpectrumBands[22], smoothSpectrumBands[23])
+        if (spectrumLive && sparkEnergy > 0.065f && previousSparkEnergy < 0.045f && nowNs >= nextSparkAllowedNs) {
+            sparkTarget = 1f
+            nextSparkAllowedNs = nowNs + 950_000_000L
+        }
+        previousSparkEnergy = sparkEnergy
+        sparkTarget *= kotlin.math.exp(-audioDt * 3.0f)
+        sparkEnvelope += (sparkTarget - sparkEnvelope) *
+            (1f - kotlin.math.exp(-audioDt * 9.0f))
         smoothBass = smoothAudioBand(smoothBass, audio.bass * sensitivity, audioDt)
         smoothMids = smoothAudioBand(smoothMids, audio.mids * sensitivity, audioDt)
         smoothHighs = smoothAudioBand(smoothHighs, audio.highs * sensitivity, audioDt)
@@ -711,7 +754,9 @@ private class FractalRenderer(
         GLES30.glVertexAttribPointer(pos,2,GLES30.GL_FLOAT,false,0,quad)
         uniform1f("uTime",t); uniform2f("uResolution",width.toFloat(),height.toFloat())
         uniform3f("uAudio", smoothBass, smoothMids, smoothHighs)
-        for (i in 0 until 24) spectrumPacked[i] = if (spectrumLive) spectrumFrame.bands[i] else 0f
+        for (i in 0 until 12) spectrumPacked[i] = if (spectrumLive) spectrumFrame.bands[i] else 0f
+        for (i in 12 until 24) spectrumPacked[i] = smoothSpectrumBands[i]
+        uniform1f("uSparkPulse", sparkEnvelope.coerceIn(0f, 1f))
         GLES30.glUniform4fv(GLES30.glGetUniformLocation(program, "uSpectrum[0]"), 6, spectrumPacked, 0)
         uniform4f("uSpectrumMotion", if (spectrumLive) spectrumFrame.beat else 0f,
             if (spectrumLive) spectrumFrame.spectralFlux else 0f,
@@ -736,8 +781,8 @@ private class FractalRenderer(
             "uCamera",
             cameraYaw,
             cameraPitch,
-            0f,
-            0f
+            0.22f * kotlin.math.sin(t * 0.105f + worldSeed * 5.7f),
+            0.24f * kotlin.math.cos(t * 0.087f + worldSeed * 3.9f)
         )
         val releaseAge = if (sculptHeld || sculptReleaseNs == 0L) 0f
             else ((nowNs - sculptReleaseNs) / 1_000_000_000f).coerceAtLeast(0f)
@@ -993,6 +1038,7 @@ private class FractalRenderer(
             uniform vec4 uSpectrum[6]; // 24 logarithmic spectral bands
             uniform vec4 uSpectrumMotion; // beat, spectral flux, centroid, PCM RMS
             uniform float uBeat;
+            uniform float uSparkPulse;
             uniform float uTouchSensitivity;
             uniform float uWorldSeed;
             uniform float uOpeningSpecies;
@@ -1621,8 +1667,8 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
             }
 
 """
-        private const val FRAGMENT_PART_B1 = """            // LUMINOUS MATHEMATICAL ATLAS — 33 FAMILIES
-            // Thirty-four bounded 2D mathematical-art generators. All loops have compile-time
+        private const val FRAGMENT_PART_B1 = """            // LUMINOUS MATHEMATICAL ATLAS — 39 FAMILIES
+            // Thirty-nine bounded 2D mathematical-art generators. All loops have compile-time
             // bounds; no raymarching, dynamic allocation, texture feedback or extra pass.
             float mathLine(vec2 p, vec2 a, vec2 b, float width){
                 vec2 ab=b-a; float h=clamp(dot(p-a,ab)/max(dot(ab,ab),0.00001),0.0,1.0);
@@ -2054,6 +2100,143 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
                 return clamp(exp(-rose*25.0)*0.78+web*0.34+ring*0.12,0.0,1.0);
             }
 
+            float lineSegmentDistance(vec2 p,vec2 a,vec2 b){
+                vec2 pa=p-a,ba=b-a;
+                float h=clamp(dot(pa,ba)/max(dot(ba,ba),0.0001),0.0,1.0);
+                return length(pa-ba*h);
+            }
+
+            // Glossy bead constellations: luminous glass-like spheres joined by
+            // fine, gently moving filaments. Fixed eight-bead workload.
+            float glassBeadConstellationAtlas(vec2 p,float phase,float variant){
+                float field=0.0,threads=0.0;
+                vec2 previous=vec2(0.0),first=vec2(0.0);
+                for(int i=0;i<8;i++){
+                    float fi=float(i);
+                    float a=fi*0.785398+phase*0.075+variant*0.8;
+                    float r=0.48+0.075*sin(phase*0.21+fi*1.7+variant*3.0);
+                    vec2 c=vec2(cos(a),sin(a))*r;
+                    if(i==0) first=c;
+                    if(i>0){
+                        threads+=exp(-lineSegmentDistance(p,previous,c)*92.0)*0.34;
+                        vec2 crossLink=vec2(cos(a+0.785398),sin(a+0.785398))*(0.25+0.04*sin(phase*0.13+fi));
+                        threads+=exp(-lineSegmentDistance(p,c,crossLink)*78.0)*0.13;
+                    }
+                    previous=c;
+                    vec2 d=p-c;
+                    float rr=length(d);
+                    float body=(1.0-smoothstep(0.072,0.105,rr))*0.42;
+                    float rim=exp(-abs(rr-0.078)*78.0)*0.55;
+                    vec2 spec=d/0.083+vec2(0.32,0.36);
+                    float highlight=exp(-dot(spec,spec)*18.0)*0.95;
+                    float innerGlow=exp(-dot(d-vec2(-0.018,0.018),d-vec2(-0.018,0.018))*210.0)*0.32;
+                    field+=body+rim+highlight+innerGlow;
+                }
+                threads+=exp(-lineSegmentDistance(p,previous,first)*92.0)*0.34;
+                float halo=exp(-abs(length(p)-0.72)*28.0)*0.18;
+                return clamp(field*0.72+threads+halo,0.0,1.35);
+            }
+
+            // Sculpted silk: multiple continuous curves fold around one another.
+            float liquidLineSculptureAtlas(vec2 p,float phase,float variant){
+                float lines=0.0;
+                for(int i=0;i<7;i++){
+                    float fi=float(i);
+                    float x=p.x*(2.1+fi*0.17)+phase*0.12+fi*0.73;
+                    float y=0.34*sin(x+phase*0.10)+0.16*sin(x*2.15-fi*0.41+variant*4.0);
+                    float d=abs(p.y-y);
+                    float width=0.010+0.003*sin(fi+variant*5.0);
+                    lines+=exp(-d/max(width,0.006))*0.22;
+                    float mirrored=abs(p.y+y*0.72+0.12*sin(p.x*2.0+fi));
+                    lines+=exp(-mirrored*58.0)*0.12;
+                }
+                float contour=exp(-abs(sin(length(p)*17.0+atan(p.y,p.x)*2.0+phase*0.08))*22.0)*0.14;
+                return clamp(lines+contour,0.0,1.25);
+            }
+
+            // Prismatic wave garden: five broad ribbons with fine parallel edges.
+            float prismaticWaveGardenAtlas(vec2 p,float phase,float variant){
+                float field=0.0;
+                for(int i=0;i<5;i++){
+                    float fi=float(i);
+                    float y0=(fi-2.0)*0.19;
+                    float wave=0.20*sin(p.x*(2.4+fi*0.21)+phase*0.10+fi*1.2)+
+                        0.075*sin(p.x*4.1-phase*0.07+fi*0.8+variant*3.0);
+                    float d=abs(p.y-y0-wave);
+                    float ribbon=exp(-d*43.0);
+                    float edge=exp(-abs(d-0.018)*88.0)*0.48;
+                    float crest=0.5+0.5*cos(p.x*3.0+fi*1.7+phase*0.12);
+                    field+=(ribbon*0.42+edge)* (0.58+0.42*crest);
+                }
+                return clamp(field,0.0,1.35);
+            }
+
+            // Orbiting glass beads on nested ellipses, linked by curved orbital lace.
+            float orbitalBeadMandalaAtlas(vec2 p,float phase,float variant){
+                float field=0.0,links=0.0;
+                vec2 prev=vec2(0.0);
+                for(int i=0;i<10;i++){
+                    float fi=float(i);
+                    float a=fi*0.628319+phase*0.055;
+                    float r=0.39+0.12*sin(a*2.0+variant*5.0);
+                    vec2 c=vec2(cos(a)*r,sin(a)*r*0.78);
+                    if(i>0) links+=exp(-lineSegmentDistance(p,prev,c)*88.0)*0.27;
+                    prev=c;
+                    vec2 d=p-c;
+                    float rr=length(d);
+                    float sphere=(1.0-smoothstep(0.052,0.078,rr))*0.48;
+                    float rim=exp(-abs(rr-0.055)*105.0)*0.52;
+                    float shine=exp(-dot(d-vec2(-0.018,0.021),d-vec2(-0.018,0.021))*620.0)*0.85;
+                    field+=sphere+rim+shine;
+                }
+                float ring=exp(-abs(length(p)-0.66)*34.0)*0.22;
+                float inner=exp(-abs(length(p)-0.22)*42.0)*0.16;
+                return clamp(field*0.74+links+ring+inner,0.0,1.35);
+            }
+
+            vec2 neuralWebNode(float index,float phase){
+                float gx=mod(index,3.0)-1.0, gy=floor(index/3.0)-1.0;
+                vec2 c=vec2(gx*0.43,gy*0.39);
+                return c+vec2(sin(phase*0.10+index*1.7),cos(phase*0.085+index*1.3))*0.045;
+            }
+
+            // Neural light web: a compact 3x3 moving node lattice with delicate links.
+            float neuralLightWebAtlas(vec2 p,float phase,float variant){
+                float field=0.0,edges=0.0;
+                for(int i=0;i<9;i++){
+                    float fi=float(i),column=mod(fi,3.0);
+                    vec2 c=neuralWebNode(fi,phase);
+                    vec2 d=p-c;
+                    float rr=length(d);
+                    field+=exp(-rr*rr*1500.0)*0.78+exp(-abs(rr-0.025)*90.0)*0.20;
+                    if(column<2.0) edges+=exp(-lineSegmentDistance(p,c,neuralWebNode(fi+1.0,phase))*72.0)*0.12;
+                    if(i<6) edges+=exp(-lineSegmentDistance(p,c,neuralWebNode(fi+3.0,phase))*70.0)*0.17;
+                    if(column<2.0&&i<6) edges+=exp(-lineSegmentDistance(p,c,neuralWebNode(fi+4.0,phase))*64.0)*0.10;
+                    if(column>0.0&&i<6) edges+=exp(-lineSegmentDistance(p,c,neuralWebNode(fi+2.0,phase))*64.0)*0.08;
+                }
+                float outer=exp(-abs(length(p)-0.78)*28.0)*0.12;
+                return clamp(field+edges+outer,0.0,1.35);
+            }
+
+            // Fine luminous filaments leave smooth, fading-looking trails around
+            // a handful of glassy anchor points; all paths are analytic and bounded.
+            float luminousFilamentTrailAtlas(vec2 p,float phase,float variant){
+                float trails=0.0,beads=0.0;
+                for(int i=0;i<6;i++){
+                    float fi=float(i);
+                    float x=p.x*(1.7+fi*0.11)+phase*0.075+fi*1.05;
+                    float y=0.38*sin(x*0.82+fi*0.53)+0.17*cos(x*1.9-phase*0.06+variant*4.0);
+                    float d=abs(p.y-y);
+                    trails+=exp(-d*62.0)*(0.20+0.05*cos(x*2.0));
+                    float beadX=sin(phase*0.09+fi*1.8)*0.55;
+                    float beadY=0.38*sin(beadX*0.82+fi*0.53)+0.17*cos(beadX*1.9-phase*0.06+variant*4.0);
+                    vec2 bd=p-vec2(beadX,beadY);
+                    beads+=exp(-dot(bd,bd)*560.0)*0.72;
+                }
+                float echo=exp(-abs(p.y-0.24*sin(p.x*2.4+phase*0.08))*52.0)*0.16;
+                return clamp(trails+beads+echo,0.0,1.35);
+            }
+
             vec3 mathematicalAtlas(vec2 p,float t,float seed,float bass,float mids,float highs,int mode,float variant){
                 float phase=t+seed*97.0+variant*13.7;
                 // Music reshapes the mathematical coordinates, not just their brightness.
@@ -2097,7 +2280,13 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
                 else if(mode==29) v=harmonicSculptureAtlas(q,phase,variant);
                 else if(mode==30) v=prismaticFlowAtlas(q,phase,variant);
                 else if(mode==31) v=liquidTopographyAtlas(q,phase,variant);
-                else v=maurerRoseAtlas(q,phase,variant);
+                else if(mode==32) v=maurerRoseAtlas(q,phase,variant);
+                else if(mode==33) v=glassBeadConstellationAtlas(q,phase,variant);
+                else if(mode==34) v=liquidLineSculptureAtlas(q,phase,variant);
+                else if(mode==35) v=prismaticWaveGardenAtlas(q,phase,variant);
+                else if(mode==36) v=orbitalBeadMandalaAtlas(q,phase,variant);
+                else if(mode==37) v=neuralLightWebAtlas(q,phase,variant);
+                else v=luminousFilamentTrailAtlas(q,phase,variant);
                 float shimmer=0.82+0.18*sin(t*0.7+phase*0.03+v*8.0)+highs*0.22;
                 vec3 c1=palette(v*2.8+phase*0.018,float(mode)+1.0,variant*7.0);
                 vec3 c2=moodAccent(v*3.2+phase*0.027+variant);
@@ -2163,29 +2352,29 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
                 // A deliberately bounded 2D exploration itinerary. It transforms only the screen-space plane;
                 // the composition contains no 3D geometry, depth buffer or perspective camera.
                 // Distant reveal -> controlled approach -> hold -> turn -> distant departure.
-                float approach=smoothstep(0.00,0.34,lrPhaseLeg);
-                float retreat=smoothstep(0.72,1.00,lrPhaseLeg);
-                // zoom is magnification: lower values show more of the realm.
-                // The launch is deliberately wide; the approach has a hard upper limit.
+                float approach=smoothstep(0.00,0.38,lrPhaseLeg);
+                float retreat=smoothstep(0.70,1.00,lrPhaseLeg);
+                // Each realm receives its own camera itinerary: variable close-up,
+                // a slow two-speed drift, and a deliberate wide retreat at departure.
                 float variantScale=mix(0.92,1.08,realmVariant);
                 float cameraFraming=worldHash(float(cycle)*31.71+44.2);
                 float realmCloseZoom=mix(0.34,0.78,cameraFraming);
-                float zoom=mix(0.25,realmCloseZoom,approach)*variantScale;
-                zoom += sin(t*0.105+realmSeed*6.28318)*0.010;
-                zoom=mix(zoom,0.27*variantScale,retreat);
+                float zoom=mix(0.235,realmCloseZoom,approach)*variantScale;
+                float slowZoom=sin(t*0.075+realmSeed*6.28318)*0.014;
+                zoom += slowZoom + sin(t*0.031+cameraFraming*6.28318)*0.009;
+                zoom=mix(zoom,(0.225+cameraFraming*0.035)*variantScale,retreat);
                 zoom=clamp(zoom,0.22,0.82);
-                float turn=smoothstep(0.57,0.83,lrPhaseLeg);
-                // Choose a stable left/right departure direction once per realm. The
-                // seeded sign mirrors both yaw and lateral pan, so the fade-out no
-                // longer always rolls toward the viewer's right.
+                float turn=smoothstep(0.54,0.84,lrPhaseLeg);
                 float cameraRollDirection = worldHash(float(cycle)*53.17+realmSeed*17.3) < 0.5 ? -1.0 : 1.0;
-                float cameraYaw=mix(0.0,cameraRollDirection*1.05,turn)+uCamera.x*0.16;
+                float cameraVerticalDirection = worldHash(float(cycle)*27.41+realmVariant*13.7) < 0.5 ? -1.0 : 1.0;
+                float cameraYaw=mix(0.0,cameraRollDirection*0.92,turn)+uCamera.x*0.16;
                 vec2 cameraDrift=vec2(
-                    sin(lrPhaseLeg*6.28318+realmSeed*6.0),
-                    sin(lrPhaseLeg*6.28318*(1.0+worldHash(float(cycle)*9.7))+realmSeed*4.0)
-                )*vec2(0.12,0.21);
+                    sin(lrPhaseLeg*6.28318+realmSeed*6.0)*0.105 + sin(lrPhaseLeg*3.1+cameraFraming*6.0)*0.035,
+                    sin(lrPhaseLeg*6.28318*(1.0+worldHash(float(cycle)*9.7))+realmSeed*4.0)*0.15 +
+                        cos(lrPhaseLeg*3.7+realmVariant*6.0)*0.045
+                );
                 cameraDrift+=vec2(uCamera.z,uCamera.w)*0.055;
-                vec2 turnPan=mix(vec2(-0.12,0.02),vec2(cameraRollDirection*0.30,-0.08),turn);
+                vec2 turnPan=mix(vec2(-0.10,0.025),vec2(cameraRollDirection*0.25,cameraVerticalDirection*0.17),turn);
                 vec2 plane=rot2(warpedScreenUv, cameraYaw);
                 plane=(plane+cameraDrift+turnPan)/zoom;
                 plane.y+=uCamera.y*0.27;
@@ -2213,12 +2402,13 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
                 float attackWave=sin(spectralRadius*(8.0+spectralCentroid*12.0)-t*3.2+phase);
                 plane+=normalize(plane+vec2(0.0001))*attackWave*spectralFlux*0.035;
                 plane+=vec2(sin(plane.y*(24.0+band14*4.0)+phase+t*0.22),
-                    cos(plane.x*(27.0+band16*5.0)-phase-t*0.19))*ridgeFlow;
-                // Treble bands shimmer the edge; upper treble adds only fine detail.
-                float edgeShimmer=band17*0.004+band18*0.006+band19*0.008+band20*0.010;
-                float sparkDetail=band21*0.002+band22*0.003+band23*0.004+band24*0.005;
-                plane+=vec2(sin(plane.y*43.0+phase+t*0.31),cos(plane.x*47.0-phase-t*0.28))*
-                    (edgeShimmer*0.22+sparkDetail*0.12);
+                    cos(plane.x*(27.0+band16*5.0)-phase-t*0.19))*ridgeFlow*1.42;
+                // Treble is expressed mainly as fine edge motion and reflected
+                // glints, not high-frequency coordinate jitter.
+                float edgeShimmer=band17*0.006+band18*0.008+band19*0.010+band20*0.012;
+                float sparkDetail=band21*0.0015+band22*0.0020+band23*0.0025+band24*0.0030;
+                plane+=vec2(sin(plane.y*39.0+phase+t*0.22),cos(plane.x*41.0-phase-t*0.20))*
+                    (edgeShimmer*0.34+sparkDetail*0.08);
 
                 // Realm-specific framing and organic camera drift; no unbounded zoom.
                 plane=rot2(plane,(realmVariant-0.5)*0.30);
@@ -2549,10 +2739,8 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
                     (transientHalo*0.12+spectralBeat*orbitRidge*0.055+fineSpark*orbitRidge*0.012);
                 // Distance/turn atmosphere: soften the realm during departure, then
                 // let the next randomized realm reveal at a comfortable wide scale.
-                float lrRealmReveal=smoothstep(0.0,0.11,lrPhaseLeg);
-                float realmDeparture=1.0-smoothstep(0.86,1.0,lrPhaseLeg);
-                float lrDistanceFade=lrRealmReveal*realmDeparture;
-                col=mix(sky,col,lrDistanceFade);
+                // SceneDirector owns the coordinated fade; keep this layer for
+                // subtle edge framing only, avoiding a second, offset fade curve.
                 float lrVignette=1.0-smoothstep(0.52,1.28,length(lrScreenUv));
                 col*=0.76+0.24*lrVignette;
 
@@ -2581,6 +2769,25 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
                     selectedSceneColor=mathematicalAtlas(
                         plane*0.62,t,uWorldSeed,lrBass,mids,highs,sceneFamily,uAtlasScene.w
                     );
+                }
+                float trebleEnergy=clamp(band17*0.16+band18*0.20+band19*0.25+band20*0.29,0.0,0.20);
+                float fineGlint=pow(max(0.0,sin(plane.x*37.0+sin(plane.y*13.0+phase)*1.7+t*0.16)),18.0);
+                vec3 glintTint=moodAccent(phase*0.07+length(plane)*0.31+uWorldSeed);
+                selectedSceneColor+=glintTint*fineGlint*trebleEnergy*0.62;
+                // Highest bands trigger a short, smoothed sparkle envelope in Kotlin.
+                // Fixed four-point placement keeps the effect deterministic and cheap.
+                if(uSparkPulse>0.001){
+                    for(int si=0;si<4;si++){
+                        float sf=float(si);
+                        vec2 sparkCenter=vec2((worldHash(float(cycle)*17.3+sf*31.7)-0.5)*2.0,
+                            (worldHash(float(cycle)*41.9+sf*13.1)-0.5)*1.65);
+                        vec2 sparkDelta=plane-sparkCenter;
+                        float sparkCore=exp(-dot(sparkDelta,sparkDelta)*1850.0);
+                        float sparkRay=exp(-abs(sparkDelta.x*0.74+sparkDelta.y*0.67)*105.0)*
+                            exp(-abs(sparkDelta.x*0.67-sparkDelta.y*0.74)*19.0);
+                        vec3 sparkTint=moodAccent(sf*0.31+phase*0.12+uWorldSeed);
+                        selectedSceneColor+=sparkTint*(sparkCore*1.05+sparkRay*0.22)*uSparkPulse*0.72;
+                    }
                 }
                 col=mix(sky,selectedSceneColor,sceneVisibility);
 
