@@ -559,11 +559,11 @@ private class FractalRenderer(
     private var previousTouchOutcome = -1
     private var smoothSculptStrength = 0f
 
-    // Every touch cycle contains all 21 outcomes exactly once. Shuffling keeps
+    // Every touch cycle contains all 36 outcomes exactly once. Shuffling keeps
     // all established and new touch designs equally likely without immediate repeats.
     private fun nextTouchOutcome(): Int = synchronized(touchOutcomeBag) {
         if (touchOutcomeBag.isEmpty()) {
-            val next = (0..20).shuffled().toMutableList()
+            val next = (0..35).shuffled().toMutableList()
             if (next.firstOrNull() == previousTouchOutcome) {
                 val swapIndex = next.indexOfFirst { it != previousTouchOutcome }
                 if (swapIndex > 0) {
@@ -870,7 +870,7 @@ private class FractalRenderer(
         val creation = synchronized(seeds) {
             seeds.lastOrNull {
                 it.kind.toInt() == 2 &&
-                    ((kotlin.math.floor(it.kind * 1000f + 0.5f).toInt() - 2002) % 21) == 0
+                    ((kotlin.math.floor(it.kind * 1000f + 0.5f).toInt() - 2002) % 36) == 0
             }
         }
 
@@ -955,12 +955,12 @@ private class FractalRenderer(
                 synchronized(seeds) { seeds.clear() }
                 // Finger-down remains exclusively a live warp gesture. Choose one
                 // bounded touch outcome now; the one object is created only on ACTION_UP.
-                // Twenty-one equally likely outcomes are dealt from a shuffled no-repeat bag:
-                // Tesla, ten established effects, and ten new compact touch designs.
-                // The packed seed stores style*21 + outcome in its fractional digits.
+                // Thirty-six equally likely outcomes are dealt from a shuffled no-repeat bag:
+                // Tesla, ten established effects, ten compact scene-aware designs, and fifteen new mathematical-art events.
+                // The packed seed stores style*36 + outcome in its fractional digits.
                 val touchRealm = nextTouchOutcome()
                 val touchStyle = Random.nextInt(0, 10)
-                pendingTouchKind = 2.002f + touchStyle * 0.021f + touchRealm * 0.001f
+                pendingTouchKind = 2.002f + touchStyle * 0.036f + touchRealm * 0.001f
 
                 // Directional surprises remain, but happen less often
                 // and use smaller, gentler camera adjustments.
@@ -3354,7 +3354,7 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
                 col=mix(sky,selectedSceneColor,sceneVisibility);
 
                 // Exactly one randomized touch artwork is rendered independently of
-                // the background scene: Tesla, ten established effects, and ten new ones.
+                // the background scene: Tesla, ten established effects, ten compact effects, and fifteen mathematical events.
                 vec3 touchTint=vec3(0.0);
                 vec3 touchAdornment=vec3(0.0);
                 for(int i=0;i<1;i++){
@@ -3362,8 +3362,8 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
                     if(s.z<0.0||s.z>6.2)continue;
                     float age=s.z;
                     int touchPacked=int(floor(fract(s.w)*1000.0+0.5))-2;
-                    int touchStyle=touchPacked/21;
-                    int touchRealm=touchPacked-touchStyle*21;
+                    int touchStyle=touchPacked/36;
+                    int touchRealm=touchPacked-touchStyle*36;
                     float touchVariant=worldHash(s.x*173.1+s.y*91.7+(uTime-age)*13.37);
                     float lifeFade=1.0-smoothstep(4.45,6.2,age);
                     float birthFade=smoothstep(0.0,0.14,age);
@@ -3653,8 +3653,209 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
                         }
                         float pulse=1.0+energy*(0.42+0.25*sin(age*5.0+touchVariant*4.0));
                         touchAdornment+=(eventColor*field+eventAccent*accent)*shortFade*reveal*pulse*0.72;
+                    }else if(touchRealm>=21&&touchRealm<=35){
+                        // Fifteen new mathematical touch artworks. Fixed loops and analytic
+                        // fields keep the workload bounded for the Pixel 8a. Five events
+                        // respond strongly to bass/mids/treble, five respond gently, and
+                        // five are deliberately independent of the music spectrum.
+                        float highDrive=clamp(uTouchSensitivity,0.70,1.75);
+                        float touchBass=clamp(lrBass,0.0,1.0);
+                        float touchMids=clamp(mids,0.0,1.0);
+                        float touchTreble=clamp(highs,0.0,1.0);
+                        float strongMotion=(touchBass*0.17+touchMids*0.12+touchTreble*0.075)*highDrive;
+                        float gentleMotion=(touchBass*0.045+touchMids*0.032+touchTreble*0.020)*highDrive;
+                        float strongLight=1.0+(touchBass*0.48+touchMids*0.34+touchTreble*0.28)*highDrive;
+                        float gentleLight=1.0+(touchBass*0.16+touchMids*0.12+touchTreble*0.10)*highDrive;
+                        float shrink=1.0-0.28*smoothstep(0.62,2.08,age);
+                        vec2 q=rot2(delta,age*(0.13+touchVariant*0.18))/shrink;
+                        float r=max(length(q),0.0001);
+                        float a=atan(q.y,q.x);
+                        float field=0.0;
+                        float accent=0.0;
+                        float response=1.0;
+                        float shortFade=fade*(1.0-smoothstep(1.34,2.12,age));
+                        float reveal=smoothstep(0.012,0.19,age);
+                        vec3 eventColor=touchScenePrimary(touchVariant*3.7+age*0.09+a*0.07,sceneType);
+                        vec3 eventAccent=touchSceneAccent(touchVariant*2.6-age*0.06+a*0.10,sceneType);
+
+                        if(touchRealm==21){ // Apollonian Crown — nested tangent-circle packing.
+                            float packScale=1.0+gentleMotion*0.24;
+                            float outer=exp(-abs(r-0.1545*packScale)*96.0)*0.62;
+                            float packing=0.0;
+                            for(int ci=0;ci<6;ci++){
+                                float fi=float(ci);
+                                float ca=fi*1.04719755+touchVariant*0.24;
+                                float cr=0.0515*packScale;
+                                vec2 cc=vec2(cos(ca),sin(ca))*(0.103*packScale);
+                                float d=length(q-cc);
+                                packing+=exp(-abs(d-cr)*112.0)*0.48;
+                                packing+=exp(-abs(d-cr*0.48)*96.0)*0.14;
+                            }
+                            float heart=exp(-abs(r-0.0515*packScale)*105.0)*0.40;
+                            field=outer+packing+heart;
+                            accent=exp(-abs(r-0.205)*120.0)*0.22;
+                            response=gentleLight;
+                        }else if(touchRealm==22){ // Penrose Starfold — fivefold kite/dart star geometry.
+                            float sector=1.25663706;
+                            float folded=abs(mod(a+sector*0.5,sector)-sector*0.5);
+                            float starRadius=0.115+0.078*cos(folded*5.0)+gentleMotion*0.10;
+                            field=exp(-abs(r-starRadius)*92.0)*0.72;
+                            field+=exp(-abs(sin(5.0*a+touchVariant*0.7))*54.0)*exp(-abs(r-0.12)*16.0)*0.24;
+                            field+=exp(-abs(r-(0.055+0.025*cos(10.0*a)))*78.0)*0.25;
+                            accent=exp(-abs(folded)*70.0)*exp(-abs(r-0.22)*24.0)*0.35;
+                            response=gentleLight;
+                        }else if(touchRealm==23){ // Fibonacci Seed Vortex — golden-angle phyllotaxis.
+                            for(int si=0;si<18;si++){
+                                float fi=float(si);
+                                float theta=fi*2.39996323+age*(0.35+strongMotion*1.8)+touchVariant*6.28318;
+                                float rr=sqrt((fi+0.5)/18.0)*(0.145+strongMotion*0.22);
+                                vec2 seedPoint=vec2(cos(theta),sin(theta))*rr;
+                                float sd=length(q-seedPoint);
+                                field+=exp(-sd*sd*(1750.0+fi*24.0))*(0.55+0.025*fi);
+                            }
+                            field+=exp(-abs(r-(0.018+age*0.025))*70.0)*0.20;
+                            accent=exp(-abs(r-0.17)*55.0)*0.18;
+                            response=strongLight;
+                        }else if(touchRealm==24){ // Harmonic Silk Loom — interwoven Lissajous strands.
+                            float silk=0.0;
+                            for(int li=0;li<12;li++){
+                                float u=float(li)/12.0*6.2831853;
+                                float x=0.135*sin(3.0*u+touchVariant*6.28318+age*0.8+strongMotion*2.0);
+                                float y=0.105*sin(4.0*u+1.1+age*0.55+strongMotion*1.5);
+                                vec2 p0=vec2(x,y);
+                                float v=u+0.52359878;
+                                vec2 p1=vec2(0.135*sin(3.0*v+touchVariant*6.28318+age*0.8+strongMotion*2.0),
+                                    0.105*sin(4.0*v+1.1+age*0.55+strongMotion*1.5));
+                                silk+=exp(-segmentDistance(q,p0,p1)*118.0);
+                            }
+                            field=clamp(silk*0.48,0.0,1.2);
+                            accent=exp(-abs(q.x-q.y*0.72)*65.0)*0.16;
+                            response=strongLight;
+                        }else if(touchRealm==25){ // Möbius Light Ribbon — half-twist ribbon projection.
+                            float twist=0.5*a+age*0.55+touchVariant*6.28318;
+                            float ribbonRadius=0.112+0.034*cos(twist*2.0)*(1.0+gentleMotion*1.6);
+                            float edgeA=exp(-abs(r-ribbonRadius-0.014*cos(twist))*105.0);
+                            float edgeB=exp(-abs(r-ribbonRadius+0.014*cos(twist))*105.0);
+                            float weave=0.5+0.5*cos(a*2.0+twist);
+                            field=(edgeA*(0.55+0.45*weave)+edgeB*(1.0-0.38*weave))*0.66;
+                            accent=exp(-abs(r-ribbonRadius)*30.0)*0.18;
+                            response=gentleLight;
+                        }else if(touchRealm==26){ // Inversion Halo — circle-inversion radial bands; audio independent.
+                            float inverted=0.105/(r+0.018);
+                            float bands=abs(sin(inverted*7.0+touchVariant*2.0+age*0.22));
+                            field=exp(-bands*42.0)*exp(-r*1.2)*0.78;
+                            field+=exp(-abs(r-0.165)*78.0)*0.30;
+                            accent=exp(-abs(r-0.055)*90.0)*0.22;
+                            response=1.0;
+                        }else if(touchRealm==27){ // Sierpiński Crystal Bloom — five bounded triangle-fold iterations.
+                            vec2 z=q*2.65+vec2(0.34,0.20);
+                            for(int it=0;it<5;it++){
+                                z=abs(z);
+                                if(z.x<z.y) z=z.yx;
+                                z=z*2.0-vec2(0.92,0.72);
+                            }
+                            float triEdge=abs(z.x+z.y-0.42);
+                            field=exp(-triEdge*34.0)*exp(-length(z)*0.48)*0.78;
+                            field+=exp(-abs(r-0.16)*72.0)*0.22;
+                            accent=exp(-dot(q,q)*180.0)*0.24;
+                            response=1.0;
+                        }else if(touchRealm==28){ // Hilbert Light Passage — order-two Hilbert polyline reveal.
+                            vec2 hp[16]=vec2[16](
+                                vec2(-0.12,-0.12),vec2(-0.12,-0.04),vec2(-0.04,-0.04),vec2(-0.04,-0.12),
+                                vec2(0.04,-0.12),vec2(0.12,-0.12),vec2(0.12,-0.04),vec2(0.04,-0.04),
+                                vec2(0.04,0.04),vec2(0.12,0.04),vec2(0.12,0.12),vec2(0.04,0.12),
+                                vec2(-0.04,0.12),vec2(-0.04,0.04),vec2(-0.12,0.04),vec2(-0.12,0.12));
+                            float path=2.0;
+                            float progress=clamp(age/1.55,0.0,1.0)*15.0;
+                            for(int hi=0;hi<15;hi++){
+                                if(float(hi)<=progress){
+                                    path=min(path,segmentDistance(q,hp[hi],hp[hi+1]));
+                                }
+                            }
+                            field=exp(-path*155.0)*0.88;
+                            accent=exp(-dot(q-hp[15],q-hp[15])*1250.0)*0.55;
+                            response=1.0;
+                        }else if(touchRealm==29){ // Gosper Dragonflow — hexagonal recursive-flow ribbon.
+                            float hexSector=1.04719755;
+                            float hf=abs(mod(a+hexSector*0.5,hexSector)-hexSector*0.5);
+                            float flowLine=abs(sin(hf*18.0-r*24.0+age*1.8+strongMotion*5.0+touchVariant));
+                            field=exp(-flowLine*32.0)*exp(-abs(r-0.105)*8.0)*0.82;
+                            field+=exp(-abs(sin(6.0*a-r*18.0+age*1.2))*42.0)*exp(-abs(r-0.16)*12.0)*0.26;
+                            accent=exp(-abs(r-0.19)*65.0)*0.18;
+                            response=strongLight;
+                        }else if(touchRealm==30){ // Turing Labyrinth Bloom — analytic reaction-diffusion motifs.
+                            float scale=19.0+strongMotion*18.0;
+                            float u=q.x*scale+2.2*sin(q.y*7.0+age*1.8+touchVariant*6.28318);
+                            float v=q.y*scale+2.0*sin(q.x*6.0-age*1.45);
+                            float spots=sin(u)*sin(v)+0.42*cos(u*0.72+v*0.84);
+                            field=exp(-abs(spots-0.16)*13.0)*0.82;
+                            field+=exp(-abs(spots+0.42)*18.0)*0.30;
+                            accent=exp(-abs(spots)*34.0)*0.22;
+                            response=strongLight;
+                        }else if(touchRealm==31){ // Radiolaria Mandala — Gielis superformula radial organism.
+                            float m=7.0+2.0*floor(touchVariant*2.0);
+                            float n1=0.62+strongMotion*0.65;
+                            float n2=1.15,n3=1.15;
+                            float t1=pow(abs(cos(m*a*0.25)),n2);
+                            float t2=pow(abs(sin(m*a*0.25)),n3);
+                            float sr=pow(max(t1+t2,0.001),-1.0/n1);
+                            float target=0.105+0.050*sr*(1.0+strongMotion*1.4);
+                            field=exp(-abs(r-target)*92.0)*0.84;
+                            field+=exp(-abs(r-target*0.55)*68.0)*0.24;
+                            accent=exp(-abs(sin(m*a*0.5))*42.0)*exp(-abs(r-target*1.12)*28.0)*0.24;
+                            response=strongLight;
+                        }else if(touchRealm==32){ // Fermat Spiral Convergence — three golden-spiral traces.
+                            float spiral=0.0;
+                            for(int si=0;si<3;si++){
+                                float offset=float(si)*2.0943951+touchVariant*6.28318;
+                                float phaseSpiral=a-offset-12.0*sqrt(r+0.002)+age*0.42;
+                                spiral=max(spiral,exp(-abs(sin(phaseSpiral))*45.0)*exp(-abs(r-0.105)*5.0));
+                            }
+                            field=spiral*0.86;
+                            field+=exp(-abs(r-0.035)*80.0)*0.22;
+                            accent=exp(-abs(r-0.18)*55.0)*0.18;
+                            response=gentleLight;
+                        }else if(touchRealm==33){ // Hyperbolic Glass Cathedral — Poincaré-disk geodesic arches.
+                            float disk=exp(-abs(r-0.19)*72.0)*0.20;
+                            float arches=0.0;
+                            for(int gi=0;gi<4;gi++){
+                                float gx=float(gi);
+                                float cx=(gx-1.5)*0.075;
+                                float radius=0.13+0.018*abs(gx-1.5);
+                                float gd=abs(length(q-vec2(cx,0.0))-radius);
+                                arches+=exp(-gd*92.0)*step(0.0,q.y+0.015)*0.55;
+                            }
+                            float ribs=exp(-abs(sin(a*8.0+0.35))*48.0)*exp(-abs(r-0.13)*12.0)*0.22;
+                            field=disk+arches+ribs;
+                            accent=exp(-abs(r-0.06)*90.0)*0.20;
+                            response=1.0;
+                        }else if(touchRealm==34){ // Delaunay Crystal Web — compact triangulated point network.
+                            float web=0.0;
+                            for(int ni=0;ni<7;ni++){
+                                float na=float(ni)*0.8975979+touchVariant*0.2;
+                                vec2 np=vec2(cos(na),sin(na))*(0.105+0.012*sin(age*1.4+float(ni)));
+                                web+=exp(-length(q-np)*105.0)*0.32;
+                                web+=exp(-segmentDistance(q,vec2(0.0),np)*118.0)*0.28;
+                                float nextA=na+0.8975979;
+                                vec2 nn=vec2(cos(nextA),sin(nextA))*0.105;
+                                web+=exp(-segmentDistance(q,np,nn)*108.0)*0.20;
+                            }
+                            field=clamp(web,0.0,1.2);
+                            accent=exp(-abs(r-0.17)*70.0)*0.20;
+                            response=gentleLight;
+                        }else{ // Caustic Wave Engraving — interference envelopes, audio independent.
+                            float w1=sin(q.x*34.0+q.y*13.0+age*0.8+touchVariant*6.28318);
+                            float w2=sin(q.y*31.0-q.x*11.0-age*0.65);
+                            float w3=sin((q.x+q.y)*27.0+age*0.52);
+                            float envelope=abs(w1+w2+w3);
+                            field=exp(-envelope*13.0)*0.78;
+                            field+=exp(-abs(w1-w2)*24.0)*0.22;
+                            accent=exp(-abs(w2-w3)*38.0)*0.18;
+                            response=1.0;
+                        }
+                        touchAdornment+=(eventColor*field+eventAccent*accent)*shortFade*reveal*response*0.74;
                     }
-                    // Twenty-one outcomes: Tesla, ten established designs, and ten new restrained designs.
+                    // Thirty-six outcomes: Tesla, ten established designs, ten compact designs, and fifteen new mathematical-art events.
                 }
 
                 // Touch adornments are independent of the active scene engine and
