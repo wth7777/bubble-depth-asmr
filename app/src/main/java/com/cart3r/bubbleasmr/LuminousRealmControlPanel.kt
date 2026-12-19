@@ -179,6 +179,7 @@ fun LuminousRealmControlPanel(
                         modifier = Modifier.weight(1f)
                     ) {
                         onUiClick()
+                        onNeonDimensionsChange(false)
                         onColorSchemeChange(paletteIndex)
                     }
                 }
@@ -192,7 +193,7 @@ fun LuminousRealmControlPanel(
                         modifier = Modifier.weight(1f)
                     ) {
                         onUiClick()
-                        onNeonDimensionsChange(!neonDimensionsEnabled)
+                        onNeonDimensionsChange(true)
                     }
                 }
             }

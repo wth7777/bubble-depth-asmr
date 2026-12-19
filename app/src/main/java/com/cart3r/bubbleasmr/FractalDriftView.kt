@@ -559,12 +559,11 @@ private class FractalRenderer(
     private var previousTouchOutcome = -1
     private var smoothSculptStrength = 0f
 
-    // Every touch cycle contains all eleven outcomes exactly once. Shuffling keeps
-    // the experience surprising while guaranteeing Tesla and the new liquid strands
-    // cannot disappear through an unlucky run of random draws.
+    // Every touch cycle contains all 21 outcomes exactly once. Shuffling keeps
+    // all established and new touch designs equally likely without immediate repeats.
     private fun nextTouchOutcome(): Int = synchronized(touchOutcomeBag) {
         if (touchOutcomeBag.isEmpty()) {
-            val next = (0..10).shuffled().toMutableList()
+            val next = (0..20).shuffled().toMutableList()
             if (next.firstOrNull() == previousTouchOutcome) {
                 val swapIndex = next.indexOfFirst { it != previousTouchOutcome }
                 if (swapIndex > 0) {
@@ -871,7 +870,7 @@ private class FractalRenderer(
         val creation = synchronized(seeds) {
             seeds.lastOrNull {
                 it.kind.toInt() == 2 &&
-                    ((kotlin.math.floor(it.kind * 1000f + 0.5f).toInt() - 2002) % 11) == 0
+                    ((kotlin.math.floor(it.kind * 1000f + 0.5f).toInt() - 2002) % 21) == 0
             }
         }
 
@@ -956,12 +955,12 @@ private class FractalRenderer(
                 synchronized(seeds) { seeds.clear() }
                 // Finger-down remains exclusively a live warp gesture. Choose one
                 // bounded touch outcome now; the one object is created only on ACTION_UP.
-                // Eleven equally likely outcomes are dealt from a shuffled no-repeat bag:
-                // Tesla, the nine established effects, and Liquid Kinked Strands.
-                // The packed seed stores style*11 + outcome in its fractional digits.
+                // Twenty-one equally likely outcomes are dealt from a shuffled no-repeat bag:
+                // Tesla, ten established effects, and ten new compact touch designs.
+                // The packed seed stores style*21 + outcome in its fractional digits.
                 val touchRealm = nextTouchOutcome()
                 val touchStyle = Random.nextInt(0, 10)
-                pendingTouchKind = 2.002f + touchStyle * 0.011f + touchRealm * 0.001f
+                pendingTouchKind = 2.002f + touchStyle * 0.021f + touchRealm * 0.001f
 
                 // Directional surprises remain, but happen less often
                 // and use smaller, gentler camera adjustments.
@@ -1748,6 +1747,31 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
                 float hue=fract(x*0.31+0.04);
                 vec3 c=hsv2rgb(vec3(hue,0.96,0.98));
                 return pow(max(c,vec3(0.0)),vec3(0.78))*1.18;
+            }
+
+            // Touch artwork inherits the active scene's visual identity. The seven
+            // selected moods drive their established palette; Neon Dimensions has a
+            // dedicated cyan / ultraviolet / magenta family independent of the mood.
+            vec3 touchScenePrimary(float x,int sceneType){
+                if(sceneType==4){
+                    float h=fract(x*0.37+0.04);
+                    vec3 cyan=vec3(0.035,0.88,1.0);
+                    vec3 violet=vec3(0.43,0.16,1.0);
+                    vec3 magenta=vec3(1.0,0.12,0.68);
+                    return h<0.5?mix(cyan,violet,smoothstep(0.05,0.48,h)*0.88):
+                        mix(violet,magenta,smoothstep(0.52,0.96,h)*0.92);
+                }
+                return moodPrimary(x);
+            }
+            vec3 touchSceneAccent(float x,int sceneType){
+                if(sceneType==4){
+                    float h=fract(x*0.29+0.31);
+                    vec3 mint=vec3(0.18,1.0,0.78);
+                    vec3 pink=vec3(1.0,0.20,0.76);
+                    vec3 blue=vec3(0.20,0.52,1.0);
+                    return h<0.5?mix(mint,blue,h*1.7):mix(blue,pink,(h-0.5)*1.7);
+                }
+                return moodAccent(x);
             }
 
             // Touches are captured in normalized screen space. Apply the same
@@ -3093,7 +3117,7 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
                 if(false && kaleidoWeight>0.001){
                     for(int ti=0;ti<2;ti++){
                         vec4 touchSeed=uSeeds[ti];
-                        int touchRealm=int(mod(floor(touchSeed.w*1000.0+0.5),10.0));
+                        int touchRealm=int(mod(floor(touchSeed.w*1000.0+0.5),21.0));
                         if(touchRealm==1 && touchSeed.z>=0.0 && touchSeed.z<6.5){
                             vec2 touchCenter=vec2((touchSeed.x-0.5)*aspect.x,0.5-touchSeed.y);
                             vec2 touchDelta=lrScreenUv-touchCenter;
@@ -3180,7 +3204,7 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
                 if(false && neuralWeight>0.001){
                     for(int ti=0;ti<2;ti++){
                         vec4 touchSeed=uSeeds[ti];
-                        int touchRealm=int(mod(floor(touchSeed.w*1000.0+0.5),10.0));
+                        int touchRealm=int(mod(floor(touchSeed.w*1000.0+0.5),21.0));
                         if(touchRealm==2 && touchSeed.z>=0.0 && touchSeed.z<7.0){
                             vec2 seedPlane=touchToRealmPlane(touchSeed.xy,aspect.x,cameraYaw,cameraDrift,turnPan,zoom);
                             seedPlane.y+=uCamera.y*0.13;
@@ -3330,8 +3354,7 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
                 col=mix(sky,selectedSceneColor,sceneVisibility);
 
                 // Exactly one randomized touch artwork is rendered independently of
-                // the background scene: nine established outcomes plus historical Tesla
-                // and the new liquid kinked-strand composition.
+                // the background scene: Tesla, ten established effects, and ten new ones.
                 vec3 touchTint=vec3(0.0);
                 vec3 touchAdornment=vec3(0.0);
                 for(int i=0;i<1;i++){
@@ -3339,8 +3362,8 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
                     if(s.z<0.0||s.z>6.2)continue;
                     float age=s.z;
                     int touchPacked=int(floor(fract(s.w)*1000.0+0.5))-2;
-                    int touchStyle=touchPacked/11;
-                    int touchRealm=touchPacked-touchStyle*11;
+                    int touchStyle=touchPacked/21;
+                    int touchRealm=touchPacked-touchStyle*21;
                     float touchVariant=worldHash(s.x*173.1+s.y*91.7+(uTime-age)*13.37);
                     float lifeFade=1.0-smoothstep(4.45,6.2,age);
                     float birthFade=smoothstep(0.0,0.14,age);
@@ -3390,11 +3413,12 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
                         float contactCorona=exp(-dot(delta,delta)*470.0);
                         float contactSpark=exp(-dot(delta,delta)*1720.0);
                         float electricalGain=dischargeFade*flicker*(0.88+musicEnergy*0.78);
-                        vec3 electricBlue=vec3(0.24,0.72,1.0);
-                        vec3 hotWhite=vec3(0.88,0.96,1.0);
-                        touchTint+=electricBlue*(boltHalo*0.88+boltCorona*0.18)*electricalGain;
+                        vec3 sceneBolt=touchScenePrimary(touchVariant*2.3+touchPhase*0.08,sceneType);
+                        vec3 sceneCorona=touchSceneAccent(touchVariant*1.7+touchPhase*0.05,sceneType);
+                        vec3 hotWhite=vec3(0.96,0.98,1.0);
+                        touchTint+=sceneBolt*(boltHalo*0.88+boltCorona*0.18)*electricalGain;
                         touchTint+=hotWhite*(boltCore*1.95)*electricalGain;
-                        touchTint+=electricBlue*contactCorona*(0.74+musicEnergy*0.54)*dischargeFade;
+                        touchTint+=sceneCorona*contactCorona*(0.74+musicEnergy*0.54)*dischargeFade;
                         touchTint+=hotWhite*contactSpark*(1.25+musicEnergy*0.68)*dischargeFade;
                     }else if(touchRealm==1){
                         float radius=length(delta);
@@ -3406,7 +3430,7 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
                         float spokes=exp(-abs(sin(angle*(5.0+mod(mode,6.0))+touchVariant*6.28318+age*0.7))*22.0);
                         float scallop=exp(-abs(sin(angle*8.0+radius*18.0-age*1.4))*20.0);
                         float circleShape=(ringA*0.85+ringB*0.42+spokes*exp(-radius*1.6)*0.30+scallop*0.22);
-                        vec3 circleHue=tropicalPrism(angle*0.28+radius*2.4+age*0.16+touchVariant*4.0);
+                        vec3 circleHue=touchScenePrimary(angle*0.28+radius*2.4+age*0.16+touchVariant*4.0,sceneType);
                         touchAdornment+=circleHue*circleShape*fade*0.82;
                     }else if(touchRealm>=2&&touchRealm<=5){
                         float particleFade=fade*(1.0-smoothstep(5.2,6.2,age));
@@ -3454,7 +3478,7 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
                                 vec2 neighborCenter=center+vec2(cos(neighborAngle),sin(neighborAngle))*particleDistance*0.88;
                                 trail=exp(-segmentDistance(lrScreenUv,particleCenter,neighborCenter)*92.0)*0.42;
                             }
-                            vec3 particleHue=tropicalPrism(seedA*2.7+age*0.11+touchVariant*3.0+float(touchRealm)*0.31);
+                            vec3 particleHue=touchScenePrimary(seedA*2.7+age*0.11+touchVariant*3.0+float(touchRealm)*0.31,sceneType);
                             vec3 orbLight=particleHue*particle+vec3(1.0,0.96,0.88)*orbHighlight*0.72;
                             touchAdornment+=orbLight*particleFade*(0.46+seedB*0.52);
                             touchAdornment+=particleHue*orbGlow*particleFade*(touchRealm==4?0.24:0.19)*
@@ -3462,7 +3486,7 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
                             touchAdornment+=particleHue*trail*particleFade*(touchRealm==5?0.62:(0.34+seedB*0.42));
                         }
                         float core=exp(-dot(delta,delta)*95.0)*particleFade*0.24;
-                        touchAdornment+=tropicalPrism(touchVariant*4.0+age*0.15)*core;
+                        touchAdornment+=touchSceneAccent(touchVariant*4.0+age*0.15,sceneType)*core;
                     }else if(touchRealm>=6&&touchRealm<=10){
                         float radius=max(length(delta),0.0001);
                         float angle=atan(delta.y,delta.x);
@@ -3532,17 +3556,105 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
                         }
                         float touchFade=fade*(1.0-smoothstep(4.8,6.2,age));
                         float reveal=smoothstep(0.02,0.24,age);
-                        vec3 proceduralHue=tropicalPrism(touchVariant*4.1+age*0.12+
-                            float(touchRealm)*0.47+angle*0.11);
+                        vec3 proceduralHue=touchScenePrimary(touchVariant*4.1+age*0.12+
+                            float(touchRealm)*0.47+angle*0.11,sceneType);
                         float pulse=1.0+lrBass*0.14*touchDrive+mids*0.10*touchDrive+
                             highs*0.13*touchDrive;
                         float edgeGlow=field*reveal*touchFade*pulse;
                         touchAdornment+=proceduralHue*edgeGlow*0.78;
-                        touchAdornment+=vec3(0.72,0.88,1.0)*pow(clamp(field,0.0,1.0),4.0)*
+                        touchAdornment+=touchSceneAccent(touchVariant+angle*0.07,sceneType)*pow(clamp(field,0.0,1.0),4.0)*
                             touchFade*(0.18+highs*0.18*touchDrive);
+                    }else if(touchRealm>=11&&touchRealm<=20){
+                        // Ten additional compact gestures. Each stays close to the finger,
+                        // uses a fixed small field budget, and fades completely in ~2 sec.
+                        float r=max(length(delta),0.0001);
+                        float a=atan(delta.y,delta.x);
+                        float drive=clamp(uTouchSensitivity,0.70,1.75);
+                        float energy=clamp(lrBass*0.16+mids*0.13+highs*0.11,0.0,0.34)*drive;
+                        float shortFade=fade*(1.0-smoothstep(1.30,2.05,age));
+                        float reveal=smoothstep(0.015,0.18,age);
+                        float field=0.0;
+                        float accent=0.0;
+                        vec3 eventColor=touchScenePrimary(touchVariant*3.1+age*0.10+a*0.08,sceneType);
+                        vec3 eventAccent=touchSceneAccent(touchVariant*2.2-age*0.07+a*0.11,sceneType);
+                        if(touchRealm==11){ // Liquid Glass Ripple: two fine concentric glass edges.
+                            float radius=0.035+age*(0.105+energy*0.035);
+                            field=exp(-abs(r-radius)*88.0)+0.48*exp(-abs(r-radius*0.62)*72.0);
+                            accent=exp(-abs(r-radius*1.16)*110.0)*0.26;
+                        }else if(touchRealm==12){ // Firefly Drift: four tiny lights, each on a short wandering arc.
+                            for(int fi=0;fi<4;fi++){
+                                float f=float(fi);
+                                float seed=worldHash(touchVariant*37.1+f*19.7);
+                                float ang=seed*6.28318+age*(0.45+seed*0.28);
+                                float dist=0.045+seed*0.105+age*0.018;
+                                vec2 q=vec2(cos(ang),sin(ang))*dist+
+                                    vec2(0.018*sin(age*1.7+f),0.014*cos(age*1.3+f*2.0));
+                                float dotGlow=exp(-dot(delta-q,delta-q)*(1050.0+seed*700.0));
+                                field+=dotGlow*(0.52+0.18*sin(age*5.0+f));
+                            }
+                        }else if(touchRealm==13){ // Petal Unfold: a small six-petal translucent flower.
+                            float petal=abs(sin(a*3.0+touchVariant*6.28318));
+                            float petalRadius=0.055+0.065*smoothstep(0.10,1.15,age)*petal;
+                            field=exp(-abs(r-petalRadius)*64.0)*(0.65+0.35*petal)+
+                                exp(-abs(r-0.025)*72.0)*0.35;
+                        }else if(touchRealm==14){ // Star Stitch: four pinpoints joined by hairline threads.
+                            vec2 p0=vec2(-0.105,-0.025),p1=vec2(-0.035,0.075);
+                            vec2 p2=vec2(0.050,-0.060),p3=vec2(0.115,0.030);
+                            float stitch=min(segmentDistance(delta,p0,p1),
+                                min(segmentDistance(delta,p1,p2),segmentDistance(delta,p2,p3)));
+                            field=exp(-stitch*stitch*5200.0)*0.42;
+                            field+=exp(-dot(delta-p0,delta-p0)*2200.0)*0.75+
+                                exp(-dot(delta-p1,delta-p1)*2200.0)*0.75+
+                                exp(-dot(delta-p2,delta-p2)*2200.0)*0.75+
+                                exp(-dot(delta-p3,delta-p3)*2200.0)*0.75;
+                        }else if(touchRealm==15){ // Suspended Dewdrop: one refractive bead with a soft rim.
+                            vec2 bead=delta/vec2(0.043,0.058);
+                            float br=length(bead);
+                            field=exp(-abs(br-0.88)*24.0)*0.48+(1.0-smoothstep(0.72,0.92,br))*0.12;
+                            accent=exp(-dot(bead-vec2(-0.27,-0.32),bead-vec2(-0.27,-0.32))*95.0)*0.72;
+                        }else if(touchRealm==16){ // Pearl Orbit: one pearl follows a short elliptical orbit.
+                            float orbit=age*1.65+touchVariant*6.28318;
+                            vec2 pearl=vec2(cos(orbit)*0.105,sin(orbit)*0.062);
+                            float trail=exp(-abs(dot(vec2(-sin(orbit),cos(orbit)),delta-pearl))*58.0)*
+                                exp(-length(delta-pearl)*8.0);
+                            field=exp(-dot(delta-pearl,delta-pearl)*1450.0)*0.9+trail*0.20;
+                            accent=exp(-dot(delta-pearl,delta-pearl)*260.0)*0.24;
+                        }else if(touchRealm==17){ // Ink Bloom: a compact soft cloud with a delicate outer contour.
+                            float warp=0.018*sin(a*5.0+age*1.4+touchVariant*6.28318)+
+                                0.012*cos(a*3.0-age*1.1);
+                            float cloud=exp(-pow(max(r-0.075-warp,0.0)*19.0,2.0));
+                            float edge=exp(-abs(r-0.105-warp)*48.0);
+                            field=cloud*0.22+edge*0.42;
+                        }else if(touchRealm==18){ // Prism Glint: tiny diamond and four restrained rays.
+                            vec2 q=rot2(delta,-0.785398);
+                            float diamond=abs(q.x)+abs(q.y);
+                            field=exp(-abs(diamond-0.045)*105.0)*0.68+
+                                exp(-abs(q.x)*180.0)*exp(-abs(q.y)*13.0)*0.18+
+                                exp(-abs(q.y)*180.0)*exp(-abs(q.x)*13.0)*0.18;
+                            accent=exp(-dot(delta,delta)*780.0)*0.40;
+                        }else if(touchRealm==19){ // Light Seed: one seed with two short curling tendrils.
+                            float curlA=abs(delta.y-(0.035*sin(delta.x*24.0+age*1.2)+0.018));
+                            float curlB=abs(delta.y-(-0.032*sin(delta.x*21.0-age*1.1)-0.012));
+                            float tendrils=exp(-curlA*95.0)*step(0.025,delta.x)*step(delta.x,0.13)+
+                                exp(-curlB*95.0)*step(0.025,delta.x)*step(delta.x,0.12);
+                            float seed=exp(-dot(delta-vec2(-0.015,0.0),delta-vec2(-0.015,0.0))*520.0);
+                            field=tendrils*0.38+seed*0.72;
+                        }else{ // Whisper Comet: one short curved flight with a fading dust tail.
+                            float travel=smoothstep(0.0,1.0,age/1.75);
+                            vec2 comet=mix(vec2(-0.105,0.055),vec2(0.105,-0.045),travel)+
+                                vec2(0.0,0.035*sin(travel*3.14159));
+                            vec2 tail=delta-comet;
+                            vec2 tailAxis=normalize(vec2(1.0,-0.55));
+                            float along=dot(tail,tailAxis);
+                            float across=abs(tail.x*tailAxis.y-tail.y*tailAxis.x);
+                            float dust=exp(-across*across*1150.0)*exp(-max(-along,0.0)*15.0)*
+                                smoothstep(-0.17,-0.015,along)*0.20;
+                            field=exp(-dot(delta-comet,delta-comet)*1150.0)*0.9+dust;
+                        }
+                        float pulse=1.0+energy*(0.42+0.25*sin(age*5.0+touchVariant*4.0));
+                        touchAdornment+=(eventColor*field+eventAccent*accent)*shortFade*reveal*pulse*0.72;
                     }
-                    // All eleven packed touch outcomes are handled above; realm zero is the
-                    // fingertip-anchored, branching Tesla-coil lightning discharge.
+                    // Twenty-one outcomes: Tesla, ten established designs, and ten new restrained designs.
                 }
 
                 // Touch adornments are independent of the active scene engine and
