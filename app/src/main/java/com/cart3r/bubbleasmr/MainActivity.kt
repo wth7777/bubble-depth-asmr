@@ -125,6 +125,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         hideSystemUi()
         migrateLegacyAmbiencePreferences()
+        migrateRetiredAtmospherePreferences()
         migrateLegacyHealingPreferences()
         migrateRestored432Preference()
         audio = AsmrAudioEngine(this)
@@ -143,7 +144,7 @@ class MainActivity : ComponentActivity() {
         setContent { StillwaterApp(audio, prefs, ::requestExternalMusicCapture, ::stopExternalMusicCapture, ::requestInternalAudioAnalysisPermission, sleepServiceState) }
     }
 
-    /** Preserve the user's old Summer Love and Air Pass switches/levels across the new seven-pad layout. */
+    /** Preserve legacy atmosphere preferences before the retired-pad cleanup. */
     private fun migrateLegacyAmbiencePreferences() {
         if (prefs.getBoolean("ambience_preferences_migrated_v1233", false)) return
         val edit = prefs.edit()
@@ -160,6 +161,21 @@ class MainActivity : ComponentActivity() {
             edit.putFloat("atmosphere_volume_6", prefs.getFloat("ogg_volume_3", 0.72f))
         }
         edit.putBoolean("ambience_preferences_migrated_v1233", true).apply()
+    }
+
+    /** Move the retained Air Pass pad into the compact five-loop layout and retire old slots. */
+    private fun migrateRetiredAtmospherePreferences() {
+        if (prefs.getBoolean("atmosphere_slots_compacted_v12476", false)) return
+        val edit = prefs.edit()
+        // Slot 6 was Air Pass in the seven-pad layout; slots 4 and 5 were retired.
+        edit.putBoolean("atmosphere_enabled_4", prefs.getBoolean("atmosphere_enabled_6", false))
+        edit.putFloat("atmosphere_volume_4", prefs.getFloat("atmosphere_volume_6", 0.72f))
+        edit.remove("atmosphere_enabled_5")
+        edit.remove("atmosphere_volume_5")
+        edit.remove("atmosphere_enabled_6")
+        edit.remove("atmosphere_volume_6")
+        edit.putBoolean("atmosphere_slots_compacted_v12476", true)
+        edit.apply()
     }
 
     /** One-time migration of legacy healing-frequency settings (4-channel index model)
@@ -397,8 +413,10 @@ private fun StillwaterApp(audio: AsmrAudioEngine, prefs: android.content.SharedP
         }
         mutableStateOf(mask and 0x3FFF)
     }
-    val oggVolumes = remember { mutableStateListOf(*(0..6).map { prefs.getFloat("atmosphere_volume_$it", 0.72f) }.toTypedArray()) }
-    val oggEnabled = remember { mutableStateListOf(*(0..6).map { prefs.getBoolean("atmosphere_enabled_$it", false) }.toTypedArray()) }
+    val oggVolumes = remember { mutableStateListOf(*(0..4).map { prefs.getFloat("atmosphere_volume_$it", 0.72f) }.toTypedArray()) }
+    val oggEnabled = remember { mutableStateListOf(*(0..4).map { prefs.getBoolean("atmosphere_enabled_$it", false) }.toTypedArray()) }
+    var underwaterEnabled by remember { mutableStateOf(prefs.getBoolean("underwater_enabled", false)) }
+    var underwaterVolume by remember { mutableStateOf(prefs.getFloat("underwater_volume", 0.72f).coerceIn(0f, 1f)) }
 
     // Binaural Beats — Sound Settings only; persisted per handoff
     var binauralEnabled by remember { mutableStateOf(prefs.getBoolean("binaural_enabled", false)) }
@@ -426,12 +444,12 @@ private fun StillwaterApp(audio: AsmrAudioEngine, prefs: android.content.SharedP
     // or any Sound Settings source is active, so screen-off playback is not throttled.
     LaunchedEffect(
         sleepService, playing, binauralEnabled, stereoAvailable, healingEnabledMask, sleepTimerFinished,
-        oggEnabled.toList(), coloredNoiseEnabled.toList()
+        oggEnabled.toList(), coloredNoiseEnabled.toList(), underwaterEnabled
     ) {
         sleepService?.setPlaybackActive(
             playing || (!sleepTimerFinished &&
                 ((binauralEnabled && stereoAvailable) || healingEnabledMask != 0 ||
-                    oggEnabled.any { it } || coloredNoiseEnabled.any { it }))
+                    oggEnabled.any { it } || coloredNoiseEnabled.any { it } || underwaterEnabled))
         )
     }
     LaunchedEffect(Unit) {
@@ -449,6 +467,8 @@ private fun StillwaterApp(audio: AsmrAudioEngine, prefs: android.content.SharedP
         }
         oggVolumes.forEachIndexed { index, level -> audio.setOggVolume(index, level) }
         oggEnabled.forEachIndexed { index, enabled -> audio.setOggEnabled(index, enabled) }
+        audio.setUnderwaterVolume(underwaterVolume)
+        audio.setUnderwaterEnabled(underwaterEnabled)
         coloredNoiseVolumes.forEachIndexed { index, level -> audio.setColoredNoiseVolume(index, level) }
         coloredNoiseEnabled.forEachIndexed { index, enabled -> audio.setColoredNoiseEnabled(index, enabled) }
         // Restore the full binaural state into the DSP before any UI interaction.
@@ -610,7 +630,7 @@ private fun StillwaterApp(audio: AsmrAudioEngine, prefs: android.content.SharedP
                     Spacer(Modifier.height(14.dp))
                     PlayOrb {
                         audio.playUiClick()
-                        if (selectedDrift == "fractal" && oggEnabled.any { it }) {
+                        if (selectedDrift == "fractal" && (oggEnabled.any { it } || underwaterEnabled)) {
                             onRequestInternalAudioAnalysisPermission()
                         }
                         playing = true
@@ -986,33 +1006,48 @@ private fun StillwaterApp(audio: AsmrAudioEngine, prefs: android.content.SharedP
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text("ATMOSPHERE SOUNDS", color = Gold, fontSize = 11.sp, letterSpacing = 2.sp, fontWeight = FontWeight.SemiBold)
                             Spacer(Modifier.weight(1f))
-                            Text("SEVEN AMBIENCES", color = Teal, fontSize = 9.sp, letterSpacing = 1.sp)
+                            Text("SIX AMBIENCES", color = Teal, fontSize = 9.sp, letterSpacing = 1.sp)
                         }
                         Text("Layer the spaces together. Each ambience has its own level.", color = Mist.copy(alpha = .82f), fontSize = 11.sp)
-                        val oggNames = listOf("Background Beat", "Alien Engine Room", "Industrial", "Engine Room", "LoFi", "Summer Love", "Air Pass")
-                        val oggSubtitles = listOf("Soft rhythmic atmosphere", "A distant living machine", "Low industrial texture", "Deep mechanical ambience", "Warm mellow drift", "Warm summer ambience", "Soft flowing air")
-                        val oggTints = listOf(Color(0xFF8FB9D2), Teal, Color(0xFFD6B99A), Lavender, Color(0xFFD5A7B5), Gold, Color(0xFF9BC7D8))
-                        for (rowStart in oggNames.indices step 3) {
+                        val oggNames = listOf("Background Beat", "Alien Engine Room", "Industrial", "Engine Room", "Air Pass")
+                        val oggSubtitles = listOf("Soft rhythmic atmosphere", "A distant living machine", "Low industrial texture", "Deep mechanical ambience", "Soft flowing air")
+                        val oggTints = listOf(Color(0xFF8FB9D2), Teal, Color(0xFFD6B99A), Lavender, Color(0xFF9BC7D8))
+                        for (rowStart in 0 until 6 step 3) {
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.Top) {
-                                for (index in rowStart until minOf(rowStart + 3, oggNames.size)) {
+                                for (index in rowStart until minOf(rowStart + 3, 6)) {
                                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                                        SoundPad(oggNames[index].uppercase(), oggSubtitles[index], oggEnabled[index],
-                                            oggTints[index], Modifier.fillMaxWidth().height(76.dp)) {
-                                            audio.playUiClick()
-                                            val next = !oggEnabled[index]
-                                            oggEnabled[index] = next
-                                            audio.setOggEnabled(index, next)
-                                            if (next) onRequestInternalAudioAnalysisPermission()
-                                            prefs.edit().putBoolean("atmosphere_enabled_$index", next).apply()
-                                        }
-                                        VolumeControl("${oggNames[index]} volume", oggVolumes[index], onPreview = audio::previewSlider) { level ->
-                                            oggVolumes[index] = level
-                                            audio.setOggVolume(index, level)
-                                            prefs.edit().putFloat("atmosphere_volume_$index", level).apply()
+                                        if (index < oggNames.size) {
+                                            SoundPad(oggNames[index].uppercase(), oggSubtitles[index], oggEnabled[index],
+                                                oggTints[index], Modifier.fillMaxWidth().height(76.dp)) {
+                                                audio.playUiClick()
+                                                val next = !oggEnabled[index]
+                                                oggEnabled[index] = next
+                                                audio.setOggEnabled(index, next)
+                                                if (next) onRequestInternalAudioAnalysisPermission()
+                                                prefs.edit().putBoolean("atmosphere_enabled_$index", next).apply()
+                                            }
+                                            VolumeControl("${oggNames[index]} volume", oggVolumes[index], onPreview = audio::previewSlider) { level ->
+                                                oggVolumes[index] = level
+                                                audio.setOggVolume(index, level)
+                                                prefs.edit().putFloat("atmosphere_volume_$index", level).apply()
+                                            }
+                                        } else {
+                                            SoundPad("UNDERWATER", "Dark water, soft pressure and rising bubbles", underwaterEnabled,
+                                                Color(0xFF70B8C5), Modifier.fillMaxWidth().height(76.dp)) {
+                                                audio.playUiClick()
+                                                underwaterEnabled = !underwaterEnabled
+                                                audio.setUnderwaterEnabled(underwaterEnabled)
+                                                prefs.edit().putBoolean("underwater_enabled", underwaterEnabled).apply()
+                                                if (underwaterEnabled) onRequestInternalAudioAnalysisPermission()
+                                            }
+                                            VolumeControl("Underwater volume", underwaterVolume, onPreview = audio::previewSlider) { level ->
+                                                underwaterVolume = level
+                                                audio.setUnderwaterVolume(level)
+                                                prefs.edit().putFloat("underwater_volume", level).apply()
+                                            }
                                         }
                                     }
                                 }
-                                repeat((rowStart + 3 - oggNames.size).coerceAtLeast(0)) { Spacer(Modifier.weight(1f)) }
                             }
                         }
                     }
