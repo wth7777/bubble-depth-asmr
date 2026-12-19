@@ -175,7 +175,7 @@ fun LuminousRealmControlPanel(
                     LuminousPaletteButton(
                         label = name,
                         tint = tint,
-                        selected = colorScheme == paletteIndex,
+                        selected = !neonDimensionsEnabled && colorScheme == paletteIndex,
                         modifier = Modifier.weight(1f)
                     ) {
                         onUiClick()
