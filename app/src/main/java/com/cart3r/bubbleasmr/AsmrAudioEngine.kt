@@ -508,51 +508,42 @@ class AsmrAudioEngine(context: Context) : SleepAudioParticipant {
         var sugarLow = 0.0
         var whisperLow = 0.0
 
-        // Underwater ambience state: two decorrelated filtered-noise beds plus a
-        // small fixed pool of resonant bubble voices. All arrays are allocated once
-        // on the render thread; the sample loop performs no object allocation.
+        // Deep-ocean ambience v2: a continuous, bubble-free water-column noise field.
+        // Independent stereo noise feeds are split into three broad, softly rounded
+        // bands (deep body, mid-water body, and a very restrained upper hush). Slow
+        // stochastic gain targets prevent a static noise-floor without a periodic LFO.
+        // Every state value lives on the existing render thread; no sample-loop allocations.
         var underwaterNoiseStateL = 0x41C64E6D
         var underwaterNoiseStateR = 0x2A6D365B
-        var underwaterEventState = 0x5EED1234
+        var underwaterModState = 0x5EED1234
         var underwaterLowL = 0.0
         var underwaterLowR = 0.0
         var underwaterBodyL = 0.0
         var underwaterBodyR = 0.0
         var underwaterMidL = 0.0
         var underwaterMidR = 0.0
+        var underwaterHighL = 0.0
+        var underwaterHighR = 0.0
         var underwaterGate = 0.0
-        val bubblePhase = DoubleArray(6)
-        val bubbleAge = DoubleArray(6) { -1.0 }
-        val bubbleDuration = DoubleArray(6)
-        val bubbleStartFrequency = DoubleArray(6)
-        val bubbleAmplitude = DoubleArray(6)
-        val bubbleDecay = DoubleArray(6)
-        val bubblePan = DoubleArray(6)
-        var nextBubbleVoice = 0
-        var bubbleEventCount = 0
-        var nextBubbleAt = 0.22
-        var clusteredBubbleAt = -1.0
+        var underwaterModCounter = 0
+        var underwaterNextModSample = (sampleRate * 2.7).toInt()
+        var underwaterLowMotion = 1.0
+        var underwaterBodyMotion = 1.0
+        var underwaterHushMotion = 1.0
+        var underwaterLowTarget = 1.0
+        var underwaterBodyTarget = 1.0
+        var underwaterHushTarget = 1.0
+
+        val underwaterLowAlpha = (2.0 * PI * 32.0 / sampleRate).coerceIn(0.0001, 0.25)
+        val underwaterBodyAlpha = (2.0 * PI * 125.0 / sampleRate).coerceIn(0.0001, 0.25)
+        val underwaterMidAlpha = (2.0 * PI * 420.0 / sampleRate).coerceIn(0.0001, 0.25)
+        val underwaterHighAlpha = (2.0 * PI * 1150.0 / sampleRate).coerceIn(0.0001, 0.25)
 
         fun nextUnderwaterRandom(): Double {
-            underwaterEventState = underwaterEventState xor (underwaterEventState shl 13)
-            underwaterEventState = underwaterEventState xor (underwaterEventState ushr 17)
-            underwaterEventState = underwaterEventState xor (underwaterEventState shl 5)
-            return ((underwaterEventState ushr 8) and 0x00FFFFFF).toDouble() / 16777215.0
-        }
-
-        fun triggerUnderwaterBubble() {
-            val voice = nextBubbleVoice
-            nextBubbleVoice = (nextBubbleVoice + 1) % bubbleAge.size
-            val radiusMeters = 0.00125 + nextUnderwaterRandom() * 0.00245
-            // Minnaert resonance in water at approximately atmospheric pressure:
-            // f ~= 20.63 / (2*pi*R). As a bubble rises and expands, its pitch falls.
-            bubbleStartFrequency[voice] = (20.63 / (2.0 * PI * radiusMeters)).coerceIn(620.0, 2850.0)
-            bubbleDuration[voice] = 0.17 + nextUnderwaterRandom() * 0.34
-            bubbleAmplitude[voice] = 0.018 + nextUnderwaterRandom() * 0.025
-            bubbleDecay[voice] = 5.0 + nextUnderwaterRandom() * 4.5
-            bubblePan[voice] = (nextUnderwaterRandom() - 0.5) * 0.34
-            bubbleAge[voice] = 0.0
-            bubblePhase[voice] = nextUnderwaterRandom() * 2.0 * PI
+            underwaterModState = underwaterModState xor (underwaterModState shl 13)
+            underwaterModState = underwaterModState xor (underwaterModState ushr 17)
+            underwaterModState = underwaterModState xor (underwaterModState shl 5)
+            return ((underwaterModState ushr 8) and 0x00FFFFFF).toDouble() / 16777215.0
         }
 
         // Stable per-render-thread PRNG/filter state. Brown is integrated white noise
@@ -619,10 +610,10 @@ class AsmrAudioEngine(context: Context) : SleepAudioParticipant {
                     right += sample
                 }
 
-                // Procedural underwater ambience. The bed is deliberately dark and
-                // bandwidth-limited; sparse resonant bubble events provide the close,
-                // liquid detail. Bubble radii use Minnaert resonance and a gentle
-                // downward pitch drift as each bubble expands while rising.
+                // Deep-ocean ambience v2. No bubbles, tones, pings, or discrete events.
+                // The sound is a continuous water-column field: broad low/mid bands
+                // with a restrained upper haze. Stochastic, slowly slewing band levels
+                // create gentle non-repeating movement rather than an obvious LFO.
                 val underwaterTarget = if (underwaterEnabled) 1.0 else 0.0
                 underwaterGate += (underwaterTarget - underwaterGate) *
                     if (underwaterTarget > underwaterGate) 0.00013 else 0.000065
@@ -631,63 +622,48 @@ class AsmrAudioEngine(context: Context) : SleepAudioParticipant {
                     underwaterNoiseStateR = underwaterNoiseStateR * 1664525 + 1013904223
                     val waterNoiseL = (((underwaterNoiseStateL ushr 8) and 0x00FFFFFF).toDouble() / 8388607.5) - 1.0
                     val waterNoiseR = (((underwaterNoiseStateR ushr 8) and 0x00FFFFFF).toDouble() / 8388607.5) - 1.0
-                    underwaterLowL += 0.0018 * (waterNoiseL - underwaterLowL)
-                    underwaterLowR += 0.0018 * (waterNoiseR - underwaterLowR)
-                    val waterHighL = waterNoiseL - underwaterLowL
-                    val waterHighR = waterNoiseR - underwaterLowR
-                    underwaterBodyL += 0.018 * (waterHighL - underwaterBodyL)
-                    underwaterBodyR += 0.018 * (waterHighR - underwaterBodyR)
-                    underwaterMidL += 0.045 * ((waterHighL - underwaterBodyL) - underwaterMidL)
-                    underwaterMidR += 0.045 * ((waterHighR - underwaterBodyR) - underwaterMidR)
-                    val pressureDrift = 0.88 + 0.12 * sin(2.0 * PI * 0.031 * clock + 0.7)
-                    val bedLeft = (underwaterLowL * 0.24 + underwaterBodyL * 0.075 + underwaterMidL * 0.026) * pressureDrift
-                    val bedRight = (underwaterLowR * 0.24 + underwaterBodyR * 0.075 + underwaterMidR * 0.026) * pressureDrift
-                    var bubbleLeft = 0.0
-                    var bubbleRight = 0.0
 
-                    if (underwaterEnabled) {
-                        if (clock >= nextBubbleAt) {
-                            triggerUnderwaterBubble()
-                            bubbleEventCount++
-                            val spacing = 0.16 + nextUnderwaterRandom() * nextUnderwaterRandom() * 0.88
-                            nextBubbleAt = clock + if (bubbleEventCount % 9 == 0) spacing + 0.62 else spacing
-                            if (nextUnderwaterRandom() < 0.27) {
-                                clusteredBubbleAt = clock + 0.045 + nextUnderwaterRandom() * 0.105
-                            }
-                        }
-                        if (clusteredBubbleAt >= 0.0 && clock >= clusteredBubbleAt) {
-                            triggerUnderwaterBubble()
-                            clusteredBubbleAt = -1.0
-                        }
+                    underwaterLowL += underwaterLowAlpha * (waterNoiseL - underwaterLowL)
+                    underwaterLowR += underwaterLowAlpha * (waterNoiseR - underwaterLowR)
+                    underwaterBodyL += underwaterBodyAlpha * (waterNoiseL - underwaterBodyL)
+                    underwaterBodyR += underwaterBodyAlpha * (waterNoiseR - underwaterBodyR)
+                    underwaterMidL += underwaterMidAlpha * (waterNoiseL - underwaterMidL)
+                    underwaterMidR += underwaterMidAlpha * (waterNoiseR - underwaterMidR)
+                    underwaterHighL += underwaterHighAlpha * (waterNoiseL - underwaterHighL)
+                    underwaterHighR += underwaterHighAlpha * (waterNoiseR - underwaterHighR)
+
+                    underwaterModCounter++
+                    if (underwaterModCounter >= underwaterNextModSample) {
+                        underwaterModCounter = 0
+                        underwaterNextModSample = (sampleRate * (2.5 + nextUnderwaterRandom() * 5.0)).toInt()
+                        underwaterLowTarget = 0.92 + nextUnderwaterRandom() * 0.16
+                        underwaterBodyTarget = 0.90 + nextUnderwaterRandom() * 0.20
+                        underwaterHushTarget = 0.86 + nextUnderwaterRandom() * 0.20
                     }
-                    for (voice in bubbleAge.indices) {
-                        val age = bubbleAge[voice]
-                        if (age < 0.0) continue
-                        if (age >= bubbleDuration[voice]) {
-                            bubbleAge[voice] = -1.0
-                            continue
-                        }
-                        val progress = (age / bubbleDuration[voice]).coerceIn(0.0, 1.0)
-                        val frequency = bubbleStartFrequency[voice] * (1.0 - 0.16 * progress)
-                        bubblePhase[voice] += 2.0 * PI * frequency / sampleRate
-                        if (bubblePhase[voice] > 2.0 * PI) bubblePhase[voice] -= 2.0 * PI
-                        val attack = 1.0 - exp(-age * 72.0)
-                        val envelope = attack * exp(-age * bubbleDecay[voice])
-                        val tone = (sin(bubblePhase[voice]) +
-                            0.075 * sin(bubblePhase[voice] * 2.03 + 0.4)) *
-                            envelope * bubbleAmplitude[voice]
-                        val pan = bubblePan[voice]
-                        bubbleLeft += tone * (0.5 - pan)
-                        bubbleRight += tone * (0.5 + pan)
-                        bubbleAge[voice] = age + 1.0 / sampleRate
-                    }
+                    underwaterLowMotion += 0.0000045 * (underwaterLowTarget - underwaterLowMotion)
+                    underwaterBodyMotion += 0.0000040 * (underwaterBodyTarget - underwaterBodyMotion)
+                    underwaterHushMotion += 0.0000035 * (underwaterHushTarget - underwaterHushMotion)
+
+                    // Difference-of-low-pass bands: approximately 32–125 Hz,
+                    // 125–420 Hz, and 420–1150 Hz. The upper band is intentionally
+                    // quiet; the sub-32 Hz component is excluded to avoid headphone rumble.
+                    val deepBandL = underwaterBodyL - underwaterLowL
+                    val deepBandR = underwaterBodyR - underwaterLowR
+                    val bodyBandL = underwaterMidL - underwaterBodyL
+                    val bodyBandR = underwaterMidR - underwaterBodyR
+                    val hushBandL = underwaterHighL - underwaterMidL
+                    val hushBandR = underwaterHighR - underwaterMidR
+
+                    val waterFieldL = deepBandL * 0.36 * underwaterLowMotion +
+                        bodyBandL * 0.25 * underwaterBodyMotion +
+                        hushBandL * 0.075 * underwaterHushMotion
+                    val waterFieldR = deepBandR * 0.36 * underwaterLowMotion +
+                        bodyBandR * 0.25 * underwaterBodyMotion +
+                        hushBandR * 0.075 * underwaterHushMotion
                     val underwaterLevel = underwaterGate * underwaterVolume.coerceIn(0f, 1f) *
-                        master * ambientGroupGain * 1.35
-                    left += (bedLeft * 0.92 + bubbleLeft) * underwaterLevel
-                    right += (bedRight * 0.92 + bubbleRight) * underwaterLevel
-                } else {
-                    for (voice in bubbleAge.indices) bubbleAge[voice] = -1.0
-                    clusteredBubbleAt = -1.0
+                        master * ambientGroupGain * 1.55
+                    left += waterFieldL * underwaterLevel
+                    right += waterFieldR * underwaterLevel
                 }
 
                 // 14 independent healing frequency channels with independent gates, phases and volumes.
