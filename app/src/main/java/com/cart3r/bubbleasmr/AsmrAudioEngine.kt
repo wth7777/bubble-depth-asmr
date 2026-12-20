@@ -661,7 +661,7 @@ class AsmrAudioEngine(context: Context) : SleepAudioParticipant {
                         bodyBandR * 0.25 * underwaterBodyMotion + hushBandR * 0.075 * underwaterHushMotion
                 }
                 // Continue feeding zero while disabled so the dark reflection tails decay.
-                underwaterDsp.process(waterFieldL * underwaterGate, waterFieldR * underwaterGate)
+                underwaterDsp.process(waterFieldL * underwaterGate, waterFieldR * underwaterGate, underwaterGate.toDouble())
                 val underwaterLevel = underwaterVolume.coerceIn(0f, 1f) * master *
                     ambientGroupGain * 1.85
                 left += underwaterDsp.outputLeft * underwaterLevel

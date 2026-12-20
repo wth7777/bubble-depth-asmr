@@ -1,12 +1,18 @@
 package com.cart3r.bubbleasmr
 
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.exp
+import kotlin.math.ln
+import kotlin.math.pow
+import kotlin.math.sin
+
 /**
- * Lightweight, stateful underwater post-processor for the dedicated ambience source.
- *
- * Processing chain: gently moving 4-pole low-pass (two cascaded biquads), a very
- * restrained pressure resonance, dark damped comb reflections, narrowed stereo,
- * and a mono low-frequency foundation. No allocations occur in process().
- * This processor must only receive the Underwater source, never the shared app mix.
+ * NF Audios-style underwater post-processing chain for the dedicated ambience source.
+ * 24 dB/octave low-pass, Q~2 pressure resonance, 0.35 Hz cutoff drift,
+ * dark ~1.1 s reverberation at 22% wet, narrowed stereo, and low-end mono/high-pass.
+ * Immersion automates all cues together: open/normal-width/dry at 0 to 600 Hz,
+ * narrow/dark/reverberant at 1. Only the Underwater source may enter this processor.
  */
 internal class UnderwaterAtmosphereDsp(private val sampleRate: Int) {
     init { require(sampleRate >= 8_000) }
@@ -18,53 +24,79 @@ internal class UnderwaterAtmosphereDsp(private val sampleRate: Int) {
 
     private data class BiquadState(var x1: Double = 0.0, var x2: Double = 0.0,
                                    var y1: Double = 0.0, var y2: Double = 0.0)
-    private class BiquadCoefficients {
+    private class Coefficients {
         var b0 = 0.0; var b1 = 0.0; var b2 = 0.0; var a1 = 0.0; var a2 = 0.0
         fun lowPass(cutoff: Double, q: Double, rate: Int) {
-            val w = 2.0 * Math.PI * cutoff / rate
-            val c = kotlin.math.cos(w); val alpha = kotlin.math.sin(w) / (2.0 * q)
-            val inv = 1.0 / (1.0 + alpha)
+            val w = 2.0 * PI * cutoff / rate
+            val c = cos(w); val alpha = sin(w) / (2.0 * q); val inv = 1.0 / (1.0 + alpha)
             b0 = (1.0 - c) * 0.5 * inv; b1 = (1.0 - c) * inv; b2 = b0
             a1 = -2.0 * c * inv; a2 = (1.0 - alpha) * inv
         }
         fun bandPass(cutoff: Double, q: Double, rate: Int) {
-            val w = 2.0 * Math.PI * cutoff / rate
-            val c = kotlin.math.cos(w); val alpha = kotlin.math.sin(w) / (2.0 * q)
-            val inv = 1.0 / (1.0 + alpha)
+            val w = 2.0 * PI * cutoff / rate
+            val c = cos(w); val alpha = sin(w) / (2.0 * q); val inv = 1.0 / (1.0 + alpha)
             b0 = alpha * inv; b1 = 0.0; b2 = -alpha * inv
             a1 = -2.0 * c * inv; a2 = (1.0 - alpha) * inv
+        }
+        fun highPass(cutoff: Double, q: Double, rate: Int) {
+            val w = 2.0 * PI * cutoff / rate
+            val c = cos(w); val alpha = sin(w) / (2.0 * q); val inv = 1.0 / (1.0 + alpha)
+            b0 = (1.0 + c) * 0.5 * inv; b1 = -(1.0 + c) * inv; b2 = b0
+            a1 = -2.0 * c * inv; a2 = (1.0 - alpha) * inv
+        }
+    }
+    private class DelayLine(size: Int, val feedback: Double) {
+        private val data = FloatArray(size.coerceAtLeast(1))
+        private var index = 0
+        var damping = 0.0
+        fun tick(input: Double, dampingAlpha: Double): Double {
+            val delayed = data[index].toDouble()
+            damping += dampingAlpha * (delayed - damping)
+            data[index] = (input + damping * feedback).toFloat()
+            if (++index == data.size) index = 0
+            return delayed
         }
     }
 
     private val lp1L = BiquadState(); private val lp1R = BiquadState()
     private val lp2L = BiquadState(); private val lp2R = BiquadState()
-    private val resonL = BiquadState(); private val resonR = BiquadState()
-    private val lp1 = BiquadCoefficients(); private val lp2 = BiquadCoefficients()
-    private val resonance = BiquadCoefficients()
+    private val resL = BiquadState(); private val resR = BiquadState()
+    private val hpL = BiquadState(); private val hpR = BiquadState()
+    private val lp1 = Coefficients(); private val lp2 = Coefficients()
+    private val resonance = Coefficients(); private val highPass = Coefficients()
 
-    private val delayAL = FloatArray((sampleRate * 0.109).toInt().coerceAtLeast(1))
-    private val delayBL = FloatArray((sampleRate * 0.149).toInt().coerceAtLeast(1))
-    private val delayAR = FloatArray((sampleRate * 0.127).toInt().coerceAtLeast(1))
-    private val delayBR = FloatArray((sampleRate * 0.163).toInt().coerceAtLeast(1))
-    private var indexAL = 0; private var indexBL = 0; private var indexAR = 0; private var indexBR = 0
-    private var dampAL = 0.0; private var dampBL = 0.0; private var dampAR = 0.0; private var dampBR = 0.0
+    // Four non-harmonic short combs per channel form a diffuse, dark room/plate tail.
+    // Feedback is derived from the requested ~1.1 s RT60, not used as a long echo delay.
+    private fun comb(seconds: Double): DelayLine {
+        val feedback = 10.0.pow((-3.0 * seconds) / 1.1)
+        return DelayLine((sampleRate * seconds).toInt(), feedback)
+    }
+    private val combL = arrayOf(comb(0.0297), comb(0.0371), comb(0.0411), comb(0.0533))
+    private val combR = arrayOf(comb(0.0311), comb(0.0359), comb(0.0437), comb(0.0509))
+    private val dampingAlpha = (2.0 * PI * 430.0 / sampleRate).coerceIn(0.0001, 0.5)
+    private val lowMonoAlpha = (2.0 * PI * 120.0 / sampleRate).coerceIn(0.0001, 0.5)
     private var lowL = 0.0; private var lowR = 0.0
-    private var phase = 0.0
-    private var samplesUntilCoefficientUpdate = 0
-    private val lowAlpha = (2.0 * Math.PI * 155.0 / sampleRate).coerceIn(0.0001, 0.5)
-    private val dampingAlpha = (2.0 * Math.PI * 680.0 / sampleRate).coerceIn(0.0001, 0.5)
-    private val feedback = 0.58
+    private var lfoPhase = 0.0
+    private var coefficientCounter = 0
+    private var currentImmersion = 0.0
+    private var targetImmersion = 0.0
+    private var smoothedImmersion = 0.0
 
-    init { updateCoefficients(560.0) }
+    init { updateCoefficients(20_000.0) }
 
-    /** Feed one stereo sample. Zero input is valid and lets reflection tails decay. */
-    fun process(inputLeft: Double, inputRight: Double) {
-        phase += 2.0 * Math.PI * 0.27 / sampleRate
-        if (phase >= 2.0 * Math.PI) phase -= 2.0 * Math.PI
-        if (++samplesUntilCoefficientUpdate >= 256) {
-            samplesUntilCoefficientUpdate = 0
-            val cutoff = (560.0 + 42.0 * kotlin.math.sin(phase) +
-                14.0 * kotlin.math.sin(phase * 0.37 + 0.8)).coerceIn(470.0, 650.0)
+    /** Input is the unprocessed Underwater source; immersion follows its enable/disable envelope. */
+    fun process(inputLeft: Double, inputRight: Double, immersion: Double) {
+        targetImmersion = immersion.coerceIn(0.0, 1.0)
+        // Smooth any small envelope discontinuity without delaying the intended transition.
+        smoothedImmersion += (targetImmersion - smoothedImmersion) * 0.000025
+        currentImmersion = smoothedImmersion.coerceIn(0.0, 1.0)
+
+        lfoPhase += 2.0 * PI * 0.35 / sampleRate
+        if (lfoPhase >= 2.0 * PI) lfoPhase -= 2.0 * PI
+        if (++coefficientCounter >= 128) {
+            coefficientCounter = 0
+            val logarithmicSweep = exp(ln(20_000.0) + (ln(600.0) - ln(20_000.0)) * currentImmersion)
+            val cutoff = (logarithmicSweep * (1.0 + 0.055 * sin(lfoPhase))).coerceIn(300.0, sampleRate * 0.45)
             updateCoefficients(cutoff)
         }
 
@@ -72,48 +104,42 @@ internal class UnderwaterAtmosphereDsp(private val sampleRate: Int) {
         val r1 = step(inputRight, lp1R, lp1)
         val l2 = step(l1, lp2L, lp2)
         val r2 = step(r1, lp2R, lp2)
-        // Q≈1.35 resonance is mixed quietly in parallel: a pressure cue, not a whistle.
-        val filteredL = l2 + step(inputLeft, resonL, resonance) * 0.045
-        val filteredR = r2 + step(inputRight, resonR, resonance) * 0.045
+        // A modest Q=2 band-pass bump around the moving cutoff supplies pressure resonance.
+        val resonantL = l2 + step(l1, resL, resonance) * (0.075 * currentImmersion)
+        val resonantR = r2 + step(r1, resR, resonance) * (0.075 * currentImmersion)
+        // A gentle 28 Hz high-pass prevents subsonic energy from dominating after darkening.
+        val trimmedL = step(resonantL, hpL, highPass)
+        val trimmedR = step(resonantR, hpR, highPass)
 
-        val readAL = delayAL[indexAL].toDouble(); val readBL = delayBL[indexBL].toDouble()
-        val readAR = delayAR[indexAR].toDouble(); val readBR = delayBR[indexBR].toDouble()
-        dampAL += dampingAlpha * (readAL - dampAL); dampBL += dampingAlpha * (readBL - dampBL)
-        dampAR += dampingAlpha * (readAR - dampAR); dampBR += dampingAlpha * (readBR - dampBR)
-        delayAL[indexAL] = (filteredL + dampAL * feedback).toFloat()
-        delayBL[indexBL] = (filteredL + dampBL * feedback).toFloat()
-        delayAR[indexAR] = (filteredR + dampAR * feedback).toFloat()
-        delayBR[indexBR] = (filteredR + dampBR * feedback).toFloat()
-        if (++indexAL == delayAL.size) indexAL = 0
-        if (++indexBL == delayBL.size) indexBL = 0
-        if (++indexAR == delayAR.size) indexAR = 0
-        if (++indexBR == delayBR.size) indexBR = 0
+        var wetL = 0.0; var wetR = 0.0
+        for (i in 0..3) {
+            wetL += combL[i].tick(trimmedL, dampingAlpha)
+            wetR += combR[i].tick(trimmedR, dampingAlpha)
+        }
+        wetL *= 0.25; wetR *= 0.25
+        val wetMix = 0.22 * currentImmersion
+        val reverberantL = trimmedL * (1.0 - wetMix) + wetL * wetMix
+        val reverberantR = trimmedR * (1.0 - wetMix) + wetR * wetMix
 
-        val wetL = (readAL + readBL) * 0.5
-        val wetR = (readAR + readBR) * 0.5
-        val reverberantL = filteredL * 0.86 + wetL * 0.14
-        val reverberantR = filteredR * 0.86 + wetR * 0.14
-
-        // Centre the low foundation; retain only 42% of the high-frequency side image.
-        lowL += lowAlpha * (reverberantL - lowL)
-        lowR += lowAlpha * (reverberantR - lowR)
+        // Stereo width moves from natural to 45%; content below 120 Hz is centred.
+        lowL += lowMonoAlpha * (reverberantL - lowL)
+        lowR += lowMonoAlpha * (reverberantR - lowR)
         val monoLow = (lowL + lowR) * 0.5
-        val highL = reverberantL - lowL
-        val highR = reverberantR - lowR
+        val highL = reverberantL - lowL; val highR = reverberantR - lowR
         val mid = (highL + highR) * 0.5
-        val side = (highL - highR) * 0.5 * 0.42
-        outputLeft = monoLow + mid + side
-        outputRight = monoLow + mid - side
+        val side = (highL - highR) * 0.5 * (1.0 - 0.55 * currentImmersion)
+        val compensation = 1.0 + 0.22 * currentImmersion
+        outputLeft = (monoLow + mid + side) * compensation
+        outputRight = (monoLow + mid - side) * compensation
     }
 
     private fun updateCoefficients(cutoff: Double) {
-        // Two Butterworth-ish low-pass sections provide a 24 dB/octave roll-off.
         lp1.lowPass(cutoff, 0.707, sampleRate)
         lp2.lowPass(cutoff, 0.707, sampleRate)
-        resonance.bandPass(cutoff, 1.35, sampleRate)
+        resonance.bandPass(cutoff, 2.0, sampleRate)
+        highPass.highPass(28.0, 0.707, sampleRate)
     }
-
-    private fun step(x: Double, s: BiquadState, c: BiquadCoefficients): Double {
+    private fun step(x: Double, s: BiquadState, c: Coefficients): Double {
         val y = c.b0 * x + c.b1 * s.x1 + c.b2 * s.x2 - c.a1 * s.y1 - c.a2 * s.y2
         s.x2 = s.x1; s.x1 = x; s.y2 = s.y1; s.y1 = y
         return y
