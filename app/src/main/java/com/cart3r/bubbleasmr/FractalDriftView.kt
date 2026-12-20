@@ -73,9 +73,20 @@ private data class LuminousSceneFrame(
  * Single-owner director for every original and new Luminous Realms scene.
  * One flat shuffled bag contains every individual design exactly once, giving
  * every design equal probability over a complete catalog pass. Only one scene
- * engine is active for any 25-second appearance.
+ * engine is active for each configurable design interval.
  */
 private class LuminousSceneDirector(seed: Float) {
+    private var lastSampleTime = 0f
+    private var intervalAnchorTime = 0f
+    @Volatile var intervalSeconds: Float = 25f
+        set(value) {
+            val bounded = value.coerceIn(5f, 30f)
+            if (field != bounded) {
+                field = bounded
+                intervalAnchorTime = lastSampleTime
+                cycle = -1
+            }
+        }
     private val random = Random((seed * 2_147_483_647f).toInt() xor 0x6D31A27)
     private val designBag = mutableListOf<Pair<Int, Int>>()
     private var cycle = -1
@@ -92,7 +103,7 @@ private class LuminousSceneDirector(seed: Float) {
     private fun familyCount(type: Int): Int = when (type) {
         0 -> 75 // Original fractal presets and mathematical fractal families
         1, 2 -> 16 // Kaleidoscope and neural collections
-        3 -> 59 // 45 existing Atlas designs + fourteen curated mathematical-art compositions
+        3 -> 60 // 59 mathematical designs plus Starship Passage
         else -> 4 // Neon Crystal Cathedral, Plasma Silk, Hyperbolic Neon, Living Neon Lattice
     }
 
@@ -141,14 +152,17 @@ private class LuminousSceneDirector(seed: Float) {
 
     fun sample(timeSeconds: Float, forcedType: Int? = null): LuminousSceneFrame {
         val safeTime = timeSeconds.coerceAtLeast(0f)
-        val targetCycle = (safeTime / 25f).toInt()
+        lastSampleTime = safeTime
+        val interval = intervalSeconds.coerceIn(5f, 30f)
+        val elapsedInSchedule = (safeTime - intervalAnchorTime).coerceAtLeast(0f)
+        val targetCycle = (elapsedInSchedule / interval).toInt()
         if (forcedType != lastForcedType) {
             cycle = targetCycle - 1
             lastForcedType = forcedType
             if (forcedType == null) designBag.clear() else neonDesignBag.clear()
         }
         while (cycle < targetCycle) advance(forcedType)
-        val phase = (safeTime / 25f) - targetCycle
+        val phase = (elapsedInSchedule / interval) - targetCycle
         // The outgoing scene retreats and fades through the same short window in
         // which the incoming scene begins its reveal. No long empty interval.
         val fadeOut = smoothstep(0.94f, 1.0f, phase)
@@ -220,6 +234,8 @@ class FractalDriftView(
     }
 
     fun setAudioReactive(value: Boolean) { renderer?.audioReactive = value }
+    /** Design dwell time, independent of the existing fade window. */
+    fun setDesignIntervalSeconds(value: Float) { renderer?.sceneIntervalSeconds = value.coerceIn(5f, 30f) }
     /** Continuous response gain: 0.12x..6.00x; 1.00x preserves the original response. */
     fun setAudioSensitivity(value: Float) {
         renderer?.audioSensitivity = value.coerceIn(0.12f, 6.00f)
@@ -583,6 +599,8 @@ private class FractalRenderer(
     // family, destination sequence, parameters and palette vary between launches.
     private val worldSeed = sessionSeed.seed
     private val sceneDirector = LuminousSceneDirector(worldSeed)
+    @Volatile var sceneIntervalSeconds = 25f
+        set(value) { field = value.coerceIn(5f, 30f); sceneDirector.intervalSeconds = field }
     private var lastAudioSampleNs = 0L
     private var smoothBass = 0f
     private var smoothMids = 0f
@@ -706,6 +724,7 @@ private class FractalRenderer(
                 56 -> "BELOUSOV_ZHABOTINSKY_WAVES"
                 57 -> "HYPERBOLIC_REALMS"
                 58 -> "MOIRE_OCEANS"
+                59 -> "STARSHIP_PASSAGE"
                 0 -> "HYPERBOLIC_TESSELLATION"
                 1 -> "APERIODIC_TILING"
                 2 -> "MODULO_GARDEN"
@@ -845,6 +864,7 @@ private class FractalRenderer(
             sceneFrame.visibility,
             sceneFrame.structuralVariant
         )
+        uniform1f("uSceneInterval", sceneIntervalSeconds.coerceIn(5f, 30f))
         uniform1f("uOpeningSpecies", sessionSeed.openingSpecies.toFloat())
         uniform1f("uThermalLevel", thermalStatus.toFloat())
         uniform1f("uMood",mood.toFloat())
@@ -1116,6 +1136,7 @@ private class FractalRenderer(
             uniform float uMood;
             uniform float uPalette;
             uniform vec4 uAtlasScene;  // scene type, family id, scene visibility, structural variant
+            uniform float uSceneInterval;
             uniform vec4 uSeeds[10];
             uniform vec4 uCamera;
             uniform vec4 uCreation;
@@ -1548,7 +1569,7 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
 
             // Sixteen distinct kaleidoscope families. Every family uses a different
             // geometric construction; the three deterministic visit variants alter
-            // its proportions without changing the 25-second realm cadence.
+            // its proportions without changing the configurable realm cadence.
             vec3 kaleidoFamilyFields(vec2 p,int style,float t,float bass,float mid,float treble,float air,float variation){
                 p=rot2(p,variation*0.42);
                 p*=0.86+variation*0.28;
@@ -2670,7 +2691,62 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
                 return clamp(edge+inner+tips,0.0,1.25);
             }
 
+
+            // STARSHIP PASSAGE: lightweight perspective-projected 2D starfield.
+            // A fixed pool of procedural points gives depth and outward travel without
+            // particles, feedback buffers, raymarching or a second render pipeline.
+            vec3 starshipPassage(vec2 p,float t,float seed,float bass,float mids,float highs){
+                vec2 uv=p*0.72;
+                float aspect=uResolution.x/max(uResolution.y,1.0);
+                uv.x*=aspect;
+                vec2 drift=vec2(0.035*sin(t*0.035+seed*8.0),0.025*cos(t*0.027+seed*5.0));
+                uv-=drift;
+                float radius=length(uv);
+                float nebula=exp(-abs(uv.y+0.18*sin(uv.x*2.1+t*0.025))*2.2)*
+                    exp(-abs(uv.x)*0.72);
+                vec3 col=vec3(0.003,0.006,0.020);
+                col+=vec3(0.018,0.025,0.085)*nebula*0.42;
+                col+=vec3(0.020,0.010,0.060)*exp(-length(uv-vec2(-0.42,0.22))*2.4)*0.22;
+                float travel=0.20+0.16*clamp(bass,0.0,1.0);
+                float sparkle=0.0;
+                vec3 starColor=vec3(0.0);
+                for(int i=0;i<64;i++){
+                    float fi=float(i);
+                    float h1=fract(sin(fi*127.1+seed*91.7)*43758.5453);
+                    float h2=fract(sin(fi*269.5+seed*17.3)*24634.6345);
+                    float speed=0.12+h1*0.72;
+                    float depth=fract(h2+ t*(travel*speed)*0.16);
+                    float z=mix(0.10,1.0,depth);
+                    vec2 origin=(vec2(h1*2.0-1.0,h2*2.0-1.0))*vec2(aspect,1.0);
+                    vec2 pos=origin*z*1.65;
+                    float d=length(uv-pos);
+                    float size=mix(0.0012,0.0065,depth);
+                    float core=exp(-d*d/(size*size));
+                    vec2 radial=normalize(pos+vec2(0.0001));
+                    float streakLength=depth*depth*(0.012+0.045*speed)*(1.0+highs*0.18);
+                    float along=dot(uv-pos,radial);
+                    float across=length((uv-pos)-radial*along);
+                    float streak=exp(-across*across/(size*size*0.42))*
+                        exp(-max(-along,0.0)/max(streakLength,0.001))*
+                        step(0.0,along)*0.28*depth;
+                    float intensity=(core+streak)*(0.35+depth*1.25);
+                    vec3 tint=mix(vec3(0.52,0.72,1.0),vec3(0.72,0.88,1.0),h1);
+                    tint=mix(tint,vec3(0.72,0.58,1.0),h2*0.42);
+                    tint=mix(tint,vec3(1.0,0.84,0.68),step(0.91,h1)*0.45);
+                    sparkle+=intensity;
+                    starColor+=tint*intensity;
+                }
+                col+=starColor*(0.52+0.22*mids);
+                col+=vec3(0.22,0.38,0.78)*smoothstep(0.015,0.16,sparkle)*0.10;
+                float edgeFade=1.0-smoothstep(0.82,1.55,radius);
+                col*=0.72+0.28*edgeFade;
+                col+=vec3(0.018,0.026,0.060)*bass*0.16;
+                col+=vec3(0.035,0.050,0.10)*highs*0.06;
+                return max(col,vec3(0.0));
+            }
+
             vec3 mathematicalAtlas(vec2 p,float t,float seed,float bass,float mids,float highs,int mode,float variant){
+                if(mode==59) return starshipPassage(p,t,seed,bass,mids,highs);
                 float phase=t+seed*97.0+variant*13.7;
                 // Music reshapes the mathematical coordinates, not just their brightness.
                 float macroDrive=clamp(bass*0.16,0.0,0.16);
@@ -2859,7 +2935,7 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
                 float fractalWeight=sceneType==0?1.0:0.0;
                 float kaleidoWeight=sceneType==1?1.0:0.0;
                 float neuralWeight=sceneType==2?1.0:0.0;
-                float leg=25.0;
+                float leg=clamp(uSceneInterval,5.0,30.0);
                 int cycle=int(floor(t/leg));
                 float lrPhaseLeg=fract(t/leg);
                 int family=sceneFamily;

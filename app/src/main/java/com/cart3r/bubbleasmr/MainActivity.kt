@@ -397,6 +397,7 @@ private fun StillwaterApp(audio: AsmrAudioEngine, prefs: android.content.SharedP
     // Sensitivity and palette selections for Luminous Realms fractal drift.
     // Continuous gain: 0.12x..6.00x; 1.0f preserves the original response.
     var audioSensitivity by remember { mutableStateOf(prefs.getFloat("luminous_audio_sensitivity", 1.0f)) }
+    var luminousDesignInterval by remember { mutableStateOf(prefs.getFloat("luminous_design_interval_seconds", 25f).coerceIn(5f, 30f)) }
     var mood by remember { mutableStateOf(prefs.getInt("luminous_mood", 0).coerceIn(0, 6)) }
     var neonDimensionsEnabled by remember { mutableStateOf(false) }
     var reactToOtherApps by remember { mutableStateOf(false) }
@@ -561,6 +562,7 @@ private fun StillwaterApp(audio: AsmrAudioEngine, prefs: android.content.SharedP
                     update = { view ->
                         view.setAudioReactive(true)
                         view.setAudioSensitivity(audioSensitivity)
+                        view.setDesignIntervalSeconds(luminousDesignInterval)
                         // The view is created after the palette is selected on the menu.
                         // Always synchronize the current selection when AndroidView updates.
                         view.setMood(mood)
@@ -874,6 +876,12 @@ private fun StillwaterApp(audio: AsmrAudioEngine, prefs: android.content.SharedP
                             LuminousRealmControlPanel(
                                 audioSensitivity = audioSensitivity,
                                 onAudioSensitivityChange = { audioSensitivity = it; fractalDriftView?.setAudioSensitivity(it) },
+                                designIntervalSeconds = luminousDesignInterval,
+                                onDesignIntervalChange = { value ->
+                                    luminousDesignInterval = value.coerceIn(5f, 30f)
+                                    prefs.edit().putFloat("luminous_design_interval_seconds", luminousDesignInterval).apply()
+                                    fractalDriftView?.setDesignIntervalSeconds(luminousDesignInterval)
+                                },
                                 colorScheme = mood,
                                 onColorSchemeChange = {
                                     mood = it.coerceIn(0, 6)
@@ -893,6 +901,7 @@ private fun StillwaterApp(audio: AsmrAudioEngine, prefs: android.content.SharedP
                                 },
                                 onUiClick = { audio.playUiClick() },
                                 onSensitivityPreview = { level, touching -> audio.previewSlider(level, touching) },
+                                onIntervalPreview = { level, touching -> audio.previewSlider(level, touching) },
                             )
                         }
                     }

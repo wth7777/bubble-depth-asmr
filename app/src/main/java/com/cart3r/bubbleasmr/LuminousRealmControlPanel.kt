@@ -78,6 +78,8 @@ private fun Modifier.luminousTopCenterIllumination(tint: Color, enabled: Boolean
 fun LuminousRealmControlPanel(
     audioSensitivity: Float,
     onAudioSensitivityChange: (Float) -> Unit,
+    designIntervalSeconds: Float,
+    onDesignIntervalChange: (Float) -> Unit,
     colorScheme: Int,
     onColorSchemeChange: (Int) -> Unit,
     reactToOtherApps: Boolean,
@@ -87,17 +89,25 @@ fun LuminousRealmControlPanel(
     onNeonDimensionsChange: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier,
     onUiClick: () -> Unit = {},
-    onSensitivityPreview: (Float, Boolean) -> Unit = { _, _ -> }
+    onSensitivityPreview: (Float, Boolean) -> Unit = { _, _ -> },
+    onIntervalPreview: (Float, Boolean) -> Unit = { _, _ -> }
 ) {
     val gain = audioSensitivity.coerceIn(0.12f, 6.00f)
     val sensitivityInteraction = remember { MutableInteractionSource() }
+    val interval = designIntervalSeconds.coerceIn(5f, 30f)
+    val intervalInteraction = remember { MutableInteractionSource() }
+    val intervalDragging by intervalInteraction.collectIsDraggedAsState()
+    LaunchedEffect(intervalDragging, interval) {
+        val previewLevel = ((interval - 5f) / 25f).coerceIn(0f, 1f)
+        onIntervalPreview(previewLevel, intervalDragging)
+    }
     val sensitivityDragging by sensitivityInteraction.collectIsDraggedAsState()
     LaunchedEffect(sensitivityDragging, gain) {
         val previewLevel = ((gain - 0.12f) / (6.00f - 0.12f)).coerceIn(0f, 1f)
         onSensitivityPreview(if (sensitivityDragging) previewLevel else 0f, sensitivityDragging)
     }
     DisposableEffect(Unit) {
-        onDispose { onSensitivityPreview(0f, false) }
+        onDispose { onSensitivityPreview(0f, false); onIntervalPreview(0f, false) }
     }
     val palettes = listOf(
         Triple("Cosmic Blue", Color(0xFF79A9F5), 0),
@@ -157,6 +167,31 @@ fun LuminousRealmControlPanel(
                 Text("SUBTLE", color = LrMist.copy(alpha = 0.62f), fontSize = 8.sp, letterSpacing = 0.8.sp)
                 Text("ORIGINAL", color = LrMist.copy(alpha = 0.62f), fontSize = 8.sp, letterSpacing = 0.8.sp)
                 Text("BUMP", color = LrMist.copy(alpha = 0.62f), fontSize = 8.sp, letterSpacing = 0.8.sp)
+            }
+        }
+
+        Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text("DESIGN INTERVAL", color = LrPearl, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 1.sp)
+                Spacer(Modifier.weight(1f))
+                Text("${interval.roundToInt()} seconds", color = LrTeal, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+            }
+            Slider(
+                value = interval,
+                onValueChange = { onDesignIntervalChange(it.coerceIn(5f, 30f)) },
+                valueRange = 5f..30f,
+                interactionSource = intervalInteraction,
+                colors = SliderDefaults.colors(
+                    thumbColor = LrPearl,
+                    activeTrackColor = LrTeal,
+                    inactiveTrackColor = Color(0x557C9BA7),
+                    activeTickColor = Color.Transparent,
+                    inactiveTickColor = Color.Transparent
+                )
+            )
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Text("5 SEC", color = LrMist.copy(alpha = 0.62f), fontSize = 8.sp, letterSpacing = 0.8.sp)
+                Text("30 SEC", color = LrMist.copy(alpha = 0.62f), fontSize = 8.sp, letterSpacing = 0.8.sp)
             }
         }
 
