@@ -12,8 +12,8 @@ android {
         applicationId = "com.cart3r.bubbleasmr"
         minSdk = 26
         targetSdk = 35
-        versionCode = 112
-        versionName = "1.24.79"
+        versionCode = 113
+        versionName = "1.24.80"
     }
 
     signingConfigs {

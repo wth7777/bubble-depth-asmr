@@ -425,6 +425,9 @@ private fun StillwaterApp(audio: AsmrAudioEngine, prefs: android.content.SharedP
     var binauralCarrierHz by remember { mutableStateOf(prefs.getFloat("binaural_carrier_hz", 400f)) }
     var binauralBeatHz by remember { mutableStateOf(prefs.getFloat("binaural_beat_hz", 6f)) }
     var binauralVolume by remember { mutableStateOf(prefs.getFloat("binaural_volume", 0.06f)) }
+    // 8D Experience is a separate Sound Settings source, independent of binaural presets.
+    var eightDEnabled by remember { mutableStateOf(prefs.getBoolean("eight_d_enabled", false)) }
+    var eightDVolume by remember { mutableStateOf(prefs.getFloat("eight_d_volume", 0.045f).coerceIn(0f, 0.10f)) }
     var stereoAvailable by remember { mutableStateOf(audio.isBinauralAvailable()) }
     val coloredNoiseNames = listOf("Brown Noise", "Pink Noise", "White Noise")
     val coloredNoiseSubtitles = listOf("Deep, exhaust-fan-like rumble", "Soft, balanced broadband wash", "Even, airy broadband hiss")
@@ -443,12 +446,12 @@ private fun StillwaterApp(audio: AsmrAudioEngine, prefs: android.content.SharedP
     // Promote the audio owner to a media-playback foreground service while a drift
     // or any Sound Settings source is active, so screen-off playback is not throttled.
     LaunchedEffect(
-        sleepService, playing, binauralEnabled, stereoAvailable, healingEnabledMask, sleepTimerFinished,
+        sleepService, playing, binauralEnabled, eightDEnabled, stereoAvailable, healingEnabledMask, sleepTimerFinished,
         oggEnabled.toList(), coloredNoiseEnabled.toList(), underwaterEnabled
     ) {
         sleepService?.setPlaybackActive(
             playing || (!sleepTimerFinished &&
-                ((binauralEnabled && stereoAvailable) || healingEnabledMask != 0 ||
+                ((binauralEnabled && stereoAvailable) || (eightDEnabled && stereoAvailable) || healingEnabledMask != 0 ||
                     oggEnabled.any { it } || coloredNoiseEnabled.any { it } || underwaterEnabled))
         )
     }
@@ -481,9 +484,15 @@ private fun StillwaterApp(audio: AsmrAudioEngine, prefs: android.content.SharedP
         }
         audio.setBinauralVolume(binauralVolume)
         audio.setBinauralEnabled(binauralEnabled)
+        audio.setEightDVolume(eightDVolume)
+        audio.setEightDEnabled(eightDEnabled && stereoAvailable)
         // Persist Luminous Realms sensitivity and palette.
         audioSensitivity = prefs.getFloat("luminous_audio_sensitivity", 1.0f)
         mood = prefs.getInt("luminous_mood", 0).coerceIn(0, 6)
+    }
+    LaunchedEffect(eightDEnabled, eightDVolume, stereoAvailable) {
+        audio.setEightDVolume(eightDVolume)
+        audio.setEightDEnabled(eightDEnabled && stereoAvailable)
     }
     LaunchedEffect(expandedSoundSection) {
         if (expandedSoundSection != null) {
@@ -1212,6 +1221,48 @@ private fun StillwaterApp(audio: AsmrAudioEngine, prefs: android.content.SharedP
                                 onChannelTest = { channel -> audio.setBinauralChannelTest(channel) },
                                 onTestClick = { audio.playUiClick() },
                                 onSliderPreview = { level, touching -> audio.previewSlider(level, touching) }
+                            )
+                            Spacer(Modifier.height(6.dp))
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(Modifier.weight(1f)) {
+                                    Text("8D EXPERIENCE", color = binauralGold, fontSize = 11.sp, letterSpacing = 1.8.sp, fontWeight = FontWeight.SemiBold)
+                                    Text("A soft seed shaker circles around you · 35-second orbit", color = binauralMist, fontSize = 11.sp)
+                                }
+                                Switch(
+                                    checked = eightDEnabled,
+                                    enabled = stereoAvailable,
+                                    onCheckedChange = { enabled ->
+                                        audio.playUiClick()
+                                        eightDEnabled = enabled
+                                        prefs.edit().putBoolean("eight_d_enabled", enabled).apply()
+                                        audio.setEightDEnabled(enabled)
+                                    }
+                                )
+                            }
+                            Text(
+                                "8D VOLUME · ${(eightDVolume / 0.10f * 100f).toInt()}%",
+                                color = binauralGold,
+                                fontSize = 10.sp,
+                                letterSpacing = 1.2.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Slider(
+                                value = eightDVolume,
+                                onValueChange = { value ->
+                                    eightDVolume = value
+                                    prefs.edit().putFloat("eight_d_volume", value).apply()
+                                    audio.setEightDVolume(value)
+                                },
+                                valueRange = 0f..0.10f,
+                                enabled = stereoAvailable
+                            )
+                            Text(
+                                if (stereoAvailable) "Use stereo headphones. The motion is slow and continuous, with a gentle fade in and out. This control does not alter any binaural preset." else "Connect stereo headphones to use the 8D Experience.",
+                                color = binauralMist.copy(alpha = 0.78f),
+                                fontSize = 10.sp
                             )
                         }
                     }

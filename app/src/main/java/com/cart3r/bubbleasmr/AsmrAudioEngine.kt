@@ -25,6 +25,7 @@ import kotlin.math.tanh
 import com.cart3r.bubbleasmr.audio.SleepAudioParticipant
 import com.cart3r.bubbleasmr.audio.BinauralBeatSynthesizer
 import com.cart3r.bubbleasmr.audio.BinauralBeatPresets
+import com.cart3r.bubbleasmr.audio.EightDExperienceDsp
 import com.cart3r.bubbleasmr.audio.StillwaterPlaybackService
 
 /** Eighteen-layer procedural sound playground with an independent stereo binaural generator. */
@@ -373,6 +374,9 @@ class AsmrAudioEngine(context: Context) : SleepAudioParticipant {
     private val binauralSynthesizer = BinauralBeatSynthesizer(sampleRate)
     /** Reusable zeroed buffer for binaural render output (no per-frame allocation). */
     private val binauralBuffer = FloatArray(512 * 2)
+    /** Independent 8D shaker experience; shares this engine's stereo AudioTrack only. */
+    private val eightDExperience = EightDExperienceDsp(sampleRate)
+    private val eightDBuffer = FloatArray(512 * 2)
     /** User-controlled binaural amplitude (0.0-0.15), independent of Sleep Timer group gain. */
     @Volatile private var binauralAmplitude = 0.06f
     /** Sleep Timer group envelope gain applied to binaural output. */
@@ -572,6 +576,8 @@ class AsmrAudioEngine(context: Context) : SleepAudioParticipant {
             // block and repeatedly summed all 512 samples into each output frame.
             for (j in binauralBuffer.indices) binauralBuffer[j] = 0f
             binauralSynthesizer.renderInto(binauralBuffer, frames)
+            for (j in eightDBuffer.indices) eightDBuffer[j] = 0f
+            eightDExperience.renderInto(eightDBuffer, frames)
 
             for (i in 0 until frames) {
                 val master = ambientVolume.coerceIn(0f, 1f).toDouble()
@@ -959,9 +965,13 @@ class AsmrAudioEngine(context: Context) : SleepAudioParticipant {
                 // Add this frame's independently generated left/right binaural samples.
                 left += binauralBuffer[i * 2].toDouble() * binauralGroupGain * binauralRouteGain
                 right += binauralBuffer[i * 2 + 1].toDouble() * binauralGroupGain * binauralRouteGain
-
-                buffer[i * 2] = (tanh(left) * masterGain + tanh(healingLeft) * healingGain).toFloat()
-                buffer[i * 2 + 1] = (tanh(right) * masterGain + tanh(healingRight) * healingGain).toFloat()
+                // Keep 8D on its own gain path: the Sound Settings timer and stereo
+                // headphone route apply, but the unrelated sound-playground master
+                // slider and binaural preset state do not.
+                val eightDLeft = eightDBuffer[i * 2].toDouble() * binauralGroupGain * binauralRouteGain
+                val eightDRight = eightDBuffer[i * 2 + 1].toDouble() * binauralGroupGain * binauralRouteGain
+                buffer[i * 2] = (tanh(left) * masterGain + eightDLeft + tanh(healingLeft) * healingGain).toFloat()
+                buffer[i * 2 + 1] = (tanh(right) * masterGain + eightDRight + tanh(healingRight) * healingGain).toFloat()
                 healingBuffer[i * 2] = tanh(healingLeft).toFloat()
                 healingBuffer[i * 2 + 1] = tanh(healingRight).toFloat()
                 clock += 1.0 / sampleRate
@@ -1100,6 +1110,20 @@ class AsmrAudioEngine(context: Context) : SleepAudioParticipant {
             current.copy(enabled = enabled, amplitude = binauralAmplitude.coerceIn(0.0f, 0.15f))
         )
     }
+
+    /** Enable the standalone 8D seed-shaker experience without changing binaural presets. */
+    fun setEightDEnabled(enabled: Boolean) {
+        eightDEnabled = enabled
+        eightDExperience.setEnabled(enabled, eightDVolume)
+    }
+
+    /** Independent 8D output level; does not change the binaural-beat volume. */
+    @Volatile private var eightDVolume = EightDExperienceDsp.DEFAULT_VOLUME.toFloat()
+    fun setEightDVolume(volume: Float) {
+        eightDVolume = volume.coerceIn(0f, EightDExperienceDsp.MAX_VOLUME.toFloat())
+        eightDExperience.setEnabled(eightDEnabled, eightDVolume)
+    }
+    @Volatile private var eightDEnabled = false
 
     /** Set binaural beat to a preset. Safe to call from UI thread. */
     fun setBinauralPreset(preset: BinauralBeatPresets.Preset) {
