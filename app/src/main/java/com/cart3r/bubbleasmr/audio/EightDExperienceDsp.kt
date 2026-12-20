@@ -9,13 +9,9 @@ import kotlin.math.max
 import kotlin.math.sin
 
 /**
- * Standalone 8D seed-shaker source for Stillwater's existing stereo render thread.
- * Uses an analytical binaural model (interaural delay, frequency-dependent head
- * shadow and restrained pinna coloration). It owns no AudioTrack and never alters
- * the independent binaural-tone synthesizer or its presets. A measured HRIR data
- * set can replace this filter stage without changing the control surface.
- *
- * renderInto() is block-based and allocation-free after construction.
+ * Procedural rolling egg-shaker with smooth binaural orbit and slow near/far travel.
+ * Uses a PhISEM-inspired overlapping collision model (not a literal STK port).
+ * Owns no AudioTrack; renderInto() is allocation-free after construction.
  */
 class EightDExperienceDsp(private val sampleRate: Int = 44_100) {
     private data class Command(val enabled: Boolean, val volume: Double)
@@ -27,26 +23,23 @@ class EightDExperienceDsp(private val sampleRate: Int = 44_100) {
     private var gainStep = 0.0
     private var orbitSample = 0L
     private var randomState = 0x61C88647
+
     private var previousNoise = 0.0
     private var highPassState = 0.0
-    private var noiseLow = 0.0
-    private var grainSamplesRemaining = 0
-    private var grainEnvelope = 0.0
-    private var grainDurationSamples = 0
-    private var grainAgeSamples = 0
-    private var grainLevel = 0.0
-    private var grainsRemainingInStroke = 0
-    private var samplesUntilGrain = 0
-    private var samplesUntilStroke = (sampleRate * 1.15).toInt()
-    private val delayLeft = DoubleArray(64)
-    private val delayRight = DoubleArray(64)
+    private var shellLowState = 0.0
+    private var shellBodyState = 0.0
+    private var roomLowState = 0.0
+    private var eventCountdown = 0
+    private val voiceEnvelope = DoubleArray(16)
+    private val voiceDecay = DoubleArray(16)
+    private var nextVoice = 0
+
+    private val delayLine = DoubleArray(2_048)
     private var delayWrite = 0
     private var shadowLeft = 0.0
     private var shadowRight = 0.0
     private var pinnaLowLeft = 0.0
     private var pinnaLowRight = 0.0
-    private var lastAzimuth = 0.0
-    private var lastElevation = 0.0
 
     init { require(sampleRate >= 8_000) }
 
@@ -60,8 +53,8 @@ class EightDExperienceDsp(private val sampleRate: Int = 44_100) {
         if (command != null) {
             if (command.enabled && !active) {
                 orbitSample = 0L
-                samplesUntilStroke = (sampleRate * 0.85).toInt()
-                grainsRemainingInStroke = 0
+                eventCountdown = 0
+                voiceEnvelope.fill(0.0)
             }
             active = command.enabled
             targetGain = if (command.enabled) command.volume else 0.0
@@ -71,13 +64,18 @@ class EightDExperienceDsp(private val sampleRate: Int = 44_100) {
 
         val twoPi = 2.0 * PI
         val orbitPeriod = sampleRate.toDouble() * ORBIT_SECONDS
+        val distancePeriod = orbitPeriod * DISTANCE_CYCLE_ORBITS
         val maxDelay = sampleRate * 0.00062
-        val noiseHighPassCoeff = exp(-twoPi * 1_350.0 / sampleRate)
-        val noiseLowPass = 1.0 - exp(-twoPi * 7_800.0 / sampleRate)
+        val highPassCoeff = exp(-twoPi * 1_100.0 / sampleRate)
+        val shellLowAlpha = 1.0 - exp(-twoPi * 3_100.0 / sampleRate)
+        val shellBodyAlpha = 1.0 - exp(-twoPi * 780.0 / sampleRate)
+        val nearAlpha = 1.0 - exp(-twoPi * 17_000.0 / sampleRate)
+        val farAlpha = 1.0 - exp(-twoPi * 3_700.0 / sampleRate)
         val pinnaFrontAlpha = 1.0 - exp(-twoPi * 5_800.0 / sampleRate)
         val pinnaBackAlpha = 1.0 - exp(-twoPi * 8_100.0 / sampleRate)
-        val nearAlpha = 1.0 - exp(-twoPi * 18_000.0 / sampleRate)
-        val farAlphaAt6500 = 1.0 - exp(-twoPi * 6_500.0 / sampleRate)
+        val reflectionA = (sampleRate * 0.017).toInt().coerceIn(1, delayLine.size - 1)
+        val reflectionB = (sampleRate * 0.029).toInt().coerceIn(1, delayLine.size - 1)
+        val eventRateBase = sampleRate / 92.0
 
         for (frame in 0 until frameCount) {
             if (gainRampRemaining > 0) {
@@ -86,64 +84,87 @@ class EightDExperienceDsp(private val sampleRate: Int = 44_100) {
                 if (gainRampRemaining == 0) gain = targetGain
             } else gain = targetGain
 
-            if (samplesUntilStroke <= 0) {
-                grainsRemainingInStroke = 5 + nextRandomInt(5)
-                samplesUntilGrain = 0
-                samplesUntilStroke = (sampleRate * (1.35 + nextRandom() * 1.05)).toInt()
+            // Dense, irregular bead collisions. A 16-step rhythmic energy contour
+            // gives a soft chick-ahh-chuh pulse without ever stopping the texture.
+            if (eventCountdown <= 0) {
+                val beatPhase = (orbitSample.toDouble() / sampleRate * SHAKER_CYCLE_HZ) % 1.0
+                val step = ((beatPhase * 8.0).toInt()).coerceIn(0, 7)
+                val accent = when (step) {
+                    0 -> 1.00
+                    1 -> 0.73
+                    2 -> 0.86
+                    3 -> 0.68
+                    4 -> 0.94
+                    5 -> 0.72
+                    6 -> 0.82
+                    else -> 0.66
+                }
+                val voice = nextVoice
+                nextVoice = (nextVoice + 1) % voiceEnvelope.size
+                val duration = (sampleRate * (0.026 + nextRandom() * 0.018)).toInt().coerceAtLeast(1)
+                voiceEnvelope[voice] = accent * (0.52 + nextRandom() * 0.30)
+                voiceDecay[voice] = exp(-5.4 / duration.toDouble())
+                val jitter = 0.78 + nextRandom() * 0.44
+                eventCountdown = (eventRateBase * jitter).toInt().coerceAtLeast(1)
             }
-            samplesUntilStroke--
-            if (grainsRemainingInStroke > 0 && samplesUntilGrain <= 0 && grainSamplesRemaining <= 0) {
-                grainSamplesRemaining = (sampleRate * (0.018 + nextRandom() * 0.026)).toInt()
-                grainEnvelope = 0.0
-                grainDurationSamples = grainSamplesRemaining.coerceAtLeast(1)
-                grainAgeSamples = 0
-                grainLevel = 0.30 + nextRandom() * 0.25
-                grainsRemainingInStroke--
-                samplesUntilGrain = (sampleRate * (0.012 + nextRandom() * 0.024)).toInt()
-            }
-            samplesUntilGrain--
+            eventCountdown--
 
             randomState = randomState xor (randomState shl 13)
             randomState = randomState xor (randomState ushr 17)
             randomState = randomState xor (randomState shl 5)
             val white = ((randomState ushr 8) and 0x00FFFFFF).toDouble() / 8_388_607.5 - 1.0
-            highPassState = noiseHighPassCoeff * (highPassState + white - previousNoise)
+            highPassState = highPassCoeff * (highPassState + white - previousNoise)
             previousNoise = white
-            noiseLow += noiseLowPass * (highPassState - noiseLow)
-            val grain = if (grainSamplesRemaining > 0) {
-                val attack = (grainAgeSamples.toDouble() / (sampleRate * 0.002)).coerceIn(0.0, 1.0)
-                val release = exp(-5.0 * grainAgeSamples / grainDurationSamples.toDouble())
-                grainEnvelope = attack * release
-                val value = noiseLow * grainEnvelope * grainLevel
-                grainAgeSamples++
-                grainSamplesRemaining--
-                value
-            } else 0.0
-            val source = grain * gain * 1.0
+            shellLowState += shellLowAlpha * (highPassState - shellLowState)
+            shellBodyState += shellBodyAlpha * (shellLowState - shellBodyState)
 
-            val phase = twoPi * (orbitSample.toDouble() / orbitPeriod)
-            val azimuth = phase
-            val elevation = 0.105 * sin(phase * 2.0 + 0.35)
-            lastAzimuth += (azimuth - lastAzimuth) * 0.0008
-            lastElevation += (elevation - lastElevation) * 0.0008
-            val lateral = sin(lastAzimuth) * cos(lastElevation)
-            val frontBack = cos(lastAzimuth) * cos(lastElevation)
+            var collisionEnvelope = 0.0
+            for (voice in voiceEnvelope.indices) {
+                val envelope = voiceEnvelope[voice]
+                collisionEnvelope += envelope
+                voiceEnvelope[voice] = if (envelope > 0.00001) envelope * voiceDecay[voice] else 0.0
+            }
+            // Quiet continuous grain bed fills microscopic gaps; shell body keeps
+            // the timbre woody rather than a sharp metallic rattle.
+            val shaker = (shellLowState * collisionEnvelope * 0.78 +
+                shellBodyState * collisionEnvelope * 0.34 + shellLowState * 0.035) * gain
+
+            val orbitPhase = twoPi * (orbitSample.toDouble() / orbitPeriod)
+            val azimuth = orbitPhase
+            val elevation = 0.105 * sin(orbitPhase * 2.0 + 0.35)
+            val lateral = sin(azimuth) * cos(elevation)
+            val frontBack = cos(azimuth) * cos(elevation)
+
+            // One complete near -> far -> near journey spans two orbits.
+            val distancePhase = twoPi * (orbitSample.toDouble() / distancePeriod)
+            val far = (1.0 - cos(distancePhase)) * 0.5
+            val distanceGain = 1.0 - 0.34 * far
+            val distanceAlpha = nearAlpha + (farAlpha - nearAlpha) * far
+
+            // Early reflections become slightly more audible as the source recedes.
+            delayLine[delayWrite] = shaker
+            val readA = (delayWrite - reflectionA + delayLine.size) % delayLine.size
+            val readB = (delayWrite - reflectionB + delayLine.size) % delayLine.size
+            val room = delayLine[readA] * (0.035 + 0.045 * far) +
+                delayLine[readB] * (0.018 + 0.030 * far)
+            delayWrite++
+            if (delayWrite == delayLine.size) delayWrite = 0
+            roomLowState += distanceAlpha * (room - roomLowState)
+            val spatialSource = (shaker + roomLowState) * distanceGain
+
             val leftDelay = max(0.0, lateral) * maxDelay
             val rightDelay = max(0.0, -lateral) * maxDelay
-
-            delayLeft[delayWrite] = source
-            delayRight[delayWrite] = source
-            val delayedLeft = readDelay(delayLeft, delayWrite, leftDelay)
-            val delayedRight = readDelay(delayRight, delayWrite, rightDelay)
-            delayWrite++
-            if (delayWrite == delayLeft.size) delayWrite = 0
-
+            val leftDelayed = readDelay(delayLine, delayWrite, leftDelay)
+            val rightDelayed = readDelay(delayLine, delayWrite, rightDelay)
+            // Blend direct source and delayed ear signal for continuous ITD cues.
+            val directLeft = spatialSource + (leftDelayed - shaker) * 0.12
+            val directRight = spatialSource + (rightDelayed - shaker) * 0.12
             val farSide = abs(lateral)
-            val farAlpha = nearAlpha + (farAlphaAt6500 - nearAlpha) * farSide * farSide
-            val leftAlpha = if (lateral > 0.0) farAlpha else nearAlpha
-            val rightAlpha = if (lateral < 0.0) farAlpha else nearAlpha
-            shadowLeft += leftAlpha * (delayedLeft - shadowLeft)
-            shadowRight += rightAlpha * (delayedRight - shadowRight)
+            val sideAlpha = nearAlpha + (farAlpha - nearAlpha) * farSide * farSide * 0.72
+            val leftAlpha = if (lateral > 0.0) sideAlpha else distanceAlpha
+            val rightAlpha = if (lateral < 0.0) sideAlpha else distanceAlpha
+            shadowLeft += leftAlpha * (directLeft - shadowLeft)
+            shadowRight += rightAlpha * (directRight - shadowRight)
 
             val backBlend = (1.0 - frontBack) * 0.5
             val pinnaAlpha = pinnaFrontAlpha + (pinnaBackAlpha - pinnaFrontAlpha) * backBlend
@@ -152,8 +173,8 @@ class EightDExperienceDsp(private val sampleRate: Int = 44_100) {
             val notchDepth = 0.075 + 0.045 * abs(frontBack)
             val pinnaLeft = shadowLeft - (shadowLeft - pinnaLowLeft) * notchDepth
             val pinnaRight = shadowRight - (shadowRight - pinnaLowRight) * notchDepth
-            val leftLevel = 0.94 - 0.045 * max(0.0, lateral)
-            val rightLevel = 0.94 - 0.045 * max(0.0, -lateral)
+            val leftLevel = 0.96 - 0.055 * max(0.0, lateral)
+            val rightLevel = 0.96 - 0.055 * max(0.0, -lateral)
             interleavedStereo[frame * 2] += (pinnaLeft * leftLevel).toFloat()
             interleavedStereo[frame * 2 + 1] += (pinnaRight * rightLevel).toFloat()
             orbitSample++
@@ -163,7 +184,7 @@ class EightDExperienceDsp(private val sampleRate: Int = 44_100) {
     private fun readDelay(buffer: DoubleArray, writeIndex: Int, delaySamples: Double): Double {
         val whole = delaySamples.toInt()
         val fraction = delaySamples - whole
-        val a = (writeIndex - whole + buffer.size) % buffer.size
+        val a = (writeIndex - 1 - whole + buffer.size) % buffer.size
         val b = (a - 1 + buffer.size) % buffer.size
         return buffer[a] * (1.0 - fraction) + buffer[b] * fraction
     }
@@ -175,10 +196,10 @@ class EightDExperienceDsp(private val sampleRate: Int = 44_100) {
         return ((randomState ushr 8) and 0x00FFFFFF).toDouble() / 16_777_215.0
     }
 
-    private fun nextRandomInt(bound: Int): Int = (nextRandom() * bound).toInt().coerceIn(0, bound - 1)
-
     companion object {
         const val ORBIT_SECONDS = 35.0
+        const val DISTANCE_CYCLE_ORBITS = 2.0
+        const val SHAKER_CYCLE_HZ = 2.15
         const val DEFAULT_VOLUME = 0.045
         const val MAX_VOLUME = 0.10
         private const val FADE_SECONDS = 2.5
