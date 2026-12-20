@@ -545,6 +545,7 @@ class AsmrAudioEngine(context: Context) : SleepAudioParticipant {
             underwaterModState = underwaterModState xor (underwaterModState shl 5)
             return ((underwaterModState ushr 8) and 0x00FFFFFF).toDouble() / 16777215.0
         }
+        val underwaterDsp = UnderwaterAtmosphereDsp(sampleRate)
 
         // Stable per-render-thread PRNG/filter state. Brown is integrated white noise
         // with a very slow leak to prevent DC drift; pink uses a 3-pole 1/f filter.
@@ -610,13 +611,15 @@ class AsmrAudioEngine(context: Context) : SleepAudioParticipant {
                     right += sample
                 }
 
-                // Deep-ocean ambience v2. No bubbles, tones, pings, or discrete events.
-                // The sound is a continuous water-column field: broad low/mid bands
-                // with a restrained upper haze. Stochastic, slowly slewing band levels
-                // create gentle non-repeating movement rather than an obvious LFO.
+                // Deep-ocean ambience v3. The water source is processed independently
+                // through a moving 24 dB/octave submerged filter, restrained pressure
+                // resonance, dark damped reflections, and a narrowed stereo field.
+                // Never process the shared mixer: other Stillwater sounds stay untouched.
                 val underwaterTarget = if (underwaterEnabled) 1.0 else 0.0
                 underwaterGate += (underwaterTarget - underwaterGate) *
                     if (underwaterTarget > underwaterGate) 0.00013 else 0.000065
+                var waterFieldL = 0.0
+                var waterFieldR = 0.0
                 if (underwaterGate > 0.00002) {
                     underwaterNoiseStateL = underwaterNoiseStateL * 1664525 + 1013904223
                     underwaterNoiseStateR = underwaterNoiseStateR * 1664525 + 1013904223
@@ -644,27 +647,25 @@ class AsmrAudioEngine(context: Context) : SleepAudioParticipant {
                     underwaterBodyMotion += 0.0000040 * (underwaterBodyTarget - underwaterBodyMotion)
                     underwaterHushMotion += 0.0000035 * (underwaterHushTarget - underwaterHushMotion)
 
-                    // Difference-of-low-pass bands: approximately 32–125 Hz,
-                    // 125–420 Hz, and 420–1150 Hz. The upper band is intentionally
-                    // quiet; the sub-32 Hz component is excluded to avoid headphone rumble.
+                    // Keep the original quiet water-column source, then give it the
+                    // acoustic cues that v2 lacked: depth filtering, resonance and space.
                     val deepBandL = underwaterBodyL - underwaterLowL
                     val deepBandR = underwaterBodyR - underwaterLowR
                     val bodyBandL = underwaterMidL - underwaterBodyL
                     val bodyBandR = underwaterMidR - underwaterBodyR
                     val hushBandL = underwaterHighL - underwaterMidL
                     val hushBandR = underwaterHighR - underwaterMidR
-
-                    val waterFieldL = deepBandL * 0.36 * underwaterLowMotion +
-                        bodyBandL * 0.25 * underwaterBodyMotion +
-                        hushBandL * 0.075 * underwaterHushMotion
-                    val waterFieldR = deepBandR * 0.36 * underwaterLowMotion +
-                        bodyBandR * 0.25 * underwaterBodyMotion +
-                        hushBandR * 0.075 * underwaterHushMotion
-                    val underwaterLevel = underwaterGate * underwaterVolume.coerceIn(0f, 1f) *
-                        master * ambientGroupGain * 1.55
-                    left += waterFieldL * underwaterLevel
-                    right += waterFieldR * underwaterLevel
+                    waterFieldL = deepBandL * 0.36 * underwaterLowMotion +
+                        bodyBandL * 0.25 * underwaterBodyMotion + hushBandL * 0.075 * underwaterHushMotion
+                    waterFieldR = deepBandR * 0.36 * underwaterLowMotion +
+                        bodyBandR * 0.25 * underwaterBodyMotion + hushBandR * 0.075 * underwaterHushMotion
                 }
+                // Continue feeding zero while disabled so the dark reflection tails decay.
+                underwaterDsp.process(waterFieldL * underwaterGate, waterFieldR * underwaterGate)
+                val underwaterLevel = underwaterVolume.coerceIn(0f, 1f) * master *
+                    ambientGroupGain * 1.85
+                left += underwaterDsp.outputLeft * underwaterLevel
+                right += underwaterDsp.outputRight * underwaterLevel
 
                 // 14 independent healing frequency channels with independent gates, phases and volumes.
                 val activeHealingMask = healingEnabledMask
