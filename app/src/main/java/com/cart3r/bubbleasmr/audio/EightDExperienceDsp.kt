@@ -29,7 +29,14 @@ class EightDExperienceDsp(private val sampleRate: Int = 44_100) {
     private var shellLowState = 0.0
     private var shellBodyState = 0.0
     private var roomLowState = 0.0
-    private var eventCountdown = 0
+    // One deliberate hand stroke per quarter-note beat. Each stroke contains
+    // a small, irregular cluster of bead impacts followed by a natural shell tail.
+    private var strokeCountdown = 0
+    private var collisionCountdown = 0
+    private var collisionsRemaining = 0
+    private var strokeIndex = 0
+    private var strokeTail = 0.0
+    private var currentStrokeVelocity = 0.0
     private val voiceEnvelope = DoubleArray(16)
     private val voiceDecay = DoubleArray(16)
     private var nextVoice = 0
@@ -53,7 +60,11 @@ class EightDExperienceDsp(private val sampleRate: Int = 44_100) {
         if (command != null) {
             if (command.enabled && !active) {
                 orbitSample = 0L
-                eventCountdown = 0
+                strokeCountdown = 0
+                collisionCountdown = 0
+                collisionsRemaining = 0
+                strokeIndex = 0
+                strokeTail = 0.0
                 voiceEnvelope.fill(0.0)
             }
             active = command.enabled
@@ -75,7 +86,8 @@ class EightDExperienceDsp(private val sampleRate: Int = 44_100) {
         val pinnaBackAlpha = 1.0 - exp(-twoPi * 8_100.0 / sampleRate)
         val reflectionA = (sampleRate * 0.017).toInt().coerceIn(1, delayLine.size - 1)
         val reflectionB = (sampleRate * 0.029).toInt().coerceIn(1, delayLine.size - 1)
-        val eventRateBase = sampleRate / 92.0
+        val strokePeriod = sampleRate * 60.0 / SHAKER_BPM
+        val strokeTailDecay = exp(-1.0 / (sampleRate * STROKE_TAIL_SECONDS))
 
         for (frame in 0 until frameCount) {
             if (gainRampRemaining > 0) {
@@ -84,30 +96,41 @@ class EightDExperienceDsp(private val sampleRate: Int = 44_100) {
                 if (gainRampRemaining == 0) gain = targetGain
             } else gain = targetGain
 
-            // Dense, irregular bead collisions. A 16-step rhythmic energy contour
-            // gives a soft chick-ahh-chuh pulse without ever stopping the texture.
-            if (eventCountdown <= 0) {
-                val beatPhase = (orbitSample.toDouble() / sampleRate * SHAKER_CYCLE_HZ) % 1.0
-                val step = ((beatPhase * 8.0).toInt()).coerceIn(0, 7)
-                val accent = when (step) {
-                    0 -> 1.00
-                    1 -> 0.73
-                    2 -> 0.86
-                    3 -> 0.68
-                    4 -> 0.94
-                    5 -> 0.72
-                    6 -> 0.82
-                    else -> 0.66
+            // Human-scale rhythm: one hand stroke per beat at 72 BPM. The three-
+            // stroke phrase has a clear lead, a softer return, and a gentle answer.
+            // Random timing/velocity variation prevents a rigid machine-like loop.
+            if (strokeCountdown <= 0) {
+                val phraseAccent = when (strokeIndex % 3) {
+                    0 -> 0.98 // CHICK
+                    1 -> 0.57 // ahh — softer return stroke
+                    else -> 0.79 // CHUH
                 }
+                currentStrokeVelocity = phraseAccent * (0.92 + nextRandom() * 0.16)
+                strokeTail = max(strokeTail, currentStrokeVelocity)
+                collisionsRemaining = 7 + (nextRandom() * 4.0).toInt()
+                collisionCountdown = 0
+                val timingJitter = 0.975 + nextRandom() * 0.05
+                strokeCountdown = (strokePeriod * timingJitter).toInt().coerceAtLeast(1)
+                strokeIndex++
+            }
+            strokeCountdown--
+
+            // Each hand movement contains a compact group of 7–10 bead impacts.
+            // Impacts are irregularly spaced over roughly 150–220 ms, not streamed
+            // continuously at audio-rate. Their short decays overlap naturally.
+            if (collisionsRemaining > 0 && collisionCountdown <= 0) {
                 val voice = nextVoice
                 nextVoice = (nextVoice + 1) % voiceEnvelope.size
-                val duration = (sampleRate * (0.026 + nextRandom() * 0.018)).toInt().coerceAtLeast(1)
-                voiceEnvelope[voice] = accent * (0.52 + nextRandom() * 0.30)
-                voiceDecay[voice] = exp(-5.4 / duration.toDouble())
-                val jitter = 0.78 + nextRandom() * 0.44
-                eventCountdown = (eventRateBase * jitter).toInt().coerceAtLeast(1)
+                val duration = (sampleRate * (0.032 + nextRandom() * 0.016)).toInt().coerceAtLeast(1)
+                val withinStroke = collisionsRemaining.toDouble() / 10.0
+                val impactShape = 0.72 + 0.28 * withinStroke
+                voiceEnvelope[voice] = currentStrokeVelocity * impactShape * (0.48 + nextRandom() * 0.28)
+                voiceDecay[voice] = exp(-5.0 / duration.toDouble())
+                collisionsRemaining--
+                collisionCountdown = (sampleRate * (0.014 + nextRandom() * 0.012)).toInt().coerceAtLeast(1)
             }
-            eventCountdown--
+            if (collisionCountdown > 0) collisionCountdown--
+            strokeTail *= strokeTailDecay
 
             randomState = randomState xor (randomState shl 13)
             randomState = randomState xor (randomState ushr 17)
@@ -124,10 +147,11 @@ class EightDExperienceDsp(private val sampleRate: Int = 44_100) {
                 collisionEnvelope += envelope
                 voiceEnvelope[voice] = if (envelope > 0.00001) envelope * voiceDecay[voice] else 0.0
             }
-            // Quiet continuous grain bed fills microscopic gaps; shell body keeps
-            // the timbre woody rather than a sharp metallic rattle.
+            // A restrained gesture-following grain bed and longer shell tail bridge
+            // strokes without turning the instrument into a constant fast flutter.
             val shaker = (shellLowState * collisionEnvelope * 0.78 +
-                shellBodyState * collisionEnvelope * 0.34 + shellLowState * 0.035) * gain
+                shellBodyState * collisionEnvelope * 0.34 +
+                shellLowState * strokeTail * 0.10) * gain
 
             val orbitPhase = twoPi * (orbitSample.toDouble() / orbitPeriod)
             val azimuth = orbitPhase
@@ -199,7 +223,8 @@ class EightDExperienceDsp(private val sampleRate: Int = 44_100) {
     companion object {
         const val ORBIT_SECONDS = 35.0
         const val DISTANCE_CYCLE_ORBITS = 2.0
-        const val SHAKER_CYCLE_HZ = 2.15
+        const val SHAKER_BPM = 72.0
+        const val STROKE_TAIL_SECONDS = 0.42
         const val DEFAULT_VOLUME = 0.045
         const val MAX_VOLUME = 0.10
         private const val FADE_SECONDS = 2.5
