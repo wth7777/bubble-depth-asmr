@@ -26,6 +26,9 @@ class EightDExperienceDsp(private val sampleRate: Int = 44_100) {
     private var gainRampRemaining = 0
     private var gainStep = 0.0
     private var orbitSample = 0L
+    private var subPhase = 0.0
+    private var bodyPhase = 0.0
+    private var overtonePhase = 0.0
 
     // Five continuously sustained voices form a soft, evolving ambient chord.
     // The A-based source register is raised by two octaves (A1 -> A3), while
@@ -74,6 +77,7 @@ class EightDExperienceDsp(private val sampleRate: Int = 44_100) {
             if (command.enabled && !active) {
                 orbitSample = 0L
                 phases.fill(0.0)
+                subPhase = 0.0; bodyPhase = 0.0; overtonePhase = 0.0
                 lfoB = 0.0; lfoC = 0.0; lfoD = 0.0
                 sourceDelay.fill(0.0); sourceWrite = 0
                 for (buffer in combBuffers) buffer.fill(0.0)
@@ -124,10 +128,9 @@ class EightDExperienceDsp(private val sampleRate: Int = 44_100) {
             val driftC = sin(lfoC + 2.31)
             val driftD = sin(lfoD + 0.61)
 
-            // Exact repeating 120 BPM single-note sequence. Four-bar notes
-            // last 8 seconds; the two marked quarter notes last 0.5 seconds.
-            // Oscillator phase is never reset and pitch is never glided, so
-            // note changes are clear, stable pitches rather than a downward wobble.
+            // Exact repeating single-note sequence. The sustained notes last
+            // four seconds; the two short notes last one second. Oscillator
+            // phase is never reset and pitch is never glided.
             val musicTime = (orbitSample.toDouble() / sampleRate) % MUSIC_LOOP_SECONDS
             var noteIndex = 0
             var noteStart = 0.0
@@ -156,6 +159,18 @@ class EightDExperienceDsp(private val sampleRate: Int = 44_100) {
                 voiceMix += saw * amplitudes[voice] * slowBalance * noteEdge
             }
 
+            // Harmonic reinforcement adds body and warmth without introducing
+            // extra chord tones: a soft sub-octave, the note fundamental, and
+            // a restrained octave partial all track the currently selected note.
+            subPhase += twoPi * noteHz * 0.5 / sampleRate
+            bodyPhase += twoPi * noteHz / sampleRate
+            overtonePhase += twoPi * noteHz * 2.0 / sampleRate
+            if (subPhase >= twoPi) subPhase -= twoPi
+            if (bodyPhase >= twoPi) bodyPhase -= twoPi
+            if (overtonePhase >= twoPi) overtonePhase -= twoPi
+            val harmonicBody = (sin(subPhase) * 0.075 + sin(bodyPhase) * 0.105 +
+                sin(overtonePhase) * 0.028) * noteEdge
+
             // Soft breath noise is filtered and kept well below the tonal bed.
             noiseState = noiseState xor (noiseState shl 13)
             noiseState = noiseState xor (noiseState ushr 17)
@@ -167,7 +182,7 @@ class EightDExperienceDsp(private val sampleRate: Int = 44_100) {
             val breath = (noiseMid - noiseLow) * (0.0045 + 0.0025 * ((driftD + 1.0) * 0.5))
             val air = (noiseAirState - noiseMid) * 0.0012
             val slowSwell = 0.86 + 0.075 * driftC + 0.035 * driftD
-            val rawPad = voiceMix * slowSwell + breath + air
+            val rawPad = (voiceMix * slowSwell + harmonicBody) + breath + air
 
             // Two unmistakable full revolutions: first at the original radius,
             // then travel outward at the front, orbit once at the farther radius,
@@ -196,7 +211,9 @@ class EightDExperienceDsp(private val sampleRate: Int = 44_100) {
             val frontBack = cos(azimuth) * cos(elevation)
             val near = 1.0 - far
             val dryGain = 1.0 - 0.80 * far
-            val wetGain = 0.075 + 0.36 * far
+            // More audible diffuse space than the lean melody revision: keep
+            // the source present nearby, but let the room bloom around it.
+            val wetGain = 0.14 + 0.42 * far
             val cutoffAlpha = filterNearAlpha + (filterFarAlpha - filterNearAlpha) * far
             filterStage1 += cutoffAlpha * (rawPad - filterStage1)
             filterStage2 += filterStage2Alpha * (filterStage1 - filterStage2)
@@ -208,15 +225,15 @@ class EightDExperienceDsp(private val sampleRate: Int = 44_100) {
             val tapC = sourceDelay[(sourceWrite - earlyC + sourceDelay.size) % sourceDelay.size]
             val early = tapA * 0.018 + tapB * 0.013 + tapC * 0.009
 
-            // Longer delay times and lower feedback keep the room diffuse rather
-            // than producing short metallic comb resonances.
+            // Long, damped feedback lines create a fuller diffuse tail without
+            // the sharp, metallic ringing of short resonant combs.
             var diffuse = 0.0
             for (comb in 0 until 4) {
                 val index = combIndices[comb]
                 val delayed = combBuffers[comb][index]
                 combDamping[comb] += reverbDampAlpha * (delayed - combDamping[comb])
-                val feedback = when (comb) { 0 -> 0.43; 1 -> 0.39; 2 -> 0.41; else -> 0.36 }
-                combBuffers[comb][index] = distanceFiltered * 0.105 + combDamping[comb] * feedback
+                val feedback = when (comb) { 0 -> 0.58; 1 -> 0.55; 2 -> 0.57; else -> 0.52 }
+                combBuffers[comb][index] = distanceFiltered * 0.13 + combDamping[comb] * feedback
                 combIndices[comb] = if (index + 1 == combBuffers[comb].size) 0 else index + 1
                 diffuse += delayed * 0.25
             }
@@ -285,27 +302,27 @@ class EightDExperienceDsp(private val sampleRate: Int = 44_100) {
 
     companion object {
         const val TEMPO_BPM = 120
-        const val FOUR_BAR_SECONDS = 8.0
-        const val QUARTER_NOTE_SECONDS = 0.5
-        const val MUSIC_LOOP_SECONDS = 41.0
+        const val SUSTAINED_NOTE_SECONDS = 4.0
+        const val SHORT_NOTE_SECONDS = 1.0
+        const val MUSIC_LOOP_SECONDS = 22.0
         const val ORBIT_SECONDS = 24.0
         const val DISTANCE_TRAVEL_SECONDS = 8.0
         const val FRONT_HOLD_SECONDS = 4.0
         const val JOURNEY_SECONDS = ORBIT_SECONDS * 2.0 + DISTANCE_TRAVEL_SECONDS * 2.0 + FRONT_HOLD_SECONDS
         private const val NOTE_EDGE_SECONDS = 0.012
         private val NOTE_FREQUENCIES_HZ = doubleArrayOf(
-            220.0000, // A3 — four bars
-            261.6256, // C4 — four bars
-            329.6276, // E4 — four bars
-            261.6256, // C4 — one quarter note
-            196.0000, // G3 — four bars
-            246.9417, // B3 — one quarter note
-            293.6648, // D4
+            220.0000, // A3 — four seconds
+            261.6256, // C4 — four seconds
+            329.6276, // E4 — four seconds
+            261.6256, // C4 — one second
+            196.0000, // G3 — four seconds
+            246.9417, // B3 — one second
+            293.6648, // D4 — four seconds
         )
         private val NOTE_DURATIONS_SECONDS = doubleArrayOf(
-            FOUR_BAR_SECONDS, FOUR_BAR_SECONDS, FOUR_BAR_SECONDS,
-            QUARTER_NOTE_SECONDS, FOUR_BAR_SECONDS, QUARTER_NOTE_SECONDS,
-            FOUR_BAR_SECONDS
+            SUSTAINED_NOTE_SECONDS, SUSTAINED_NOTE_SECONDS, SUSTAINED_NOTE_SECONDS,
+            SHORT_NOTE_SECONDS, SUSTAINED_NOTE_SECONDS, SHORT_NOTE_SECONDS,
+            SUSTAINED_NOTE_SECONDS
         )
         const val DEFAULT_VOLUME = 0.045
         const val MAX_VOLUME = 0.10
