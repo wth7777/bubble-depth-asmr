@@ -2741,7 +2741,9 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
                 float waveB=x-0.36*sin(y*1.18-phase*0.04+1.2);
                 float dA=abs(waveA),dB=abs(waveB);
                 float strandA=exp(-dA*35.0)*(0.72+0.28*cos(x*2.0+phase*0.08));
-                float strandB=exp(-dB*35.0)*(0.72+0.28*sin(y*2.0-phase*0.07));
+"""
+
+        private const val FRAGMENT_PART_B1A = """                float strandB=exp(-dB*35.0)*(0.72+0.28*sin(y*2.0-phase*0.07));
                 float crossing=exp(-dA*24.0-dB*24.0);
                 float overUnder=0.5+0.5*cos((x+y)*3.1415926+phase*0.11);
                 return clamp(strandA*(1.0-crossing*0.42*overUnder)+strandB*(1.0-crossing*0.42*(1.0-overUnder)),0.0,1.25);
@@ -4167,10 +4169,11 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
             }"""
         // Assemble at runtime: never let Kotlin constant-fold the complete GLSL source
         // into one JVM CONSTANT_Utf8 entry (the class-file limit is 65,535 bytes).
-        private val FRAGMENT: String = buildString(FRAGMENT_PART_A.length + FRAGMENT_PART_B0.length + FRAGMENT_PART_B1.length + FRAGMENT_PART_B2.length) {
+        private val FRAGMENT: String = buildString(FRAGMENT_PART_A.length + FRAGMENT_PART_B0.length + FRAGMENT_PART_B1.length + FRAGMENT_PART_B1A.length + FRAGMENT_PART_B2.length) {
             append(FRAGMENT_PART_A)
             append(FRAGMENT_PART_B0)
             append(FRAGMENT_PART_B1)
+            append(FRAGMENT_PART_B1A)
             append(FRAGMENT_PART_B2)
         }
     }
