@@ -40,6 +40,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.unit.sp
 import kotlin.math.roundToInt
 
@@ -132,6 +133,7 @@ fun LuminousRealmControlPanel(
             )
             .border(1.dp, Color(0x447FC4C2), RoundedCornerShape(24.dp))
             .padding(16.dp)
+            .heightIn(max = LocalConfiguration.current.screenHeightDp.dp * 0.75f)
             .verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
