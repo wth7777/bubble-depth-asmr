@@ -57,24 +57,22 @@ private fun nextLuminousSessionSeed(context: Context): LuminousSessionSeed {
 }
 
 /**
- * Bounded scene-content scheduler. Every individual design receives one equal ticket
- * in a single flat shuffled catalog; a design cannot repeat until the catalog pass
- * completes. No engine or family has a selection bias.
+ * Six balanced visual families. The five renderer types are implementation
+ * backends, not probability buckets. Every family gets one place in each
+ * shuffled six-entry family deck; each design gets one ticket in its own
+ * family's shuffled design bag.
  */
 private data class LuminousSceneFrame(
     val cycle: Int,
-    val sceneType: Int, // 0 fractal, 1 kaleidoscope, 2 neural, 3 mathematical Atlas, 4 Neon Dimensions
+    val sceneType: Int,
     val familyId: Int,
+    val visualFamilyId: Int,
     val visibility: Float,
     val structuralVariant: Float
 )
 
-/**
- * Single-owner director for every original and new Luminous Realms scene.
- * One flat shuffled bag contains every individual design exactly once, giving
- * every design equal probability over a complete catalog pass. Only one scene
- * engine is active for each configurable design interval.
- */
+private data class LuminousDesignRef(val type: Int, val id: Int)
+
 private class LuminousSceneDirector(seed: Float) {
     private var lastSampleTime = 0f
     private var intervalAnchorTime = 0f
@@ -87,60 +85,107 @@ private class LuminousSceneDirector(seed: Float) {
                 cycle = -1
             }
         }
+
     private val random = Random((seed * 2_147_483_647f).toInt() xor 0x6D31A27)
-    private val designBag = mutableListOf<Pair<Int, Int>>()
-    private var cycle = -1
-    private var currentType = 0
-    private var currentFamily = 0
-    private var currentVariant = 0f
-    private var previousDesign: Pair<Int, Int>? = null
+    private val familyDeck = mutableListOf<Int>()
+    private val designBags = Array(6) { mutableListOf<LuminousDesignRef>() }
+    private val previousDesignByFamily = arrayOfNulls<LuminousDesignRef>(6)
+    private var previousFamily = -1
     private val neonDesignBag = mutableListOf<Int>()
     private var previousNeonDesign = -1
     private var lastForcedType: Int? = null
+    private var cycle = -1
+    private var currentType = 0
+    private var currentFamily = 0
+    private var currentVisualFamily = 0
+    private var currentVariant = 0f
 
-    // A flat catalog is essential: every individual design, not every engine,
-    // receives exactly one ticket in each shuffled catalog pass.
-    private fun familyCount(type: Int): Int = when (type) {
-        0 -> 75 // Original fractal presets and mathematical fractal families
-        1, 2 -> 16 // Kaleidoscope and neural collections
-        3 -> 60 // 59 mathematical designs plus Starship Passage
-        else -> 4 // Neon Crystal Cathedral, Plasma Silk, Hyperbolic Neon, Living Neon Lattice
+    // Each (type,id) is assigned exactly once. Type 0 remains the original
+    // 75-design fractal collection; type 1/2 remain the 16-design realms;
+    // type 3 is the 87-entry Atlas (60 existing plus 27 new); type 4 is Neon.
+    // These are visual families, deliberately not renderer/backend groups.
+    private val visualFamilies: List<List<LuminousDesignRef>> = listOf(
+        // Mathematical & fractal forms
+        buildList {
+            addAll((0 until 75).map { LuminousDesignRef(0, it) })
+            addAll(listOf(75, 76, 77, 78, 79, 80, 81, 82, 83, 84, 85, 86)
+                .map { LuminousDesignRef(3, it) })
+        },
+        // Symmetry, geometry & topology
+        buildList {
+            addAll((0 until 16).map { LuminousDesignRef(1, it) })
+            addAll(listOf(0, 1, 2, 4, 7, 8, 19, 32, 39, 40, 41, 42, 43, 44, 54, 57, 58,
+                62, 63, 64, 65).map { LuminousDesignRef(3, it) })
+        },
+        // Organic, cellular & biological worlds
+        buildList {
+            addAll((0 until 16).map { LuminousDesignRef(2, it) })
+            addAll(listOf(5, 6, 9, 13, 14, 15, 20, 21, 24, 27, 51, 55, 56, 60, 61)
+                .map { LuminousDesignRef(3, it) })
+        },
+        // Fluid, atmospheric & motion fields
+        listOf(11, 16, 17, 18, 22, 23, 30, 31, 34, 38, 46, 48, 49, 52, 59,
+            69, 70, 71, 72, 73, 74).map { LuminousDesignRef(3, it) },
+        // Crystal, optical & luminous material studies
+        listOf(3, 10, 12, 25, 26, 28, 29, 33, 35, 36, 37, 45, 47, 50, 53,
+            66, 67, 68).map { LuminousDesignRef(3, it) },
+        // Neon Dimensions remains a distinct, user-selectable experience
+        (0 until 4).map { LuminousDesignRef(4, it) }
+    )
+
+    init {
+        val all = visualFamilies.flatten()
+        require(all.size == 198) { "Balanced catalog must contain 198 designs; found ${all.size}" }
+        require(all.toSet().size == all.size) { "A Luminous design was assigned to more than one visual family" }
+        require((0..4).all { type -> all.count { it.type == type } == when (type) {
+            0 -> 75; 1, 2 -> 16; 3 -> 87; else -> 4
+        } }) { "Balanced catalog is missing an existing renderer design" }
     }
 
-    private fun chooseDesign(forcedType: Int?): Pair<Int, Int> {
-        if (forcedType == 4) {
-            if (neonDesignBag.isEmpty()) {
-                val next = (0 until familyCount(4)).shuffled(random).toMutableList()
-                if (next.firstOrNull() == previousNeonDesign && next.size > 1) {
-                    val swap = next.indexOfFirst { it != previousNeonDesign }
-                    val first = next[0]; next[0] = next[swap]; next[swap] = first
-                }
-                neonDesignBag.addAll(next)
-            }
-            return 4 to neonDesignBag.removeAt(0).also { previousNeonDesign = it }
+    private fun refillFamilyDeck() {
+        val next = (0 until visualFamilies.size).shuffled(random).toMutableList()
+        if (next.firstOrNull() == previousFamily && next.size > 1) {
+            val swap = next.indexOfFirst { it != previousFamily }
+            if (swap > 0) { val first = next[0]; next[0] = next[swap]; next[swap] = first }
         }
-        if (designBag.isEmpty()) {
-            val nextBag = (0..4).flatMap { type ->
-                (0 until familyCount(type)).map { family -> type to family }
-            }.shuffled(random).toMutableList()
-            // Preserve the no-immediate-repeat guarantee across catalog refills.
-            if (previousDesign != null && nextBag.firstOrNull() == previousDesign) {
-                val swapIndex = nextBag.indexOfFirst { it != previousDesign }
-                if (swapIndex > 0) {
-                    val first = nextBag[0]
-                    nextBag[0] = nextBag[swapIndex]
-                    nextBag[swapIndex] = first
-                }
+        familyDeck.addAll(next)
+    }
+
+    private fun chooseBalancedDesign(): LuminousDesignRef {
+        if (familyDeck.isEmpty()) refillFamilyDeck()
+        val family = familyDeck.removeAt(0)
+        val bag = designBags[family]
+        if (bag.isEmpty()) {
+            val next = visualFamilies[family].shuffled(random).toMutableList()
+            val previous = previousDesignByFamily[family]
+            if (previous != null && next.firstOrNull() == previous && next.size > 1) {
+                val swap = next.indexOfFirst { it != previous }
+                if (swap > 0) { val first = next[0]; next[0] = next[swap]; next[swap] = first }
             }
-            designBag.addAll(nextBag)
+            bag.addAll(next)
         }
-        return designBag.removeAt(0).also { previousDesign = it }
+        previousFamily = family
+        currentVisualFamily = family
+        return bag.removeAt(0).also { previousDesignByFamily[family] = it }
+    }
+
+    private fun chooseNeonDesign(): LuminousDesignRef {
+        if (neonDesignBag.isEmpty()) {
+            val next = (0 until 4).shuffled(random).toMutableList()
+            if (next.firstOrNull() == previousNeonDesign && next.size > 1) {
+                val swap = next.indexOfFirst { it != previousNeonDesign }
+                if (swap > 0) { val first = next[0]; next[0] = next[swap]; next[swap] = first }
+            }
+            neonDesignBag.addAll(next)
+        }
+        return LuminousDesignRef(4, neonDesignBag.removeAt(0).also { previousNeonDesign = it })
     }
 
     private fun advance(forcedType: Int?) {
-        val selected = chooseDesign(forcedType)
-        currentType = selected.first
-        currentFamily = selected.second
+        val selected = if (forcedType == 4) chooseNeonDesign().also { currentVisualFamily = 5 }
+            else chooseBalancedDesign()
+        currentType = selected.type
+        currentFamily = selected.id
         currentVariant = random.nextFloat()
         cycle++
     }
@@ -159,17 +204,16 @@ private class LuminousSceneDirector(seed: Float) {
         if (forcedType != lastForcedType) {
             cycle = targetCycle - 1
             lastForcedType = forcedType
-            if (forcedType == null) designBag.clear() else neonDesignBag.clear()
+            if (forcedType == 4) neonDesignBag.clear() else familyDeck.clear()
         }
         while (cycle < targetCycle) advance(forcedType)
         val phase = (elapsedInSchedule / interval) - targetCycle
-        // The outgoing scene retreats and fades through the same short window in
-        // which the incoming scene begins its reveal. No long empty interval.
         val fadeOut = smoothstep(0.94f, 1.0f, phase)
         val fadeIn = smoothstep(0.0f, 0.06f, phase)
         val visibility = if (phase < 0.06f) fadeIn else 1f - fadeOut
         return LuminousSceneFrame(
-            cycle, currentType, currentFamily, visibility.coerceIn(0f, 1f), currentVariant
+            cycle, currentType, currentFamily, currentVisualFamily,
+            visibility.coerceIn(0f, 1f), currentVariant
         )
     }
 }
@@ -725,6 +769,33 @@ private class FractalRenderer(
                 57 -> "HYPERBOLIC_REALMS"
                 58 -> "MOIRE_OCEANS"
                 59 -> "STARSHIP_PASSAGE"
+                60 -> "AMOEBA_BLOOM"
+                61 -> "LIQUID_MEMBRANES"
+                62 -> "GIELIS_GARDENS"
+                63 -> "SUPERELLIPSE_SCULPTURES"
+                64 -> "LEMNISCATE_WORLDS"
+                65 -> "PARAMETRIC_PETALS"
+                66 -> "MINERAL_GENESIS"
+                67 -> "OPAL_ARCHITECTURE"
+                68 -> "DENDRITIC_MINERALS"
+                69 -> "CHROMATIC_FLUIDITY"
+                70 -> "NEBULA_SMOKE"
+                71 -> "LIVING_SWARMS"
+                72 -> "MAGNETIC_BLOOM"
+                73 -> "GRAVITY_WELLS"
+                74 -> "LIQUID_MARBLE"
+                75 -> "JULIA_BLOOM"
+                76 -> "QUATERNION_DREAMS"
+                77 -> "RECURSIVE_GARDENS"
+                78 -> "HYPERBOLIC_BLOOM"
+                79 -> "TOPOLOGICAL_SILK"
+                80 -> "STRANGE_ATTRACTOR_GARDENS"
+                81 -> "PI_CONSTELLATIONS"
+                82 -> "FIBONACCI_BLOOMFIELDS"
+                83 -> "INTERFERENCE_DREAMS"
+                84 -> "CHROMATIC_POINTILLISM"
+                85 -> "MATHEMATICAL_PIGMENTS"
+                86 -> "CHAOTIC_ORBITS"
                 0 -> "HYPERBOLIC_TESSELLATION"
                 1 -> "APERIODIC_TILING"
                 2 -> "MODULO_GARDEN"
@@ -752,7 +823,7 @@ private class FractalRenderer(
                 24 -> "NEURAL_GARDEN"
                 else -> "ATLAS_${sceneFrame.familyId}"
             } else "${sceneName}_${sceneFrame.familyId}"
-            Log.i("FractalDrift", "SCENE_DIRECTOR cycle=${sceneFrame.cycle} type=$sceneName family=$familyName id=${sceneFrame.familyId} variant=${sceneFrame.structuralVariant} selection=FLAT_EQUAL_CATALOG")
+            Log.i("FractalDrift", "SCENE_DIRECTOR cycle=${sceneFrame.cycle} type=$sceneName family=$familyName id=${sceneFrame.familyId} variant=${sceneFrame.structuralVariant} selection=EQUAL_SIX_FAMILY_DECK")
             lastSceneDirectorCycle = sceneFrame.cycle
         }
         val audio = if (audioReactive) FractalAudioBus.snapshot()
@@ -2032,7 +2103,7 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
             }
 
 """
-        private const val FRAGMENT_PART_B1 = """            // LUMINOUS MATHEMATICAL ATLAS — 59 FAMILIES
+        private const val FRAGMENT_PART_B1 = """            // LUMINOUS MATHEMATICAL ATLAS — 87 FAMILIES
             // Fifty-nine bounded 2D mathematical-art generators. All loops have compile-time
             // bounds; no raymarching, dynamic allocation, texture feedback or extra pass.
             float mathLine(vec2 p, vec2 a, vec2 b, float width){
@@ -2745,8 +2816,159 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
                 return max(col,vec3(0.0));
             }
 
+            // 27 additional 2D/2.5D compositions. They use bounded analytic fields,
+            // filled forms and soft material volumes rather than another collection
+            // of thin strokes. All iteration counts are fixed for mobile GLES 3.0.
+            vec3 expandedAtlas27(vec2 p,float t,float seed,float bass,float mids,float highs,int mode,float variant){
+                float ph=t*0.19+seed*31.7+variant*5.1;
+                vec2 q=p+vec2(0.035*sin(t*0.11+seed*9.0),0.03*cos(t*0.09+seed*7.0));
+                float r=length(q)+0.0001;
+                float a=atan(q.y,q.x);
+                float f=0.0;
+                float detail=0.0;
+                if(mode==60){ // Amoeba Bloom — soft, breathing cellular mass
+                    float edge=0.34+0.075*sin(a*3.0+ph)+0.045*cos(a*7.0-ph*0.7);
+                    f=1.0-smoothstep(edge-0.055,edge+0.055,r);
+                    detail=exp(-abs(r-edge*0.72)*13.0)*0.45;
+                }else if(mode==61){ // Liquid Membranes — overlapping translucent sacs
+                    float d1=length(q-vec2(0.19*sin(ph),0.12*cos(ph*0.8)));
+                    float d2=length(q+vec2(0.18*cos(ph*0.7),0.13*sin(ph)));
+                    f=max(1.0-smoothstep(0.19,0.27,d1),1.0-smoothstep(0.22,0.30,d2));
+                    detail=exp(-abs(d1-d2)*18.0)*0.35;
+                }else if(mode==62){ // Gielis Gardens — generalized natural superformula
+                    float m=5.0+floor(variant*5.0); float n1=0.55+variant*1.2;
+                    float sf=pow(pow(abs(cos(m*a*0.25)),2.0)+pow(abs(sin(m*a*0.25)),2.0),-1.0/n1);
+                    float edge=0.31+0.12*sf;
+                    f=1.0-smoothstep(edge-0.045,edge+0.045,r);
+                    detail=exp(-abs(r-edge)*25.0)*0.35;
+                }else if(mode==63){ // Superellipse Sculptures — rounded-square solid volume
+                    float n=2.2+variant*5.0;
+                    float d=pow(pow(abs(q.x),n)+pow(abs(q.y),n),1.0/n);
+                    f=1.0-smoothstep(0.29,0.38,d);
+                    detail=exp(-abs(d-0.29)*22.0)*0.28;
+                }else if(mode==64){ // Lemniscate Worlds — twin-lobed continuous body
+                    float z=q.x*q.x+q.y*q.y;
+                    float implicit=abs(z*z-0.34*(q.x*q.x-q.y*q.y));
+                    f=1.0-smoothstep(0.012,0.085,implicit);
+                    detail=exp(-implicit*18.0)*0.22;
+                }else if(mode==65){ // Parametric Petals — broad filled petals, not wire outlines
+                    float petals=5.0+floor(variant*6.0);
+                    float edge=0.16+0.19*pow(0.5+0.5*cos(petals*a+ph),1.2);
+                    f=1.0-smoothstep(edge-0.045,edge+0.045,r);
+                    detail=exp(-abs(r-edge*0.58)*15.0)*0.3;
+                }else if(mode==66){ // Mineral Genesis — faceted crystal body
+                    float sector=6.2831853/(5.0+floor(variant*4.0));
+                    float folded=abs(mod(a+sector*0.5,sector)-sector*0.5);
+                    float edge=0.35/(0.72+0.28*cos(folded*2.0));
+                    f=1.0-smoothstep(edge-0.045,edge+0.045,r);
+                    detail=(0.5+0.5*cos(folded*9.0+r*13.0))*f*0.22;
+                }else if(mode==67){ // Opal Architecture — layered iridescent soft facets
+                    float cell=abs(sin(q.x*7.0+sin(q.y*4.0+ph))*cos(q.y*6.0-ph*0.6));
+                    f=1.0-smoothstep(0.52,0.82,cell+0.23*(1.0-r));
+                    detail=pow(max(cell,0.0),5.0)*0.28;
+                }else if(mode==68){ // Dendritic Minerals — broad branching growth lobes
+                    float branch=abs(sin(a*6.0+4.0*r+sin(a*3.0-ph)));
+                    float envelope=exp(-r*1.65);
+                    f=clamp((0.82-branch)*envelope*1.55,0.0,1.0);
+                    detail=exp(-branch*5.0)*envelope*0.24;
+                }else if(mode==69){ // Chromatic Fluidity — slow folded liquid field
+                    vec2 w=q+0.12*vec2(sin(q.y*4.0+ph),cos(q.x*3.5-ph));
+                    f=0.5+0.5*sin(w.x*5.0+w.y*3.0+sin(w.y*5.0-ph));
+                    detail=0.5+0.5*cos(w.x*3.0-w.y*4.0+ph);
+                }else if(mode==70){ // Nebula Smoke — low-frequency cloud mass
+                    vec2 w=q;
+                    float cloud=0.0;
+                    for(int i=0;i<4;i++){
+                        cloud+=abs(sin(w.x*1.7+ph*0.31)*cos(w.y*1.9-ph*0.23))*0.25;
+                        w=mat2(1.62,-0.48,0.48,1.62)*w+vec2(0.11,-0.07);
+                    }
+                    f=1.0-smoothstep(0.34,0.78,cloud);
+                    detail=cloud*0.32;
+                }else if(mode==71){ // Living Swarms — dense, soft particle colonies
+                    float swarm=0.0;
+                    for(int i=0;i<12;i++){
+                        float fi=float(i);
+                        vec2 c=0.34*vec2(cos(fi*2.399+ph*0.18),sin(fi*2.399+ph*0.18));
+                        float d=length(q-c);
+                        swarm+=exp(-d*d*(34.0+mod(fi,3.0)*8.0));
+                    }
+                    f=clamp(swarm*0.72,0.0,1.0);
+                    detail=clamp(swarm*0.18,0.0,0.35);
+                }else if(mode==72){ // Magnetic Bloom — dipole-shaped broad field
+                    float dip=abs(cos(a))*0.75+0.25;
+                    float shell=exp(-abs(r-(0.18+0.22*dip))*11.0);
+                    f=clamp(shell*0.85+exp(-r*r*8.0)*0.35,0.0,1.0);
+                    detail=pow(dip,3.0)*shell*0.3;
+                }else if(mode==73){ // Gravity Wells — overlapping curved wells
+                    float d1=length(q-vec2(-0.22,0.08));
+                    float d2=length(q-vec2(0.2,-0.1));
+                    f=clamp(exp(-d1*d1*13.0)*0.8+exp(-d2*d2*16.0)*0.75,0.0,1.0);
+                    detail=exp(-abs(d1-d2)*9.0)*0.24;
+                }else if(mode==74){ // Liquid Marble — swirling mineral pigment
+                    float swirl=a+2.4*r+0.24*sin(a*3.0+ph);
+                    f=0.5+0.5*cos(swirl*5.0+ph*0.4);
+                    detail=0.5+0.5*sin(swirl*2.0-r*8.0);
+                }else if(mode==75){ // Julia Bloom — bounded complex iteration
+                    vec2 z=q*1.65; vec2 c=vec2(-0.18+0.08*sin(ph),0.68+0.05*cos(ph*0.7));
+                    float orbit=0.0;
+                    for(int i=0;i<8;i++){ z=vec2(z.x*z.x-z.y*z.y,2.0*z.x*z.y)+c; orbit+=exp(-abs(length(z)-1.0)*3.0)*0.09; }
+                    f=1.0-smoothstep(0.65,1.8,length(z)); detail=clamp(orbit,0.0,0.6);
+                }else if(mode==76){ // Quaternion Dreams — compact 2D quaternion-inspired fold
+                    vec2 z=q*1.45; float orbit=0.0;
+                    for(int i=0;i<7;i++){ z=vec2(z.x*z.x-z.y*z.y,2.0*z.x*z.y)+vec2(-0.22,0.31)+0.07*vec2(sin(ph),cos(ph)); orbit+=exp(-length(z)*2.0)*0.08; }
+                    f=1.0-smoothstep(0.45,1.55,length(z)); detail=clamp(orbit,0.0,0.5);
+                }else if(mode==77){ // Recursive Gardens — nested soft circular chambers
+                    vec2 z=q; float nest=0.0;
+                    for(int i=0;i<4;i++){ float d=length(z); nest+=exp(-abs(d-0.34)*18.0)*0.22; z=abs(z)*2.0-vec2(0.42,0.38); }
+                    f=clamp(nest+exp(-dot(q,q)*5.0)*0.35,0.0,1.0); detail=nest*0.45;
+                }else if(mode==78){ // Hyperbolic Bloom — Poincare-like disk petals
+                    float disk=clamp(r,0.0,0.94); float hyper=(0.5*log((1.0+disk)/(1.0-disk)))*0.65;
+                    float petals=0.5+0.5*cos(7.0*a+hyper*5.0+ph);
+                    f=(1.0-smoothstep(0.76,0.96,r))*pow(petals,2.0);
+                    detail=exp(-abs(petals-0.65)*12.0)*(1.0-r)*0.24;
+                }else if(mode==79){ // Topological Silk — filled interlocking torus lobes
+                    float torus=abs(sin(3.0*a+ph)*sin(2.0*a-ph*0.6));
+                    float band=exp(-abs(r-(0.28+0.09*cos(5.0*a+ph)))*12.0);
+                    f=clamp(band*(0.55+0.45*torus),0.0,1.0); detail=torus*band*0.25;
+                }else if(mode==80){ // Strange Attractor Gardens — compact attractor density map
+                    vec2 z=q*1.2; float density=0.0;
+                    for(int i=0;i<7;i++){ z=vec2(sin(1.35*z.y+ph*0.03),sin(1.55*z.x-ph*0.02))-0.18*z; density+=exp(-dot(z,z)*3.5)*0.11; }
+                    f=clamp(density*2.8,0.0,1.0); detail=density*0.7;
+                }else if(mode==81){ // Pi Constellations — stable digit-like point clusters
+                    vec2 cell=fract(q*vec2(8.0,6.0)+0.5)-0.5;
+                    float h=fract(sin(floor(q.x*8.0)*127.1+floor(q.y*6.0)*311.7+seed*19.0)*43758.5453);
+                    float dotField=exp(-dot(cell,cell)*(55.0+35.0*h));
+                    f=dotField*(0.35+0.65*h); detail=dotField*0.25;
+                }else if(mode==82){ // Fibonacci Bloomfields — phyllotactic seed heads
+                    float petals=abs(sin(a*13.0-r*31.0+ph*0.1));
+                    float seeds=exp(-abs(petals-0.18)*13.0)*exp(-r*0.75);
+                    f=clamp(seeds*0.9+exp(-r*r*8.0)*0.22,0.0,1.0); detail=seeds*0.35;
+                }else if(mode==83){ // Interference Dreams — crossing coherent wave fields
+                    float w1=sin(q.x*8.0+q.y*3.0+ph);
+                    float w2=sin(q.y*7.0-q.x*2.0-ph*0.8);
+                    f=0.5+0.5*w1*w2; detail=0.5+0.5*cos(q.x*4.0-q.y*5.0+ph);
+                }else if(mode==84){ // Chromatic Pointillism — dense, softly merged pigment dots
+                    vec2 cell=fract(q*vec2(10.0,8.0)+0.5)-0.5;
+                    float d=length(cell-0.12*vec2(sin(ph),cos(ph)));
+                    f=1.0-smoothstep(0.12,0.28,d); detail=exp(-d*7.0)*0.35;
+                }else if(mode==85){ // Mathematical Pigments — layered color-field pools
+                    float field=sin(q.x*3.1+sin(q.y*2.7+ph))+cos(q.y*3.4-sin(q.x*2.2-ph));
+                    f=0.5+0.5*sin(field*2.1+ph*0.3); detail=0.5+0.5*cos(field*1.3-ph);
+                }else{ // Chaotic Orbits — four slow orbit-density lobes
+                    float orbit=0.0;
+                    for(int i=0;i<4;i++){ float fi=float(i); vec2 c=0.26*vec2(cos(ph*0.2+fi*1.5708),sin(ph*0.2+fi*1.5708)); orbit+=exp(-abs(length(q-c)-(0.12+0.035*sin(ph+fi)))*17.0)*0.25; }
+                    f=clamp(orbit,0.0,1.0); detail=orbit*0.32;
+                }
+                float musicShape=1.0+bass*0.035+mids*0.055+highs*0.07;
+                vec3 base=palette(float(mode)*0.071+f*2.7+ph*0.025,float(mode)+variant*2.0,variant*7.0);
+                vec3 accent=moodAccent(f*3.1+detail*2.0+ph*0.04);
+                float body=clamp(f*musicShape,0.0,1.2);
+                return (base*(0.66+body*0.34)+accent*(detail*0.28+highs*0.035))*body;
+            }
+
             vec3 mathematicalAtlas(vec2 p,float t,float seed,float bass,float mids,float highs,int mode,float variant){
                 if(mode==59) return starshipPassage(p,t,seed,bass,mids,highs);
+                if(mode>=60 && mode<=86) return expandedAtlas27(p,t,seed,bass,mids,highs,mode,variant);
                 float phase=t+seed*97.0+variant*13.7;
                 // Music reshapes the mathematical coordinates, not just their brightness.
                 float macroDrive=clamp(bass*0.16,0.0,0.16);
