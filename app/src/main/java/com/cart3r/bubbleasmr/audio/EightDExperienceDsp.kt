@@ -6,7 +6,6 @@ import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.exp
 import kotlin.math.max
-import kotlin.math.min
 import kotlin.math.sin
 
 /**
@@ -33,7 +32,7 @@ class EightDExperienceDsp(private val sampleRate: Int = 44_100) {
     // Five softly detuned chord voices. Each chord is built around the exact
     // requested melody note, with thirds, fifths, sevenths/ninths for a lush pad.
     private val amplitudes = doubleArrayOf(0.31, 0.22, 0.16, 0.105, 0.07)
-    private val phases = DoubleArray(amplitudes.size)
+    private val phaseBanks = Array(2) { DoubleArray(amplitudes.size) }
     private val detuneCents = doubleArrayOf(-1.15, 0.65, -0.45, 0.9, -0.6)
 
     private var lfoB = 0.0
@@ -74,7 +73,7 @@ class EightDExperienceDsp(private val sampleRate: Int = 44_100) {
         if (command != null) {
             if (command.enabled && !active) {
                 orbitSample = 0L
-                phases.fill(0.0)
+                phaseBanks[0].fill(0.0); phaseBanks[1].fill(0.0)
                 droneA1Phase = 0.0; droneA2Phase = 0.0; droneE3Phase = 0.0
                 lfoB = 0.0; lfoC = 0.0; lfoD = 0.0
                 sourceDelay.fill(0.0); sourceWrite = 0
@@ -126,34 +125,43 @@ class EightDExperienceDsp(private val sampleRate: Int = 44_100) {
             val driftC = sin(lfoC + 2.31)
             val driftD = sin(lfoD + 0.61)
 
-            // Seven-part chord progression. The first pitch of each voicing is
-            // the user's melody note; upper chord tones add warmth and emotional
-            // colour. A 40 ms edge envelope changes harmony cleanly without a
-            // conspicuous pitch glide or a rhythmic gate.
+            // Four-chord ambient cycle. Each harmony lasts 18 seconds; during
+            // the final four seconds, the next chord fades in while the current
+            // chord fades out. Alternating phase banks keep both chord voicings
+            // running continuously through the overlap, avoiding retriggered
+            // attacks, pitch glides, or a gap at the chord boundary.
             val musicTime = (orbitSample.toDouble() / sampleRate) % MUSIC_LOOP_SECONDS
-            var noteIndex = 0
-            var noteStart = 0.0
-            while (noteIndex < NOTE_DURATIONS_SECONDS.lastIndex &&
-                musicTime >= noteStart + NOTE_DURATIONS_SECONDS[noteIndex]) {
-                noteStart += NOTE_DURATIONS_SECONDS[noteIndex]
-                noteIndex++
-            }
-            val noteElapsed = musicTime - noteStart
-            val noteRemaining = NOTE_DURATIONS_SECONDS[noteIndex] - noteElapsed
-            val chordEdge = min(smoothStep(noteElapsed / CHORD_EDGE_SECONDS),
-                smoothStep(noteRemaining / CHORD_EDGE_SECONDS))
+            val chordIndex = (musicTime / CHORD_DURATION_SECONDS).toInt()
+                .coerceIn(0, CHORD_FREQUENCIES_HZ.lastIndex)
+            val nextChordIndex = (chordIndex + 1) % CHORD_FREQUENCIES_HZ.size
+            val chordElapsed = musicTime - chordIndex * CHORD_DURATION_SECONDS
+            val crossfadeProgress = smoothStep(
+                (chordElapsed - (CHORD_DURATION_SECONDS - CHORD_CROSSFADE_SECONDS)) /
+                    CHORD_CROSSFADE_SECONDS
+            )
+            val currentWeight = cos(crossfadeProgress * PI * 0.5)
+            val nextWeight = sin(crossfadeProgress * PI * 0.5)
+            val currentBank = chordIndex % 2
+            val nextBank = nextChordIndex % 2
             var voiceMix = 0.0
-            for (voice in phases.indices) {
-                val chordHz = CHORD_FREQUENCIES_HZ[noteIndex][voice]
+            for (voice in amplitudes.indices) {
                 val voiceMotion = 1.0 + detuneCents[voice] * 0.00057762265
-                phases[voice] += twoPi * chordHz * voiceMotion / sampleRate
-                if (phases[voice] >= twoPi) phases[voice] -= twoPi
-                val phase = phases[voice] / twoPi
-                val phaseStep = chordHz * voiceMotion / sampleRate
-                val saw = 2.0 * phase - 1.0 - polyBlep(phase, phaseStep)
+                val currentHz = CHORD_FREQUENCIES_HZ[chordIndex][voice]
+                val nextHz = CHORD_FREQUENCIES_HZ[nextChordIndex][voice]
+                phaseBanks[currentBank][voice] += twoPi * currentHz * voiceMotion / sampleRate
+                phaseBanks[nextBank][voice] += twoPi * nextHz * voiceMotion / sampleRate
+                if (phaseBanks[currentBank][voice] >= twoPi) phaseBanks[currentBank][voice] -= twoPi
+                if (phaseBanks[nextBank][voice] >= twoPi) phaseBanks[nextBank][voice] -= twoPi
+                val currentPhase = phaseBanks[currentBank][voice] / twoPi
+                val nextPhase = phaseBanks[nextBank][voice] / twoPi
+                val currentStep = currentHz * voiceMotion / sampleRate
+                val nextStep = nextHz * voiceMotion / sampleRate
+                val currentSaw = 2.0 * currentPhase - 1.0 - polyBlep(currentPhase, currentStep)
+                val nextSaw = 2.0 * nextPhase - 1.0 - polyBlep(nextPhase, nextStep)
                 val slowBalance = 1.0 + 0.045 * driftB * ((voice % 3) - 1) +
                     0.028 * driftC * ((voice % 2) * 2 - 1)
-                voiceMix += saw * amplitudes[voice] * slowBalance * chordEdge
+                voiceMix += amplitudes[voice] * slowBalance *
+                    (currentSaw * currentWeight + nextSaw * nextWeight)
             }
 
             // A continuous A-based drone remains underneath every chord: a
@@ -299,28 +307,18 @@ class EightDExperienceDsp(private val sampleRate: Int = 44_100) {
     }
 
     companion object {
-        const val TEMPO_BPM = 120
-        const val SUSTAINED_NOTE_SECONDS = 4.0
-        const val SHORT_NOTE_SECONDS = 1.0
-        const val MUSIC_LOOP_SECONDS = 22.0
+        const val CHORD_DURATION_SECONDS = 18.0
+        const val CHORD_CROSSFADE_SECONDS = 4.0
+        const val MUSIC_LOOP_SECONDS = CHORD_DURATION_SECONDS * 4.0
         const val ORBIT_SECONDS = 24.0
         const val DISTANCE_TRAVEL_SECONDS = 8.0
         const val FRONT_HOLD_SECONDS = 4.0
         const val JOURNEY_SECONDS = ORBIT_SECONDS * 2.0 + DISTANCE_TRAVEL_SECONDS * 2.0 + FRONT_HOLD_SECONDS
-        private const val CHORD_EDGE_SECONDS = 0.040
         private val CHORD_FREQUENCIES_HZ = arrayOf(
-            doubleArrayOf(220.0000, 261.6256, 329.6276, 493.8833, 659.2551), // Am(add9), A3 melody
-            doubleArrayOf(261.6256, 329.6276, 392.0000, 493.8833, 587.3295), // Cmaj9, C4 melody
-            doubleArrayOf(329.6276, 391.9954, 440.0000, 493.8833, 587.3295), // Em7(add11), E4 melody
-            doubleArrayOf(261.6256, 329.6276, 392.0000, 493.8833, 587.3295), // Cmaj9, C4 melody
-            doubleArrayOf(196.0000, 246.9417, 293.6648, 329.6276, 440.0000), // G6/9, G3 melody
-            doubleArrayOf(246.9417, 293.6648, 369.9944, 440.0000, 493.8833), // Bm7, B3 melody
-            doubleArrayOf(293.6648, 369.9944, 440.0000, 659.2551, 880.0000), // Dadd9, D4 melody
-        )
-        private val NOTE_DURATIONS_SECONDS = doubleArrayOf(
-            SUSTAINED_NOTE_SECONDS, SUSTAINED_NOTE_SECONDS, SUSTAINED_NOTE_SECONDS,
-            SHORT_NOTE_SECONDS, SUSTAINED_NOTE_SECONDS, SHORT_NOTE_SECONDS,
-            SUSTAINED_NOTE_SECONDS
+            doubleArrayOf(220.0000, 261.6256, 329.6276, 493.8833, 659.2551), // A minor add9
+            doubleArrayOf(174.6141, 220.0000, 261.6256, 329.6276, 391.9954), // Fmaj7 add9
+            doubleArrayOf(261.6256, 329.6276, 391.9954, 493.8833, 587.3295), // Cmaj9
+            doubleArrayOf(196.0000, 246.9417, 293.6648, 329.6276, 440.0000), // G6/9
         )
         const val DEFAULT_VOLUME = 0.045
         const val MAX_VOLUME = 0.10
