@@ -694,7 +694,15 @@ private class FractalRenderer(
             check(program != 0) { "Shader linker returned program 0" }
             val glError = GLES30.glGetError()
             check(glError == GLES30.GL_NO_ERROR) { "OpenGL error after shader setup: 0x${glError.toString(16)}" }
-            startNs = System.nanoTime()
+            // Preserve the monotonic scene clock when Android recreates the EGL context.
+            // The SceneDirector survives this callback; resetting only startNs would rewind
+            // shader time while leaving its cycle/deck at the old position, stalling rotation.
+            if (startNs == 0L) {
+                startNs = System.nanoTime()
+                Log.i("FractalDrift", "SCENE_CLOCK initialized=1")
+            } else {
+                Log.i("FractalDrift", "GL_CONTEXT_RECREATED scene_clock_preserved=1")
+            }
             Log.i("FractalDrift", "REALM_SESSION seed=${sessionSeed.seed} openingSpecies=${sessionSeed.openingSpecies}")
         } catch (t: Throwable) {
             program = 0
@@ -840,7 +848,14 @@ private class FractalRenderer(
                 24 -> "NEURAL_GARDEN"
                 else -> "ATLAS_${sceneFrame.familyId}"
             } else "${sceneName}_${sceneFrame.familyId}"
-            Log.i("FractalDrift", "SCENE_DIRECTOR cycle=${sceneFrame.cycle} type=$sceneName family=$familyName id=${sceneFrame.familyId} variant=${sceneFrame.structuralVariant} selection=EQUAL_EIGHT_FAMILY_DECK")
+            val cameraProfile = when {
+                sceneFrame.sceneType == 3 && (sceneFrame.familyId == 59 || sceneFrame.familyId in 87..93) -> "JOURNEY_LOCKED"
+                sceneFrame.sceneType == 3 && sceneFrame.familyId in 94..97 -> "ILLUSION_FIXED"
+                sceneFrame.sceneType == 3 -> "ATLAS_WIDE"
+                sceneFrame.sceneType == 4 -> "NEON"
+                else -> "EXPLORATORY"
+            }
+            Log.i("FractalDrift", "SCENE_DIRECTOR cycle=${sceneFrame.cycle} type=$sceneName family=$familyName id=${sceneFrame.familyId} profile=$cameraProfile variant=${sceneFrame.structuralVariant} selection=EQUAL_EIGHT_FAMILY_DECK")
             lastSceneDirectorCycle = sceneFrame.cycle
         }
         val audio = if (audioReactive) FractalAudioBus.snapshot()
@@ -3348,26 +3363,6 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
                 return color*(0.72+0.28*vignette);
             }
 
-            // A restrained finishing pass gives every legacy composition more surface
-            // hierarchy: etched contours, fine filigree and a soft material-light response.
-            // It is analytic, single-pass and intentionally much lighter than bloom buffers.
-            vec3 proceduralFinish(vec3 base,vec2 p,float t,float phase,float bass,float mids,
-                                  float highs,float air,int sceneType){
-                float r=length(p),a=atan(p.y,p.x);
-                float contour=exp(-abs(sin(r*12.5+sin(a*3.0+t*0.035)*0.65+phase))*34.0);
-                float lace=exp(-abs(sin(a*8.0+log(r+0.22)*5.2-phase*0.24))*39.0)*exp(-r*0.20);
-                float etched=max(contour*0.155,lace*0.115);
-                float filament=pow(max(0.0,sin(p.x*19.0+sin(p.y*3.6+t*0.025)*1.2)*
-                    sin(p.y*17.0-p.x*1.35)),14.0);
-                float detailGain=sceneType==4?0.0:1.0;
-                vec3 edge=mix(moodAccent(phase*0.11+r*0.26),moodPrimary(a*0.17+phase*0.07),0.42);
-                float material=0.90+0.10*smoothstep(0.02,0.78,max(base.r,max(base.g,base.b)));
-                vec3 finished=base*material;
-                finished+=edge*(etched*(0.16+highs*0.13)+filament*(0.055+air*0.075))*detailGain;
-                finished+=base*base*(0.045+mids*0.024);
-                return max(finished,vec3(0.0));
-            }
-
             void main(){
                 float t=uTime;
                 // One director owns all visual families. Scene type selects exactly
@@ -3902,11 +3897,8 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
                         plane*0.72,t,lrBass,mids,highs,airDetail,uSparkPulse,sceneFamily,uAtlasScene.w
                     );
                 }
-                // Journey and illusion scenes are authored as complete compositions;
-                // avoid the generic finishing filigree being layered over their geometry.
-                if (!atlasJourney && !atlasIllusion) {
-                    selectedSceneColor=proceduralFinish(selectedSceneColor,plane,t,phase,lrBass,mids,highs,airDetail,sceneType);
-                }
+                // Do not add a generic filigree/etched overlay to authored scenes.
+                // Each design must retain only the geometry it explicitly draws.
                 float trebleEnergy=clamp(band17*0.16+band18*0.20+band19*0.25+band20*0.29,0.0,0.20);
                 float fineGlint=pow(max(0.0,sin(plane.x*37.0+sin(plane.y*13.0+phase)*1.7+t*0.16)),18.0);
                 vec3 glintTint=moodAccent(phase*0.07+length(plane)*0.31+uWorldSeed);
@@ -3920,10 +3912,10 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
                             (worldHash(float(cycle)*41.9+sf*13.1)-0.5)*1.65);
                         vec2 sparkDelta=plane-sparkCenter;
                         float sparkCore=exp(-dot(sparkDelta,sparkDelta)*1850.0);
-                        float sparkRay=exp(-abs(sparkDelta.x*0.74+sparkDelta.y*0.67)*105.0)*
-                            exp(-abs(sparkDelta.x*0.67-sparkDelta.y*0.74)*19.0);
                         vec3 sparkTint=moodAccent(sf*0.31+phase*0.12+uWorldSeed);
-                        selectedSceneColor+=sparkTint*(sparkCore*1.05+sparkRay*0.22)*uSparkPulse*0.72;
+                        // Keep the audio-reactive pinpoint, but remove crossed hairline rays
+                        // that read as an unrelated web/mesh behind the composition.
+                        selectedSceneColor+=sparkTint*sparkCore*1.05*uSparkPulse*0.72;
                     }
                 }
                 col=mix(sky,selectedSceneColor,sceneVisibility);
