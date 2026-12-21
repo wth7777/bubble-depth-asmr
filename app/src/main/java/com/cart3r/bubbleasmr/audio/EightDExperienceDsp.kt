@@ -26,13 +26,13 @@ class EightDExperienceDsp(private val sampleRate: Int = 44_100) {
     private var gainStep = 0.0
     private var orbitSample = 0L
 
-    // Three continuously sustained, low-register saw voices form a soft open
-    // fifth/add9 colour. Two root voices are gently detuned for slow beating;
-    // all voices pass through the same low-resonance two-pole low-pass filter.
-    private val frequencies = doubleArrayOf(55.0, 55.11, 82.4069, 123.4708)
-    private val amplitudes = doubleArrayOf(0.39, 0.31, 0.19, 0.075)
+    // Five continuously sustained voices form a soft, evolving ambient chord.
+    // The A-based source register is raised by two octaves (A1 -> A3), while
+    // chord-specific voicings move smoothly through the progression below.
+    private val frequencies = doubleArrayOf(220.0, 277.1826, 329.6276, 440.0, 493.8833)
+    private val amplitudes = doubleArrayOf(0.34, 0.24, 0.19, 0.13, 0.085)
     private val phases = DoubleArray(frequencies.size)
-    private val detuneCents = doubleArrayOf(-1.4, 1.6, -0.7, 0.9)
+    private val detuneCents = doubleArrayOf(-1.25, 0.8, -0.55, 1.1, -0.7)
 
     private var lfoA = 0.0
     private var lfoB = 0.0
@@ -90,15 +90,15 @@ class EightDExperienceDsp(private val sampleRate: Int = 44_100) {
         }
 
         val twoPi = 2.0 * PI
-        val orbitPeriod = sampleRate.toDouble() * ORBIT_SECONDS
-        val distancePeriod = sampleRate.toDouble() * DISTANCE_CYCLE_SECONDS
         val lfoAInc = twoPi * 0.019 / sampleRate
         val lfoBInc = twoPi * 0.031 / sampleRate
         val lfoCInc = twoPi * 0.011 / sampleRate
         val lfoDInc = twoPi * 0.007 / sampleRate
-        val filterNearAlpha = 1.0 - exp(-twoPi * 1_050.0 / sampleRate)
-        val filterFarAlpha = 1.0 - exp(-twoPi * 430.0 / sampleRate)
-        val filterStage2Alpha = 1.0 - exp(-twoPi * 760.0 / sampleRate)
+        // The old 1.05 kHz near cutoff made even the close synth sound muffled.
+        // Open the near field while retaining a softer, darker distant spectrum.
+        val filterNearAlpha = 1.0 - exp(-twoPi * 5_200.0 / sampleRate)
+        val filterFarAlpha = 1.0 - exp(-twoPi * 1_850.0 / sampleRate)
+        val filterStage2Alpha = 1.0 - exp(-twoPi * 3_600.0 / sampleRate)
         val reverbDampAlpha = 1.0 - exp(-twoPi * 1_850.0 / sampleRate)
         val reverbLowNearAlpha = 1.0 - exp(-twoPi * 1_150.0 / sampleRate)
         val reverbLowFarAlpha = 1.0 - exp(-twoPi * 760.0 / sampleRate)
@@ -127,19 +127,31 @@ class EightDExperienceDsp(private val sampleRate: Int = 44_100) {
             val driftC = sin(lfoC + 2.31)
             val driftD = sin(lfoD + 0.61)
 
-            // Band-limited-in-practice low-register saw voices are intentionally
-            // subdued and filtered; no isolated high-frequency bell partials.
+            // Four-chord progression spans the complete 108-second spatial
+            // journey. Each chord holds, then voice-leads into the next over
+            // its final 22%; frequencies are interpolated logarithmically so
+            // pitch glides are smooth and phase remains continuous.
+            val journeyPhase = (orbitSample.toDouble() / (sampleRate.toDouble() * JOURNEY_SECONDS)) % 1.0
+            val chordPosition = journeyPhase * CHORDS.size
+            val chordIndex = chordPosition.toInt().coerceIn(0, CHORDS.lastIndex)
+            val chordProgress = chordPosition - chordIndex
+            val chordBlend = smoothStep((chordProgress - 0.76) / 0.24)
+            val nextChord = (chordIndex + 1) % CHORDS.size
             var voiceMix = 0.0
             for (voice in frequencies.indices) {
-                val voiceMotion = 1.0 + 0.00032 * driftA +
-                    detuneCents[voice] * 0.00057762265 + 0.00012 * driftB * ((voice % 3) - 1)
-                phases[voice] += twoPi * frequencies[voice] * voiceMotion / sampleRate
+                val fromHz = CHORDS[chordIndex][voice]
+                val toHz = CHORDS[nextChord][voice]
+                val chordHz = exp(kotlin.math.ln(fromHz) +
+                    (kotlin.math.ln(toHz) - kotlin.math.ln(fromHz)) * chordBlend)
+                val voiceMotion = 1.0 + 0.00022 * driftA +
+                    detuneCents[voice] * 0.00057762265 + 0.00009 * driftB * ((voice % 3) - 1)
+                phases[voice] += twoPi * chordHz * voiceMotion / sampleRate
                 if (phases[voice] >= twoPi) phases[voice] -= twoPi
                 val phase = phases[voice] / twoPi
-                val phaseStep = frequencies[voice] * voiceMotion / sampleRate
+                val phaseStep = chordHz * voiceMotion / sampleRate
                 val saw = 2.0 * phase - 1.0 - polyBlep(phase, phaseStep)
-                val slowBalance = 1.0 + 0.055 * driftB * ((voice % 3) - 1) +
-                    0.035 * driftC * ((voice % 2) * 2 - 1)
+                val slowBalance = 1.0 + 0.045 * driftB * ((voice % 3) - 1) +
+                    0.028 * driftC * ((voice % 2) * 2 - 1)
                 voiceMix += saw * amplitudes[voice] * slowBalance
             }
 
@@ -156,18 +168,19 @@ class EightDExperienceDsp(private val sampleRate: Int = 44_100) {
             val slowSwell = 0.86 + 0.075 * driftC + 0.035 * driftD
             val rawPad = voiceMix * slowSwell + breath + air
 
-            val orbitPhase = twoPi * (orbitSample.toDouble() / orbitPeriod)
-            val azimuth = orbitPhase
-            val elevation = 0.12 * sin(orbitPhase * 2.0 + 0.42)
+            // One coordinated journey: depart from the front and recede during
+            // the first 16%, remain distant while orbiting, then return toward
+            // the front and finish close. There is no independent distance loop.
+            val azimuth = twoPi * journeyPhase
+            val elevation = 0.10 * sin(azimuth * 2.0 + 0.42)
             val lateral = sin(azimuth) * cos(elevation)
             val frontBack = cos(azimuth) * cos(elevation)
-
-            // One complete 70-second cycle moves from close to distant and back.
-            val distancePhase = twoPi * (orbitSample.toDouble() / distancePeriod)
-            val far = (1.0 - cos(distancePhase)) * 0.5
+            val recede = smoothStep(journeyPhase / 0.16)
+            val approach = smoothStep((journeyPhase - 0.70) / 0.30)
+            val far = (recede * (1.0 - approach)).coerceIn(0.0, 1.0)
             val near = 1.0 - far
-            val dryGain = 1.0 - 0.78 * far
-            val wetGain = 0.055 + 0.30 * far
+            val dryGain = 1.0 - 0.80 * far
+            val wetGain = 0.075 + 0.36 * far
             val cutoffAlpha = filterNearAlpha + (filterFarAlpha - filterNearAlpha) * far
             filterStage1 += cutoffAlpha * (rawPad - filterStage1)
             filterStage2 += filterStage2Alpha * (filterStage1 - filterStage2)
@@ -197,7 +210,9 @@ class EightDExperienceDsp(private val sampleRate: Int = 44_100) {
             val monoSpatial = distanceFiltered * dryGain + room * wetGain
             sourceWrite++; if (sourceWrite == sourceDelay.size) sourceWrite = 0
 
-            val itdSeconds = (0.00016 + 0.00048 * near) * abs(lateral)
+            // Slightly stronger, distance-dependent interaural timing and
+            // level shadow help the near-field return feel physically closer.
+            val itdSeconds = (0.00018 + 0.00052 * near) * abs(lateral)
             val leftDelay = if (lateral > 0.0) itdSeconds * sampleRate else 0.0
             val rightDelay = if (lateral < 0.0) itdSeconds * sampleRate else 0.0
             val left = readDelay(sourceDelay, sourceWrite, leftDelay)
@@ -205,7 +220,7 @@ class EightDExperienceDsp(private val sampleRate: Int = 44_100) {
             val directLeft = monoSpatial + (left - distanceFiltered) * 0.20
             val directRight = monoSpatial + (right - distanceFiltered) * 0.20
 
-            val nearShadow = (0.045 + 0.19 * near) * abs(lateral)
+            val nearShadow = (0.055 + 0.22 * near) * abs(lateral)
             val leftLevel = if (lateral > 0.0) 1.0 - nearShadow else 1.0 - nearShadow * 0.18
             val rightLevel = if (lateral < 0.0) 1.0 - nearShadow else 1.0 - nearShadow * 0.18
             val backBlend = (1.0 - frontBack) * 0.5
@@ -225,6 +240,11 @@ class EightDExperienceDsp(private val sampleRate: Int = 44_100) {
             interleavedStereo[frame * 2 + 1] += outR.toFloat()
             orbitSample++
         }
+    }
+
+    private fun smoothStep(value: Double): Double {
+        val x = value.coerceIn(0.0, 1.0)
+        return x * x * (3.0 - 2.0 * x)
     }
 
     private fun polyBlep(phase: Double, phaseStep: Double): Double {
@@ -248,8 +268,13 @@ class EightDExperienceDsp(private val sampleRate: Int = 44_100) {
     }
 
     companion object {
-        const val ORBIT_SECONDS = 35.0
-        const val DISTANCE_CYCLE_SECONDS = 70.0
+        const val JOURNEY_SECONDS = 108.0
+        private val CHORDS = arrayOf(
+            doubleArrayOf(220.0000, 277.1826, 329.6276, 440.0000, 493.8833), // Aadd9
+            doubleArrayOf(185.0000, 220.0000, 277.1826, 329.6276, 369.9944), // F#m7
+            doubleArrayOf(146.8324, 184.9972, 220.0000, 277.1826, 329.6276), // Dmaj9
+            doubleArrayOf(164.8138, 207.6523, 246.9417, 293.6648, 369.9944)  // E6/9
+        )
         const val DEFAULT_VOLUME = 0.045
         const val MAX_VOLUME = 0.10
         private const val FADE_SECONDS = 2.5
