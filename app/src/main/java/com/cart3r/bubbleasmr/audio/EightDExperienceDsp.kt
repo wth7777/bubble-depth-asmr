@@ -7,6 +7,61 @@ import kotlin.math.exp
 import kotlin.math.max
 import kotlin.math.sin
 
+
+/**
+ * Perceptual distance envelope for the 68-second 8D journey.
+ *
+ * The orbit remains unchanged: 24 s close orbit, 8 s recession, 24 s distant
+ * orbit, 8 s approach, and a 4 s front hold. The envelope drives independent
+ * direct-level, air-absorption and room-field cues; it is not a volume fade.
+ */
+internal object EightDDistanceModel {
+    private const val ORBIT_SECONDS = 24.0
+    private const val TRAVEL_SECONDS = 8.0
+    private const val FAR_ORBIT_SECONDS = 24.0
+    private const val FRONT_HOLD_SECONDS = 4.0
+    const val JOURNEY_SECONDS = ORBIT_SECONDS * 2.0 + TRAVEL_SECONDS * 2.0 + FRONT_HOLD_SECONDS
+
+    fun envelope(timeSeconds: Double): Double {
+        val t = ((timeSeconds % JOURNEY_SECONDS) + JOURNEY_SECONDS) % JOURNEY_SECONDS
+        return when {
+            t < ORBIT_SECONDS -> 0.0
+            t < ORBIT_SECONDS + TRAVEL_SECONDS ->
+                smoothStep((t - ORBIT_SECONDS) / TRAVEL_SECONDS)
+            t < ORBIT_SECONDS + TRAVEL_SECONDS + FAR_ORBIT_SECONDS -> 1.0
+            t < ORBIT_SECONDS + TRAVEL_SECONDS + FAR_ORBIT_SECONDS + TRAVEL_SECONDS ->
+                1.0 - smoothStep((t - ORBIT_SECONDS - TRAVEL_SECONDS - FAR_ORBIT_SECONDS) / TRAVEL_SECONDS)
+            else -> 0.0
+        }
+    }
+
+    /** Near-field direct sound remains clear; the distant direct path is ~16% level. */
+    fun directGain(distance: Double): Double = 1.04 - 0.88 * distance.coerceIn(0.0, 1.0)
+
+    /** The room field becomes dominant as the direct source recedes. */
+    fun wetGain(distance: Double): Double = 0.16 + 0.84 * distance.coerceIn(0.0, 1.0)
+
+    /** Two cascaded low-pass stages model progressive high-frequency air absorption. */
+    fun firstStageCutoffHz(distance: Double): Double =
+        12_500.0 - 9_000.0 * distance.coerceIn(0.0, 1.0)
+
+    fun secondStageCutoffHz(distance: Double): Double =
+        10_500.0 - 5_300.0 * distance.coerceIn(0.0, 1.0)
+
+    /** Longer, darker late-field decay as the source moves farther away. */
+    fun reverbFeedback(distance: Double, line: Int): Double {
+        val index = line.coerceIn(0, 3)
+        val near = when (index) { 0 -> 0.66; 1 -> 0.64; 2 -> 0.62; else -> 0.60 }
+        val far = when (index) { 0 -> 0.76; 1 -> 0.74; 2 -> 0.72; else -> 0.70 }
+        return near + (far - near) * distance.coerceIn(0.0, 1.0)
+    }
+
+    private fun smoothStep(value: Double): Double {
+        val x = value.coerceIn(0.0, 1.0)
+        return x * x * (3.0 - 2.0 * x)
+    }
+}
+
 /**
  * Warm, continuously sustained ambient synthesizer pad with slow binaural orbit
  * and near/far travel. The source is a small, softly filtered analog-style voice
@@ -92,14 +147,17 @@ class EightDExperienceDsp(
         val lfoBInc = twoPi * 0.031 / sampleRate
         val lfoCInc = twoPi * 0.011 / sampleRate
         val lfoDInc = twoPi * 0.007 / sampleRate
-        // The old 1.05 kHz near cutoff made even the close synth sound muffled.
-        // Open the near field while retaining a softer, darker distant spectrum.
-        val filterNearAlpha = 1.0 - exp(-twoPi * 8_500.0 / sampleRate)
-        val filterFarAlpha = 1.0 - exp(-twoPi * 4_200.0 / sampleRate)
-        val filterStage2Alpha = 1.0 - exp(-twoPi * 7_800.0 / sampleRate)
-        val reverbDampAlpha = 1.0 - exp(-twoPi * 3_200.0 / sampleRate)
-        val reverbLowNearAlpha = 1.0 - exp(-twoPi * 1_150.0 / sampleRate)
-        val reverbLowFarAlpha = 1.0 - exp(-twoPi * 760.0 / sampleRate)
+        // The near field is intentionally open and present. As the source recedes,
+        // two smoothly moving low-pass stages progressively remove high-frequency
+        // air detail. The late room field is damped more strongly than the direct path.
+        val filterNearAlpha = 1.0 - exp(-twoPi * EightDDistanceModel.firstStageCutoffHz(0.0) / sampleRate)
+        val filterFarAlpha = 1.0 - exp(-twoPi * EightDDistanceModel.firstStageCutoffHz(1.0) / sampleRate)
+        val filterStage2NearAlpha = 1.0 - exp(-twoPi * EightDDistanceModel.secondStageCutoffHz(0.0) / sampleRate)
+        val filterStage2FarAlpha = 1.0 - exp(-twoPi * EightDDistanceModel.secondStageCutoffHz(1.0) / sampleRate)
+        val reverbDampNearAlpha = 1.0 - exp(-twoPi * 4_200.0 / sampleRate)
+        val reverbDampFarAlpha = 1.0 - exp(-twoPi * 1_900.0 / sampleRate)
+        val reverbLowNearAlpha = 1.0 - exp(-twoPi * 2_800.0 / sampleRate)
+        val reverbLowFarAlpha = 1.0 - exp(-twoPi * 1_100.0 / sampleRate)
         val earlyA = (sampleRate * 0.037).toInt()
         val earlyB = (sampleRate * 0.059).toInt()
         val earlyC = (sampleRate * 0.083).toInt()
@@ -205,46 +263,43 @@ class EightDExperienceDsp(
             // and return to the original front position. A brief front hold
             // makes the end position perceptible before the next repetition.
             val journeyTime = (orbitSample.toDouble() / sampleRate) % JOURNEY_SECONDS
-            val farTravelEnd = ORBIT_SECONDS + DISTANCE_TRAVEL_SECONDS
-            val farOrbitEnd = farTravelEnd + ORBIT_SECONDS
-            val returnEnd = farOrbitEnd + DISTANCE_TRAVEL_SECONDS
-            val far = when {
-                journeyTime < ORBIT_SECONDS -> 0.0
-                journeyTime < farTravelEnd -> smoothStep((journeyTime - ORBIT_SECONDS) / DISTANCE_TRAVEL_SECONDS)
-                journeyTime < farOrbitEnd -> 1.0
-                journeyTime < returnEnd -> 1.0 - smoothStep((journeyTime - farOrbitEnd) / DISTANCE_TRAVEL_SECONDS)
-                else -> 0.0
-            }
-            val dryGain = 1.0 - 0.80 * far
-            // More audible diffuse space than the lean melody revision: keep
-            // the source present nearby, but let the room bloom around it.
-            val wetGain = 0.23 + 0.39 * far
+            val far = EightDDistanceModel.envelope(journeyTime)
+            val dryGain = EightDDistanceModel.directGain(far)
+            val wetGain = EightDDistanceModel.wetGain(far)
             val cutoffAlpha = filterNearAlpha + (filterFarAlpha - filterNearAlpha) * far
+            val cutoffStage2Alpha = filterStage2NearAlpha +
+                (filterStage2FarAlpha - filterStage2NearAlpha) * far
+            val reverbDampAlpha = reverbDampNearAlpha +
+                (reverbDampFarAlpha - reverbDampNearAlpha) * far
             filterStage1 += cutoffAlpha * (rawPad - filterStage1)
-            filterStage2 += filterStage2Alpha * (filterStage1 - filterStage2)
+            filterStage2 += cutoffStage2Alpha * (filterStage1 - filterStage2)
             val distanceFiltered = filterStage2
 
             sourceDelay[sourceWrite] = distanceFiltered
             val tapA = sourceDelay[(sourceWrite - earlyA + sourceDelay.size) % sourceDelay.size]
             val tapB = sourceDelay[(sourceWrite - earlyB + sourceDelay.size) % sourceDelay.size]
             val tapC = sourceDelay[(sourceWrite - earlyC + sourceDelay.size) % sourceDelay.size]
-            val early = tapA * 0.018 + tapB * 0.013 + tapC * 0.009
+            // Early reflections remain distinct from the late field and become
+            // more apparent relative to the direct source during recession.
+            val early = tapA * 0.028 + tapB * 0.020 + tapC * 0.014
 
-            // Long, damped feedback lines create a fuller diffuse tail without
-            // the sharp, metallic ringing of short resonant combs.
+            // Four long, mutually different delay lines create a denser late field.
+            // Feedback and damping both move continuously with distance: the far
+            // source has a longer, darker decay, while the near source stays crisp.
             var diffuse = 0.0
             for (comb in 0 until 4) {
                 val index = combIndices[comb]
                 val delayed = combBuffers[comb][index]
                 combDamping[comb] += reverbDampAlpha * (delayed - combDamping[comb])
-                val feedback = when (comb) { 0 -> 0.72; 1 -> 0.70; 2 -> 0.68; else -> 0.66 }
-                combBuffers[comb][index] = distanceFiltered * 0.10 + combDamping[comb] * feedback
+                val feedback = EightDDistanceModel.reverbFeedback(far, comb)
+                val roomSend = 0.075 + 0.035 * far
+                combBuffers[comb][index] = distanceFiltered * roomSend + combDamping[comb] * feedback
                 combIndices[comb] = if (index + 1 == combBuffers[comb].size) 0 else index + 1
                 diffuse += delayed * 0.25
             }
             val reverbLowAlpha = reverbLowNearAlpha + (reverbLowFarAlpha - reverbLowNearAlpha) * far
             reverbLow += reverbLowAlpha * (diffuse - reverbLow)
-            val room = early * (0.80 + 0.20 * far) + reverbLow
+            val room = early * (0.85 + 0.30 * far) + reverbLow
             val monoSpatial = distanceFiltered * dryGain + room * wetGain
             sourceWrite++; if (sourceWrite == sourceDelay.size) sourceWrite = 0
 
