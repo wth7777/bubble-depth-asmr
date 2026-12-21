@@ -3425,92 +3425,144 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
                 float globalSculptStrength=clamp(uTouchStrength,0.0,1.0);
                 vec2 warpedScreenUv=lrScreenUv+sculptOffset*sculptFalloff*globalSculptStrength;
 
-                // A deliberately bounded 2D exploration itinerary. It transforms only the screen-space plane;
-                // the composition contains no 3D geometry, depth buffer or perspective camera.
-                // Distant reveal -> controlled approach -> hold -> turn -> distant departure.
+                // CAMERA DIRECTOR — profile the camera to the composition, not just the cycle.
+                // Fractals, Kaleidoscope and Neural retain their original expressive itinerary.
+                // Mathematical Atlas pieces are framed as complete authored compositions;
+                // travel scenes rely on their own optic-flow animation, while optical illusions
+                // need a stable view so their geometry is not cropped or rotated by the camera.
+                bool atlasScene = sceneType == 3;
+                bool atlasJourney = atlasScene && (sceneFamily == 59 ||
+                    (sceneFamily >= 87 && sceneFamily <= 93));
+                bool atlasIllusion = atlasScene && sceneFamily >= 94 && sceneFamily <= 97;
+                bool atlasWideComposition = atlasScene && !atlasJourney && !atlasIllusion;
+
                 float approach=smoothstep(0.00,0.38,lrPhaseLeg);
                 float retreat=smoothstep(0.70,1.00,lrPhaseLeg);
-                // Each realm receives its own camera itinerary: variable close-up,
-                // a slow two-speed drift, and a deliberate wide retreat at departure.
                 float variantScale=mix(0.92,1.08,realmVariant);
                 float cameraFraming=worldHash(float(cycle)*31.71+44.2);
-                float realmCloseZoom=mix(0.34,0.78,cameraFraming);
-                float zoom=mix(0.235,realmCloseZoom,approach)*variantScale;
-                float slowZoom=sin(t*0.075+realmSeed*6.28318)*0.014;
-                zoom += slowZoom + sin(t*0.031+cameraFraming*6.28318)*0.009;
-                zoom=mix(zoom,(0.225+cameraFraming*0.035)*variantScale,retreat);
-                zoom=clamp(zoom,0.22,0.82);
                 float turn=smoothstep(0.54,0.84,lrPhaseLeg);
                 float cameraRollDirection = worldHash(float(cycle)*53.17+realmSeed*17.3) < 0.5 ? -1.0 : 1.0;
                 float cameraVerticalDirection = worldHash(float(cycle)*27.41+realmVariant*13.7) < 0.5 ? -1.0 : 1.0;
-                float cameraYaw=mix(0.0,cameraRollDirection*0.92,turn)+uCamera.x*0.16;
-                vec2 cameraDrift=vec2(
-                    sin(lrPhaseLeg*6.28318+realmSeed*6.0)*0.105 + sin(lrPhaseLeg*3.1+cameraFraming*6.0)*0.035,
-                    sin(lrPhaseLeg*6.28318*(1.0+worldHash(float(cycle)*9.7))+realmSeed*4.0)*0.15 +
-                        cos(lrPhaseLeg*3.7+realmVariant*6.0)*0.045
-                );
-                cameraDrift+=vec2(uCamera.z,uCamera.w)*0.055;
-                vec2 turnPan=mix(vec2(-0.10,0.025),vec2(cameraRollDirection*0.25,cameraVerticalDirection*0.17),turn);
+                float zoom;
+                float cameraYaw;
+                vec2 cameraDrift;
+                vec2 turnPan;
+
+                if (atlasJourney) {
+                    // Starship Passage and Realm Journeys: pulled-back, nearly locked framing.
+                    // Their own shader fields already provide forward travel, parallax and
+                    // radial expansion. Extra random camera travel only crops the environment.
+                    zoom = 0.295 + cameraFraming * 0.045 +
+                        sin(t * 0.018 + realmSeed * 6.28318) * 0.0025;
+                    cameraYaw = uCamera.x * 0.012;
+                    cameraDrift = vec2(
+                        sin(t * 0.021 + realmSeed * 6.0) * 0.006,
+                        cos(t * 0.017 + realmVariant * 6.0) * 0.005
+                    ) + vec2(uCamera.z, uCamera.w) * 0.006;
+                    turnPan = vec2(0.0);
+                } else if (atlasIllusion) {
+                    // Optical Illusions: fixed, centered framing. The scene itself carries
+                    // the intended slow motion; no randomized pan, roll, or zoom is allowed.
+                    zoom = 0.345;
+                    cameraYaw = 0.0;
+                    cameraDrift = vec2(0.0);
+                    turnPan = vec2(0.0);
+                } else if (atlasWideComposition) {
+                    // All other Atlas works: keep the whole plate visible while allowing
+                    // only a small, slow camera drift. No close-up excursion or hard turn.
+                    zoom = mix(0.355, 0.415, cameraFraming) +
+                        sin(t * 0.026 + realmSeed * 6.28318) * 0.004;
+                    cameraYaw = cameraRollDirection * 0.11 * turn + uCamera.x * 0.035;
+                    cameraDrift = vec2(
+                        sin(lrPhaseLeg * 6.28318 + realmSeed * 6.0) * 0.026,
+                        sin(lrPhaseLeg * 6.28318 * (1.0 + worldHash(float(cycle) * 9.7)) + realmSeed * 4.0) * 0.032
+                    ) + vec2(uCamera.z, uCamera.w) * 0.012;
+                    turnPan = mix(vec2(-0.018, 0.008),
+                        vec2(cameraRollDirection * 0.045, cameraVerticalDirection * 0.035), turn);
+                } else {
+                    // Original expressive camera itinerary for fractal, kaleidoscope and neural scenes.
+                    float realmCloseZoom=mix(0.34,0.78,cameraFraming);
+                    zoom=mix(0.235,realmCloseZoom,approach)*variantScale;
+                    float slowZoom=sin(t*0.075+realmSeed*6.28318)*0.014;
+                    zoom += slowZoom + sin(t*0.031+cameraFraming*6.28318)*0.009;
+                    zoom=mix(zoom,(0.225+cameraFraming*0.035)*variantScale,retreat);
+                    zoom=clamp(zoom,0.22,0.82);
+                    cameraYaw=mix(0.0,cameraRollDirection*0.92,turn)+uCamera.x*0.16;
+                    cameraDrift=vec2(
+                        sin(lrPhaseLeg*6.28318+realmSeed*6.0)*0.105 + sin(lrPhaseLeg*3.1+cameraFraming*6.0)*0.035,
+                        sin(lrPhaseLeg*6.28318*(1.0+worldHash(float(cycle)*9.7))+realmSeed*4.0)*0.15 +
+                            cos(lrPhaseLeg*3.7+realmVariant*6.0)*0.045
+                    );
+                    cameraDrift+=vec2(uCamera.z,uCamera.w)*0.055;
+                    turnPan=mix(vec2(-0.10,0.025),vec2(cameraRollDirection*0.25,cameraVerticalDirection*0.17),turn);
+                }
+
                 vec2 plane=rot2(warpedScreenUv, cameraYaw);
                 plane=(plane+cameraDrift+turnPan)/zoom;
-                plane.y+=uCamera.y*0.27;
-                // Six linked spectral systems: deep bass breathes the form; bass/low-mid flexes
-                // branches; mids fold the surface; upper-mid shapes ridges; treble shimmers
-                // edges; highest treble adds fine luminous detail.
-                float spectralRadius=length(plane);
-                float bassBreath=band01*0.012+band02*0.009+band03*0.007+band04*0.005;
-                float bassPulse=0.78+0.22*sin(t*0.72+phase+spectralRadius*0.24);
-                plane*=1.0-clamp(bassBreath*bassPulse,0.0,0.045);
-                // Bass/low-mid bands flex broad branches with different phase weights.
-                float branchX=band05*0.010+band06*0.013+band07*0.010+band08*0.007;
-                float branchY=band05*0.006+band06*0.009+band07*0.012+band08*0.010;
-                plane.x+=sin(plane.y*(2.2+band06*1.1+band07*1.0)+phase+t*0.31)*branchX;
-                plane.y+=cos(plane.x*(2.0+band07*1.4+band08*1.2)-phase-t*0.27)*branchY;
-                // Midrange bands drive a connected traveling fold through the main surface.
-                float foldDrive=band09*0.010+band10*0.013+band11*0.012+band12*0.009;
-                float foldRate=2.0+band09*0.8+band10*1.1+band11*1.3+band12*1.6;
-                plane.x+=sin(plane.y*foldRate+phase+t*0.22)*foldDrive;
-                plane.y+=cos(plane.x*(foldRate*0.83)-phase-t*0.19)*
-                    (band09*0.007+band10*0.010+band11*0.012+band12*0.011);
-                float ridgeFlow=band13*0.006+band14*0.008+band15*0.010+band16*0.012;
-                plane=rot2(plane,(band13*0.035+band14*0.045+band15*0.055+band16*0.065)*
-                    sin(phase+spectralRadius*1.7+t*0.18));
-                float attackWave=sin(spectralRadius*(8.0+spectralCentroid*12.0)-t*3.2+phase);
-                plane+=normalize(plane+vec2(0.0001))*attackWave*spectralFlux*0.043;
-                plane+=vec2(sin(plane.y*(24.0+band14*4.0)+phase+t*0.22),
-                    cos(plane.x*(27.0+band16*5.0)-phase-t*0.19))*ridgeFlow*1.42;
-                // Treble is expressed mainly as fine edge motion and reflected
-                // glints, not high-frequency coordinate jitter.
-                float edgeShimmer=band17*0.006+band18*0.008+band19*0.010+band20*0.012;
-                float sparkDetail=band21*0.0015+band22*0.0020+band23*0.0025+band24*0.0030;
-                plane+=vec2(sin(plane.y*39.0+phase+t*0.22),cos(plane.x*41.0-phase-t*0.20))*
-                    (edgeShimmer*0.34+sparkDetail*0.08);
+                plane.y += uCamera.y * (atlasJourney ? 0.012 : (atlasIllusion ? 0.0 : (atlasWideComposition ? 0.045 : 0.27)));
+                // Atlas compositions already contain their own bounded audio response.
+                // Applying the generic fractal coordinate warp here was a second camera-like
+                // transform: it cropped wide works and destabilized optical illusions.
+                if (!atlasScene) {
+                    // Six linked spectral systems: deep bass breathes the form; bass/low-mid flexes
+                    // branches; mids fold the surface; upper-mid shapes ridges; treble shimmers
+                    // edges; highest treble adds fine luminous detail.
+                    float spectralRadius=length(plane);
+                    float bassBreath=band01*0.012+band02*0.009+band03*0.007+band04*0.005;
+                    float bassPulse=0.78+0.22*sin(t*0.72+phase+spectralRadius*0.24);
+                    plane*=1.0-clamp(bassBreath*bassPulse,0.0,0.045);
+                    // Bass/low-mid bands flex broad branches with different phase weights.
+                    float branchX=band05*0.010+band06*0.013+band07*0.010+band08*0.007;
+                    float branchY=band05*0.006+band06*0.009+band07*0.012+band08*0.010;
+                    plane.x+=sin(plane.y*(2.2+band06*1.1+band07*1.0)+phase+t*0.31)*branchX;
+                    plane.y+=cos(plane.x*(2.0+band07*1.4+band08*1.2)-phase-t*0.27)*branchY;
+                    // Midrange bands drive a connected traveling fold through the main surface.
+                    float foldDrive=band09*0.010+band10*0.013+band11*0.012+band12*0.009;
+                    float foldRate=2.0+band09*0.8+band10*1.1+band11*1.3+band12*1.6;
+                    plane.x+=sin(plane.y*foldRate+phase+t*0.22)*foldDrive;
+                    plane.y+=cos(plane.x*(foldRate*0.83)-phase-t*0.19)*
+                        (band09*0.007+band10*0.010+band11*0.012+band12*0.011);
+                    float ridgeFlow=band13*0.006+band14*0.008+band15*0.010+band16*0.012;
+                    plane=rot2(plane,(band13*0.035+band14*0.045+band15*0.055+band16*0.065)*
+                        sin(phase+spectralRadius*1.7+t*0.18));
+                    float attackWave=sin(spectralRadius*(8.0+spectralCentroid*12.0)-t*3.2+phase);
+                    plane+=normalize(plane+vec2(0.0001))*attackWave*spectralFlux*0.043;
+                    plane+=vec2(sin(plane.y*(24.0+band14*4.0)+phase+t*0.22),
+                        cos(plane.x*(27.0+band16*5.0)-phase-t*0.19))*ridgeFlow*1.42;
+                    // Treble is expressed mainly as fine edge motion and reflected
+                    // glints, not high-frequency coordinate jitter.
+                    float edgeShimmer=band17*0.006+band18*0.008+band19*0.010+band20*0.012;
+                    float sparkDetail=band21*0.0015+band22*0.0020+band23*0.0025+band24*0.0030;
+                    plane+=vec2(sin(plane.y*39.0+phase+t*0.22),cos(plane.x*41.0-phase-t*0.20))*
+                        (edgeShimmer*0.34+sparkDetail*0.08);
 
-                // Realm-specific framing and organic camera drift; no unbounded zoom.
-                plane=rot2(plane,(realmVariant-0.5)*0.30);
-                plane += vec2((realmSeed-0.5)*0.21, (worldHash(float(cycle)+8.2)-0.5)*0.17);
-                // Stable seeded coordinate warp changes the actual iteration paths
-                // from realm to realm without adding random shimmer between frames.
-                plane += vec2(sin(plane.y*(2.1+realmVariant*1.7)+phase),
-                              cos(plane.x*(1.8+realmSeed*1.9)-phase))*((realmVariant-0.5)*0.055);
-                // Bass remains connected to the music, but its physical push is restrained.
-                // The calmer envelope avoids the pronounced kick-drum bumping sensation.
-                float broadBend=0.075+lrBass*0.105+beat*0.030;
-                float beatWave=sin(length(plane)*7.0-phase*1.4-uTime*2.2);
-                plane.x += sin(plane.y*2.2+phase)*broadBend*0.19;
-                plane.y += cos(plane.x*2.0-phase*0.8)*broadBend*0.16;
-                plane += normalize(plane+vec2(0.0001))*beat*beatWave*0.055;
-                // Mids reshape the existing fractal coordinate field; highs animate finer filaments.
-                float midFlow=mids*(0.42+0.08*sin(phase+length(plane)));
-                plane=rot2(plane,(midFlow*0.48+beat*0.045)*sin(phase+length(plane)*2.0));
-                plane += vec2(
-                    sin(plane.y*8.0+phase+uTime*0.16),
-                    cos(plane.x*7.5-phase-uTime*0.14)
-                )*midFlow*0.028;
-                plane += vec2(
-                    sin(plane.y*22.0+phase+uTime*0.55),
-                    cos(plane.x*21.0-phase-uTime*0.48)
-                )*highs*0.038;
+                    // Realm-specific framing and organic camera drift; no unbounded zoom.
+                    plane=rot2(plane,(realmVariant-0.5)*0.30);
+                    plane += vec2((realmSeed-0.5)*0.21, (worldHash(float(cycle)+8.2)-0.5)*0.17);
+                    // Stable seeded coordinate warp changes the actual iteration paths
+                    // from realm to realm without adding random shimmer between frames.
+                    plane += vec2(sin(plane.y*(2.1+realmVariant*1.7)+phase),
+                                  cos(plane.x*(1.8+realmSeed*1.9)-phase))*((realmVariant-0.5)*0.055);
+                    // Bass remains connected to the music, but its physical push is restrained.
+                    // The calmer envelope avoids the pronounced kick-drum bumping sensation.
+                    float broadBend=0.075+lrBass*0.105+beat*0.030;
+                    float beatWave=sin(length(plane)*7.0-phase*1.4-uTime*2.2);
+                    plane.x += sin(plane.y*2.2+phase)*broadBend*0.19;
+                    plane.y += cos(plane.x*2.0-phase*0.8)*broadBend*0.16;
+                    plane += normalize(plane+vec2(0.0001))*beat*beatWave*0.055;
+                    // Mids reshape the existing fractal coordinate field; highs animate finer filaments.
+                    float midFlow=mids*(0.42+0.08*sin(phase+length(plane)));
+                    plane=rot2(plane,(midFlow*0.48+beat*0.045)*sin(phase+length(plane)*2.0));
+                    plane += vec2(
+                        sin(plane.y*8.0+phase+uTime*0.16),
+                        cos(plane.x*7.5-phase-uTime*0.14)
+                    )*midFlow*0.028;
+                    plane += vec2(
+                        sin(plane.y*22.0+phase+uTime*0.55),
+                        cos(plane.x*21.0-phase-uTime*0.48)
+                    )*highs*0.038;
+
+                }
 
                 // Pure 2D fractal sampling: one complex-plane iteration field per pixel.
                 // No parallax copy, depth buffer, 3D normal, perspective or raymarch.
@@ -3850,14 +3902,18 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
                         plane*0.72,t,lrBass,mids,highs,airDetail,uSparkPulse,sceneFamily,uAtlasScene.w
                     );
                 }
-                selectedSceneColor=proceduralFinish(selectedSceneColor,plane,t,phase,lrBass,mids,highs,airDetail,sceneType);
+                // Journey and illusion scenes are authored as complete compositions;
+                // avoid the generic finishing filigree being layered over their geometry.
+                if (!atlasJourney && !atlasIllusion) {
+                    selectedSceneColor=proceduralFinish(selectedSceneColor,plane,t,phase,lrBass,mids,highs,airDetail,sceneType);
+                }
                 float trebleEnergy=clamp(band17*0.16+band18*0.20+band19*0.25+band20*0.29,0.0,0.20);
                 float fineGlint=pow(max(0.0,sin(plane.x*37.0+sin(plane.y*13.0+phase)*1.7+t*0.16)),18.0);
                 vec3 glintTint=moodAccent(phase*0.07+length(plane)*0.31+uWorldSeed);
-                selectedSceneColor+=glintTint*fineGlint*trebleEnergy*0.62;
+                if (!atlasIllusion) selectedSceneColor+=glintTint*fineGlint*trebleEnergy*0.62;
                 // Highest bands trigger a short, smoothed sparkle envelope in Kotlin.
                 // Fixed four-point placement keeps the effect deterministic and cheap.
-                if(uSparkPulse>0.001){
+                if(uSparkPulse>0.001 && !atlasIllusion){
                     for(int si=0;si<4;si++){
                         float sf=float(si);
                         vec2 sparkCenter=vec2((worldHash(float(cycle)*17.3+sf*31.7)-0.5)*2.0,
