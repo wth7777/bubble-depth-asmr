@@ -57,9 +57,9 @@ private fun nextLuminousSessionSeed(context: Context): LuminousSessionSeed {
 }
 
 /**
- * Six balanced visual families. The five renderer types are implementation
+ * Eight balanced visual families. The five renderer types are implementation
  * backends, not probability buckets. Every family gets one place in each
- * shuffled six-entry family deck; each design gets one ticket in its own
+ * shuffled eight-entry family deck; each design gets one ticket in its own
  * family's shuffled design bag.
  */
 private data class LuminousSceneFrame(
@@ -88,8 +88,8 @@ private class LuminousSceneDirector(seed: Float) {
 
     private val random = Random((seed * 2_147_483_647f).toInt() xor 0x6D31A27)
     private val familyDeck = mutableListOf<Int>()
-    private val designBags = Array(6) { mutableListOf<LuminousDesignRef>() }
-    private val previousDesignByFamily = arrayOfNulls<LuminousDesignRef>(6)
+    private val designBags = Array(8) { mutableListOf<LuminousDesignRef>() }
+    private val previousDesignByFamily = arrayOfNulls<LuminousDesignRef>(8)
     private var previousFamily = -1
     private val neonDesignBag = mutableListOf<Int>()
     private var previousNeonDesign = -1
@@ -100,10 +100,9 @@ private class LuminousSceneDirector(seed: Float) {
     private var currentVisualFamily = 0
     private var currentVariant = 0f
 
-    // Each (type,id) is assigned exactly once. Type 0 remains the original
-    // 75-design fractal collection; type 1/2 remain the 16-design realms;
-    // type 3 is the 87-entry Atlas (60 existing plus 27 new); type 4 is Neon.
-    // These are visual families, deliberately not renderer/backend groups.
+    // Each (type,id) is assigned exactly once. The eight visual families are
+    // intentionally distinct from the five renderer backends. Realm Journeys
+    // and Optical Illusions receive dedicated equal-probability family turns.
     private val visualFamilies: List<List<LuminousDesignRef>> = listOf(
         // Mathematical & fractal forms
         buildList {
@@ -123,23 +122,30 @@ private class LuminousSceneDirector(seed: Float) {
             addAll(listOf(5, 6, 9, 13, 14, 15, 20, 21, 24, 27, 51, 55, 56, 60, 61)
                 .map { LuminousDesignRef(3, it) })
         },
-        // Fluid, atmospheric & motion fields
-        listOf(11, 16, 17, 18, 22, 23, 30, 31, 34, 38, 46, 48, 49, 52, 59,
+        // Fluid, atmospheric & motion fields (journeys have their own family)
+        listOf(11, 16, 17, 18, 22, 23, 30, 31, 34, 38, 46, 48, 49, 52,
             69, 70, 71, 72, 73, 74).map { LuminousDesignRef(3, it) },
         // Crystal, optical & luminous material studies
         listOf(3, 10, 12, 25, 26, 28, 29, 33, 35, 36, 37, 45, 47, 50, 53,
             66, 67, 68).map { LuminousDesignRef(3, it) },
         // Neon Dimensions remains a distinct, user-selectable experience
-        (0 until 4).map { LuminousDesignRef(4, it) }
+        (0 until 4).map { LuminousDesignRef(4, it) },
+        // Realm Journeys: Starship Passage plus seven new ways to travel
+        listOf(59, 87, 88, 89, 90, 91, 92, 93).map { LuminousDesignRef(3, it) },
+        // Optical Illusions: impossible perspective, depth conflict and apparent motion
+        listOf(94, 95, 96, 97).map { LuminousDesignRef(3, it) }
     )
 
     init {
         val all = visualFamilies.flatten()
-        require(all.size == 198) { "Balanced catalog must contain 198 designs; found ${all.size}" }
+        require(all.size == 209) { "Balanced catalog must contain 209 designs; found ${all.size}" }
         require(all.toSet().size == all.size) { "A Luminous design was assigned to more than one visual family" }
         require((0..4).all { type -> all.count { it.type == type } == when (type) {
-            0 -> 75; 1, 2 -> 16; 3 -> 87; else -> 4
+            0 -> 75; 1, 2 -> 16; 3 -> 98; else -> 4
         } }) { "Balanced catalog is missing an existing renderer design" }
+        require(visualFamilies[6].size == 8 && visualFamilies[7].size == 4) {
+            "Realm Journey and Optical Illusion family sizes changed unexpectedly"
+        }
     }
 
     private fun refillFamilyDeck() {
@@ -796,6 +802,17 @@ private class FractalRenderer(
                 84 -> "CHROMATIC_POINTILLISM"
                 85 -> "MATHEMATICAL_PIGMENTS"
                 86 -> "CHAOTIC_ORBITS"
+                87 -> "WORMHOLE_CROSSING"
+                88 -> "AURORA_GATEWAY"
+                89 -> "NEBULA_CANYON_FLIGHT"
+                90 -> "RINGWORLD_APPROACH"
+                91 -> "CRYSTAL_PORTAL_DRIFT"
+                92 -> "CELESTIAL_ARCHIPELAGO"
+                93 -> "QUANTUM_HORIZON"
+                94 -> "ENDLESS_STAIRWAY"
+                95 -> "OUCHI_DEPTH_MIRAGE"
+                96 -> "PERIPHERAL_DRIFT_HALO"
+                97 -> "IMPOSSIBLE_ARCHWAY"
                 0 -> "HYPERBOLIC_TESSELLATION"
                 1 -> "APERIODIC_TILING"
                 2 -> "MODULO_GARDEN"
@@ -823,7 +840,7 @@ private class FractalRenderer(
                 24 -> "NEURAL_GARDEN"
                 else -> "ATLAS_${sceneFrame.familyId}"
             } else "${sceneName}_${sceneFrame.familyId}"
-            Log.i("FractalDrift", "SCENE_DIRECTOR cycle=${sceneFrame.cycle} type=$sceneName family=$familyName id=${sceneFrame.familyId} variant=${sceneFrame.structuralVariant} selection=EQUAL_SIX_FAMILY_DECK")
+            Log.i("FractalDrift", "SCENE_DIRECTOR cycle=${sceneFrame.cycle} type=$sceneName family=$familyName id=${sceneFrame.familyId} variant=${sceneFrame.structuralVariant} selection=EQUAL_EIGHT_FAMILY_DECK")
             lastSceneDirectorCycle = sceneFrame.cycle
         }
         val audio = if (audioReactive) FractalAudioBus.snapshot()
@@ -2103,7 +2120,7 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
             }
 
 """
-        private const val FRAGMENT_PART_B1 = """            // LUMINOUS MATHEMATICAL ATLAS — 87 FAMILIES
+        private const val FRAGMENT_PART_B1 = """            // LUMINOUS MATHEMATICAL ATLAS — 98 MODES
             // Fifty-nine bounded 2D mathematical-art generators. All loops have compile-time
             // bounds; no raymarching, dynamic allocation, texture feedback or extra pass.
             float mathLine(vec2 p, vec2 a, vec2 b, float width){
@@ -2780,7 +2797,7 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
                 vec3 col=vec3(0.003,0.006,0.020);
                 col+=vec3(0.018,0.025,0.085)*nebula*0.42;
                 col+=vec3(0.020,0.010,0.060)*exp(-length(uv-vec2(-0.42,0.22))*2.4)*0.22;
-                float travel=0.20+0.16*clamp(bass,0.0,1.0);
+                float travel=0.34+0.18*clamp(bass,0.0,1.0);
                 float sparkle=0.0;
                 vec3 starColor=vec3(0.0);
                 for(int i=0;i<64;i++){
@@ -2788,7 +2805,7 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
                     float h1=fract(sin(fi*127.1+seed*91.7)*43758.5453);
                     float h2=fract(sin(fi*269.5+seed*17.3)*24634.6345);
                     float speed=0.12+h1*0.72;
-                    float depth=fract(h2+ t*(travel*speed)*0.16);
+                    float depth=fract(h2+ t*(travel*speed)*0.22);
                     float z=mix(0.10,1.0,depth);
                     vec2 origin=(vec2(h1*2.0-1.0,h2*2.0-1.0))*vec2(aspect,1.0);
                     vec2 pos=origin*z*1.65;
@@ -2796,7 +2813,7 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
                     float size=mix(0.0012,0.0065,depth);
                     float core=exp(-d*d/(size*size));
                     vec2 radial=normalize(pos+vec2(0.0001));
-                    float streakLength=depth*depth*(0.012+0.045*speed)*(1.0+highs*0.18);
+                    float streakLength=depth*depth*(0.016+0.060*speed)*(1.0+highs*0.18);
                     float along=dot(uv-pos,radial);
                     float across=length((uv-pos)-radial*along);
                     float streak=exp(-across*across/(size*size*0.42))*
@@ -2968,9 +2985,211 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
                 return (base*(0.66+body*0.34)+accent*(detail*0.28+highs*0.035))*body;
             }
 
+            // REALM JOURNEYS (modes 87-93): all use radial optic flow, layered
+            // perspective and a stable vanishing point to imply continuous travel.
+            // The math is analytic 2D/2.5D; there is no raymarch or feedback buffer.
+            vec3 realmJourneyAtlas(vec2 p,float t,float seed,float bass,float mids,float highs,int mode,float variant){
+                float aspect=uResolution.x/max(uResolution.y,1.0);
+                vec2 uv=p; uv.x*=aspect;
+                float travel=t*(0.16+clamp(bass,0.0,1.0)*0.045);
+                float r=length(uv)+0.0001;
+                float a=atan(uv.y,uv.x);
+                vec3 col=vec3(0.002,0.004,0.018);
+                float haze=exp(-abs(uv.y+0.12*sin(uv.x*2.1+travel*0.12))*2.3)*exp(-abs(uv.x)*0.65);
+                col+=vec3(0.018,0.028,0.085)*haze*0.42;
+                if(mode==87){ // Wormhole Crossing — nested rings accelerate past a deep focal point
+                    float twist=a+0.30*sin(r*5.0-travel*1.6);
+                    float rings=exp(-abs(fract(r*4.0-travel*0.42)-0.5)*32.0);
+                    float spokes=pow(max(0.0,cos(twist*18.0+travel*0.8)),18.0)*exp(-r*0.35);
+                    float throat=exp(-r*5.5);
+                    vec3 ringTint=palette(r*2.0+travel*0.025,2.0,7.0);
+                    col+=ringTint*(rings*(0.20+0.24*spokes)+spokes*0.10);
+                    col+=vec3(0.20,0.36,0.78)*throat*0.24;
+                    col+=moodAccent(a*0.25+travel*0.04)*exp(-abs(r-0.72)*7.0)*0.12;
+                }else if(mode==88){ // Aurora Gateway — repeating arches rush toward and around the viewer
+                    float arches=0.0; vec3 archColor=vec3(0.0);
+                    for(int i=0;i<8;i++){
+                        float fi=float(i);
+                        float z=fract(fi*0.125+travel*0.075);
+                        float scale=0.13+z*1.34;
+                        vec2 q=uv/scale;
+                        float archR=length(vec2(q.x,q.y+0.10));
+                        float arch=exp(-abs(archR-0.76)*18.0)*step(-0.18,q.y);
+                        float side=exp(-abs(abs(q.x)-0.70)*22.0)*step(-0.16,q.y)*step(q.y,0.48);
+                        float glow=(arch+side*0.62)*(0.25+z*0.75);
+                        arches+=glow;
+                        archColor+=palette(fi*0.23+travel*0.018,fi,8.0)*glow*0.18;
+                    }
+                    col+=archColor+vec3(0.12,0.30,0.58)*arches*0.10;
+                    col+=vec3(0.08,0.22,0.46)*exp(-r*2.2)*0.16;
+                }else if(mode==89){ // Nebula Canyon Flight — broad floating walls slide past a central corridor
+                    float bend=0.10*sin(uv.y*3.2+travel*0.24)+0.045*sin(uv.y*8.0-travel*0.12);
+                    float wallEdge=0.34+bend+0.08*sin(uv.y*5.2+seed*8.0);
+                    float left=1.0-smoothstep(wallEdge-0.12,wallEdge+0.18,uv.x+0.72);
+                    float right=1.0-smoothstep(wallEdge-0.12,wallEdge+0.18,-uv.x+0.72);
+                    float strata=0.5+0.5*sin(uv.y*18.0+travel*0.42+sin(uv.x*4.0));
+                    float cliff=clamp(max(left,right),0.0,1.0);
+                    vec3 rock=palette(strata*1.8+uv.y*0.12,3.0,9.0);
+                    col+=rock*cliff*(0.18+0.20*strata);
+                    col+=moodAccent(uv.y*0.7+travel*0.03)*exp(-abs(abs(uv.x)-wallEdge)*12.0)*0.18;
+                    col+=vec3(0.10,0.22,0.52)*exp(-abs(uv.x)*4.0)*exp(-abs(uv.y+0.12)*2.0)*0.22;
+                }else if(mode==90){ // Ringworld Approach — a colossal ring rises over a distant horizon
+                    float horizon=-0.12+0.035*sin(travel*0.16);
+                    float ringY=(uv.y-horizon)*1.35;
+                    float ellipse=abs(length(vec2(uv.x*0.72,ringY))-0.78);
+                    float ring=exp(-ellipse*42.0);
+                    float inner=exp(-abs(length(vec2(uv.x*0.72,ringY))-0.69)*24.0);
+                    float planet=1.0-smoothstep(0.42,0.48,length(vec2(uv.x*0.78,(uv.y-horizon-0.02)*1.1)));
+                    float horizonGlow=exp(-abs(uv.y-horizon)*22.0)*exp(-abs(uv.x)*1.4);
+                    col+=palette(a*0.12+travel*0.015,4.0,10.0)*(ring*0.34+inner*0.15);
+                    col+=vec3(0.018,0.026,0.075)*planet*0.62;
+                    col+=moodAccent(uv.x*0.4+travel*0.02)*horizonGlow*0.28;
+                    col+=vec3(0.08,0.15,0.32)*(1.0-smoothstep(horizon-0.42,horizon+0.03,uv.y))*0.10;
+                }else if(mode==91){ // Crystal Portal Drift — faceted doorframes repeat in depth
+                    float portal=0.0; vec3 portalColor=vec3(0.0);
+                    for(int i=0;i<7;i++){
+                        float fi=float(i);
+                        float z=fract(fi*0.143+travel*0.065);
+                        float scale=0.16+z*1.12;
+                        vec2 q=uv/scale;
+                        float aa=atan(q.y,q.x)+0.785398;
+                        float sector=0.785398;
+                        float folded=abs(mod(aa+sector*0.5,sector)-sector*0.5);
+                        float boundary=length(q)*cos(folded);
+                        float frame=exp(-abs(boundary-0.72)*25.0)*step(-0.08,q.y);
+                        float bevel=exp(-abs(boundary-0.67)*13.0)*0.28;
+                        float light=frame*(0.20+z*0.75)+bevel;
+                        portal+=light;
+                        portalColor+=palette(fi*0.19+aa*0.06,fi,11.0)*light*0.16;
+                    }
+                    col+=portalColor+vec3(0.12,0.26,0.55)*portal*0.08;
+                    col+=vec3(0.08,0.14,0.34)*exp(-r*2.8)*0.20;
+                }else if(mode==92){ // Celestial Archipelago — worlds and moons pass at different depths
+                    for(int i=0;i<7;i++){
+                        float fi=float(i);
+                        float h1=fract(sin(fi*17.13+seed*71.0)*43758.54);
+                        float h2=fract(sin(fi*41.77+seed*19.0)*24634.63);
+                        float z=fract(h2+travel*(0.035+h1*0.035));
+                        float size=0.045+z*0.20;
+                        vec2 center=vec2((h1-0.5)*2.2+0.11*sin(travel*0.25+fi),
+                            0.22*sin(fi*2.1+seed*5.0)+0.12*cos(travel*0.18+fi*0.7));
+                        center.x*=0.65+z*0.65;
+                        float d=length(uv-center);
+                        float body=1.0-smoothstep(size*0.72,size,d);
+                        float rim=exp(-abs(d-size*0.82)*42.0);
+                        vec3 tint=palette(h1*2.3+fi*0.14,fi,12.0);
+                        col+=tint*(body*(0.10+z*0.22)+rim*0.10);
+                        col+=tint*exp(-d*d/(size*size*3.0))*0.035;
+                    }
+                }else{ // Quantum Horizon — layered luminous strata recede toward a portal horizon
+                    float horizon=-0.02+0.055*sin(travel*0.12);
+                    float bands=0.0; vec3 bandColor=vec3(0.0);
+                    for(int i=0;i<9;i++){
+                        float fi=float(i);
+                        float waveY=horizon-0.30-fi*0.095+0.035*sin(uv.x*(2.0+fi*0.22)+travel*0.16+fi*0.6);
+                        float layer=exp(-abs(uv.y-waveY)*(19.0-fi*0.55));
+                        bands+=layer*(0.20+fi*0.035);
+                        bandColor+=palette(fi*0.12+uv.x*0.08+travel*0.012,fi,13.0)*layer*0.09;
+                    }
+                    float gate=exp(-abs(length(vec2(uv.x*0.9,(uv.y-horizon)*1.35))-0.32)*18.0);
+                    col+=bandColor+vec3(0.10,0.25,0.54)*bands*0.08;
+                    col+=moodAccent(a*0.2+travel*0.02)*gate*0.24;
+                    col+=vec3(0.04,0.08,0.20)*exp(-r*1.8)*0.18;
+                }
+                // A sparse, stable star layer reinforces forward motion without noise flicker.
+                float stars=0.0;
+                for(int i=0;i<20;i++){
+                    float fi=float(i);
+                    float h1=fract(sin(fi*91.7+seed*31.1)*43758.54);
+                    float h2=fract(sin(fi*37.1+seed*73.9)*24634.63);
+                    float z=fract(h2+travel*(0.035+h1*0.04));
+                    vec2 star=vec2((h1-0.5)*2.0,(h2-0.5)*1.7)*(0.12+z*1.2);
+                    float d=length(uv-star);
+                    stars+=exp(-d*d/(0.001+z*z*0.0008))*(0.15+z*0.8);
+                }
+                col+=vec3(0.42,0.60,0.96)*stars*(0.12+highs*0.05);
+                col+=moodAccent(a*0.08+travel*0.01)*exp(-r*2.4)*mids*0.025;
+                return max(col,vec3(0.0));
+            }
+
+            // OPTICAL ILLUSIONS (modes 94-97): perceptual depth conflicts and
+            // apparent motion use gentle contrast geometry, never strobing flashes.
+            vec3 opticalIllusionAtlas(vec2 p,float t,float seed,float bass,float mids,float highs,int mode,float variant){
+                float aspect=uResolution.x/max(uResolution.y,1.0);
+                vec2 uv=p; uv.x*=aspect;
+                float r=length(uv)+0.0001;
+                float a=atan(uv.y,uv.x);
+                float slow=t*0.035;
+                vec3 col=vec3(0.003,0.006,0.018);
+                if(mode==94){ // Endless Stairway — each quadrant climbs, but the loop never gains height
+                    vec2 q=rot2(uv,0.08*sin(slow+seed*6.0));
+                    float angle=atan(q.y,q.x);
+                    float sector=floor((angle+3.1415926)*0.6366197);
+                    float local=fract((angle+3.1415926)*0.6366197);
+                    float radial=length(q);
+                    float tread=fract(radial*7.0+sector*0.25+0.5*sin(local*3.14159));
+                    float riser=exp(-abs(tread-0.12)*48.0);
+                    float top=exp(-abs(tread-0.20)*30.0);
+                    float stairMask=smoothstep(0.12,0.30,radial)*(1.0-smoothstep(0.76,0.88,radial));
+                    float contradictoryLight=0.5+0.5*cos(sector*1.5708+angle*2.0+slow*0.08);
+                    vec3 stone=palette(sector*0.23+radial*0.4,sector,14.0);
+                    col+=stone*stairMask*(0.10+0.20*top+0.18*riser*contradictoryLight);
+                    col+=moodAccent(sector*0.21+radial*0.6)*riser*stairMask*0.18;
+                    col+=vec3(0.08,0.16,0.34)*exp(-radial*radial*18.0)*0.22;
+                }else if(mode==95){ // Ouchi Depth Mirage — offset stripe fields create competing depth planes
+                    vec2 q=rot2(uv,0.035*sin(slow+seed*4.0));
+                    float outer=sin(q.x*34.0+sin(q.y*2.0)*0.6);
+                    float inner=sin(q.y*34.0+sin(q.x*2.0)*0.6+3.14159);
+                    float disc=1.0-smoothstep(0.37,0.395,length(q));
+                    float checker=sin(q.x*18.0+3.14159*0.5)*sin(q.y*18.0);
+                    float field=mix(outer,inner,disc);
+                    float edge=exp(-abs(length(q)-0.385)*55.0);
+                    float relief=0.5+0.5*cos(field*1.4+checker*0.7);
+                    vec3 ink=mix(vec3(0.018,0.026,0.060),palette(field*0.12+relief*0.3,2.0,15.0),0.58);
+                    col+=ink*(0.12+0.25*relief);
+                    col+=moodAccent(field*0.07+checker*0.05)*edge*0.24;
+                    col+=vec3(0.06,0.12,0.24)*disc*0.08;
+                }else if(mode==96){ // Peripheral Drift Halo — asymmetric four-step luminance rings
+                    float rings=0.0; vec3 ringColor=vec3(0.0);
+                    float segments=48.0;
+                    float cell=floor((a+3.1415926)*segments/6.2831853);
+                    float stepIndex=mod(cell,4.0);
+                    float luminance=stepIndex<0.5?0.055:(stepIndex<1.5?0.22:(stepIndex<2.5?0.92:0.48));
+                    for(int i=0;i<6;i++){
+                        float fi=float(i);
+                        float radius=0.18+fi*0.105;
+                        float ring=exp(-abs(r-radius)*48.0);
+                        float segmentMask=0.65+0.35*cos(cell*0.261799+fi*0.7);
+                        float level=luminance*segmentMask;
+                        rings+=ring*level;
+                        ringColor+=palette(cell/segments+fi*0.13,fi,16.0)*ring*level*0.15;
+                    }
+                    col+=vec3(0.72,0.82,0.98)*rings*0.22+ringColor;
+                    col+=moodAccent(a*0.05)*exp(-abs(r-0.82)*9.0)*0.08;
+                }else{ // Impossible Archway — three plausible beams form a contradictory loop
+                    vec2 q=rot2(uv,0.045*sin(slow+seed*5.0));
+                    vec2 v0=vec2(0.0,0.58),v1=vec2(-0.52,-0.34),v2=vec2(0.52,-0.34);
+                    float d0=length(q-(v0+(v1-v0)*clamp(dot(q-v0,v1-v0)/dot(v1-v0,v1-v0),0.0,1.0)));
+                    float d1=length(q-(v1+(v2-v1)*clamp(dot(q-v1,v2-v1)/dot(v2-v1,v2-v1),0.0,1.0)));
+                    float d2=length(q-(v2+(v0-v2)*clamp(dot(q-v2,v0-v2)/dot(v0-v2,v0-v2),0.0,1.0)));
+                    float beam0=exp(-d0*42.0),beam1=exp(-d1*42.0),beam2=exp(-d2*42.0);
+                    float depth0=0.55+0.45*(q.y+0.5),depth1=0.55+0.45*(-q.x),depth2=0.55+0.45*(q.x);
+                    vec3 c0=palette(0.12,0.0,17.0),c1=palette(0.43,1.0,17.0),c2=palette(0.76,2.0,17.0);
+                    col+=c0*beam0*depth0*0.34+c1*beam1*depth1*0.34+c2*beam2*depth2*0.34;
+                    float joint0=exp(-dot(q-v0,q-v0)*420.0);
+                    float joint1=exp(-dot(q-v1,q-v1)*420.0);
+                    float joint2=exp(-dot(q-v2,q-v2)*420.0);
+                    col+=moodAccent(0.2)*joint0*0.16+moodAccent(0.5)*joint1*0.16+moodAccent(0.8)*joint2*0.16;
+                    col+=vec3(0.06,0.12,0.26)*exp(-r*2.0)*0.12;
+                }
+                return max(col,vec3(0.0));
+            }
+
             vec3 mathematicalAtlas(vec2 p,float t,float seed,float bass,float mids,float highs,int mode,float variant){
                 if(mode==59) return starshipPassage(p,t,seed,bass,mids,highs);
                 if(mode>=60 && mode<=86) return expandedAtlas27(p,t,seed,bass,mids,highs,mode,variant);
+                if(mode>=87 && mode<=93) return realmJourneyAtlas(p,t,seed,bass,mids,highs,mode,variant);
+                if(mode>=94 && mode<=97) return opticalIllusionAtlas(p,t,seed,bass,mids,highs,mode,variant);
                 float phase=t+seed*97.0+variant*13.7;
                 // Music reshapes the mathematical coordinates, not just their brightness.
                 float macroDrive=clamp(bass*0.16,0.0,0.16);
