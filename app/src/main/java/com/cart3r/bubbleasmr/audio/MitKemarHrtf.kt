@@ -22,7 +22,18 @@ class MitKemarHrtfDataset private constructor(
     private val left: FloatArray,
     private val right: FloatArray
 ) {
-    /** Interpolate a measured HRIR pair for a head-relative source direction. */
+    // Precompute each measured ear's direct-arrival peak once. The old
+    // three-nearest interpolation changed its contributor set abruptly at
+    // spherical Voronoi boundaries, most audibly in the rear hemisphere.
+    private val leftPeaks = IntArray(measurementCount) { peakIndex(left, it * tapCount) }
+    private val rightPeaks = IntArray(measurementCount) { peakIndex(right, it * tapCount) }
+
+    /**
+     * Smooth all-direction inverse-distance interpolation for one head-relative
+     * source direction. Every measured direction contributes continuously; no
+     * top-three membership switch can abruptly change the ear spectrum.
+     * Per-ear direct-arrival alignment retains the measured interaural delay.
+     */
     fun interpolate(azimuthRadians: Double, elevationRadians: Double, outLeft: FloatArray, outRight: FloatArray) {
         require(outLeft.size >= tapCount && outRight.size >= tapCount)
         val ce = cos(elevationRadians)
@@ -30,70 +41,44 @@ class MitKemarHrtfDataset private constructor(
         val y = sin(elevationRadians).toFloat()
         val z = (ce * cos(azimuthRadians)).toFloat()
 
-        var best0 = -1
-        var best1 = -1
-        var best2 = -1
-        var score0 = -2.0
-        var score1 = -2.0
-        var score2 = -2.0
+        var totalWeight = 0.0
+        var delayL = 0.0
+        var delayR = 0.0
         for (measurement in 0 until measurementCount) {
-            val base = measurement * 3
-            val dot = (directions[base] * x + directions[base + 1] * y + directions[base + 2] * z).toDouble()
-            if (dot > score0) {
-                score2 = score1; best2 = best1
-                score1 = score0; best1 = best0
-                score0 = dot; best0 = measurement
-            } else if (dot > score1) {
-                score2 = score1; best2 = best1
-                score1 = dot; best1 = measurement
-            } else if (dot > score2) {
-                score2 = dot; best2 = measurement
-            }
+            val direction = measurement * 3
+            val dot = (directions[direction] * x + directions[direction + 1] * y +
+                directions[direction + 2] * z).toDouble().coerceIn(-1.0, 1.0)
+            val chordSquared = max(1.0e-12, 2.0 - 2.0 * dot)
+            // Fourth-power inverse chord distance gives nearby measurements
+            // priority while retaining a continuous, nonzero contribution from
+            // every direction. Unlike a hard top-K cutoff, weights never jump.
+            val weight = 1.0 / (chordSquared * chordSquared)
+            totalWeight += weight
+            delayL += weight * leftPeaks[measurement]
+            delayR += weight * rightPeaks[measurement]
         }
-        check(best0 >= 0 && best1 >= 0 && best2 >= 0) { "HRTF dataset has fewer than three directions" }
+        delayL /= totalWeight
+        delayR /= totalWeight
 
-        if (score0 >= 0.9999999) {
-            copyMeasurement(best0, outLeft, outRight)
-            return
-        }
-
-        val chord0 = sqrt(max(1.0e-12, 2.0 - 2.0 * score0))
-        val chord1 = sqrt(max(1.0e-12, 2.0 - 2.0 * score1))
-        val chord2 = sqrt(max(1.0e-12, 2.0 - 2.0 * score2))
-        val raw0 = 1.0 / (chord0 * chord0)
-        val raw1 = 1.0 / (chord1 * chord1)
-        val raw2 = 1.0 / (chord2 * chord2)
-        val total = raw0 + raw1 + raw2
-        val w0 = raw0 / total
-        val w1 = raw1 / total
-        val w2 = raw2 / total
-
-        val base0 = best0 * tapCount
-        val base1 = best1 * tapCount
-        val base2 = best2 * tapCount
-        val peakL0 = peakIndex(left, base0)
-        val peakL1 = peakIndex(left, base1)
-        val peakL2 = peakIndex(left, base2)
-        val peakR0 = peakIndex(right, base0)
-        val peakR1 = peakIndex(right, base1)
-        val peakR2 = peakIndex(right, base2)
-        val delayL = w0 * peakL0 + w1 * peakL1 + w2 * peakL2
-        val delayR = w0 * peakR0 + w1 * peakR1 + w2 * peakR2
-
-        // Align each ear's contributor responses around its own direct-arrival
-        // peak before interpolation, then restore that ear's weighted delay.
-        // This reduces phase smearing without collapsing the measured left/right ITD.
+        // Align each ear independently around its own direct-arrival peak,
+        // interpolate the complete measured field, then restore weighted ITD.
         for (tap in 0 until tapCount) {
-            val posL0 = tap - delayL + peakL0
-            val posL1 = tap - delayL + peakL1
-            val posL2 = tap - delayL + peakL2
-            val posR0 = tap - delayR + peakR0
-            val posR1 = tap - delayR + peakR1
-            val posR2 = tap - delayR + peakR2
-            outLeft[tap] = (w0 * sampleLinear(left, base0, posL0) +
-                w1 * sampleLinear(left, base1, posL1) + w2 * sampleLinear(left, base2, posL2)).toFloat()
-            outRight[tap] = (w0 * sampleLinear(right, base0, posR0) +
-                w1 * sampleLinear(right, base1, posR1) + w2 * sampleLinear(right, base2, posR2)).toFloat()
+            var sumL = 0.0
+            var sumR = 0.0
+            for (measurement in 0 until measurementCount) {
+                val direction = measurement * 3
+                val dot = (directions[direction] * x + directions[direction + 1] * y +
+                    directions[direction + 2] * z).toDouble().coerceIn(-1.0, 1.0)
+                val chordSquared = max(1.0e-12, 2.0 - 2.0 * dot)
+                val weight = 1.0 / (chordSquared * chordSquared) / totalWeight
+                val base = measurement * tapCount
+                val peakL = leftPeaks[measurement]
+                val peakR = rightPeaks[measurement]
+                sumL += weight * sampleLinear(left, base, tap - delayL + peakL)
+                sumR += weight * sampleLinear(right, base, tap - delayR + peakR)
+            }
+            outLeft[tap] = sumL.toFloat()
+            outRight[tap] = sumR.toFloat()
         }
     }
 
