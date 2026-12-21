@@ -26,6 +26,7 @@ import com.cart3r.bubbleasmr.audio.SleepAudioParticipant
 import com.cart3r.bubbleasmr.audio.BinauralBeatSynthesizer
 import com.cart3r.bubbleasmr.audio.BinauralBeatPresets
 import com.cart3r.bubbleasmr.audio.EightDExperienceDsp
+import com.cart3r.bubbleasmr.audio.MitKemarHrtfDataset
 import com.cart3r.bubbleasmr.audio.StillwaterPlaybackService
 
 /** Eighteen-layer procedural sound playground with an independent stereo binaural generator. */
@@ -375,7 +376,12 @@ class AsmrAudioEngine(context: Context) : SleepAudioParticipant {
     /** Reusable zeroed buffer for binaural render output (no per-frame allocation). */
     private val binauralBuffer = FloatArray(512 * 2)
     /** Independent 8D shaker experience; shares this engine's stereo AudioTrack only. */
-    private val eightDExperience = EightDExperienceDsp(sampleRate)
+    // Load the immutable measured HRIR set once during engine construction; the
+    // real-time audio thread only reads pre-parsed FloatArray coefficients.
+    private val eightDHrtfDataset = MitKemarHrtfDataset.fromBytes(
+        appContext.assets.open("mit-kemar-hrtf.bin").use { it.readBytes() }
+    )
+    private val eightDExperience = EightDExperienceDsp(sampleRate, eightDHrtfDataset)
     private val eightDBuffer = FloatArray(512 * 2)
     /** User-controlled binaural amplitude (0.0-0.15), independent of Sleep Timer group gain. */
     @Volatile private var binauralAmplitude = 0.06f

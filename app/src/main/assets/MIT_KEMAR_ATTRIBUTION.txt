@@ -1,0 +1,8 @@
+MIT KEMAR measured HRIR data
+Bill Gardner and Keith Martin, MIT Media Lab,
+HRTF Measurements of a KEMAR Dummy-Head Microphone (1994).
+The MIT Media Laboratory provides the data without usage restrictions and requests citation of the authors in research and commercial applications.
+Source archive: https://sound.media.mit.edu/resources/KEMAR/compact.zip
+Source archive SHA-256: 0bcd69f8e8760cf8eacff4a89594ceca7d44fb94f28ecf0bf19970003bbfb3e0
+Runtime directions: 710; sample rate: 44100 Hz; taps per ear: 128.
+Global frontal mean spectral normalization gain: 1.31080531

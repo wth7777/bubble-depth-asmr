@@ -2,7 +2,6 @@ package com.cart3r.bubbleasmr.audio
 
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.math.PI
-import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.exp
 import kotlin.math.max
@@ -16,7 +15,11 @@ import kotlin.math.sin
  *
  * renderInto is allocation-free after construction and does not own an AudioTrack.
  */
-class EightDExperienceDsp(private val sampleRate: Int = 44_100) {
+class EightDExperienceDsp(
+    private val sampleRate: Int = 44_100,
+    hrtfDataset: MitKemarHrtfDataset
+) {
+    private val hrtfRenderer = HrtfBinauralRenderer(hrtfDataset, sampleRate)
     private data class Command(val enabled: Boolean, val volume: Double)
     private val pending = AtomicReference<Command?>(Command(false, DEFAULT_VOLUME))
     private var active = false
@@ -44,8 +47,6 @@ class EightDExperienceDsp(private val sampleRate: Int = 44_100) {
     private var noiseAirState = 0.0
     private var filterStage1 = 0.0
     private var filterStage2 = 0.0
-    private var chorusStateL = 0.0
-    private var chorusStateR = 0.0
 
     // Longer, lightly fed-back delay lines provide diffuse space without the
     // short, high-feedback comb resonances that can colour a pad like metal.
@@ -58,8 +59,6 @@ class EightDExperienceDsp(private val sampleRate: Int = 44_100) {
     private val combIndices = IntArray(4)
     private val combDamping = DoubleArray(4)
     private var reverbLow = 0.0
-    private var pinnaLowL = 0.0
-    private var pinnaLowR = 0.0
 
     init { require(sampleRate >= 8_000) }
 
@@ -80,8 +79,7 @@ class EightDExperienceDsp(private val sampleRate: Int = 44_100) {
                 for (buffer in combBuffers) buffer.fill(0.0)
                 combIndices.fill(0); combDamping.fill(0.0)
                 filterStage1 = 0.0; filterStage2 = 0.0; reverbLow = 0.0
-                pinnaLowL = 0.0; pinnaLowR = 0.0
-                chorusStateL = 0.0; chorusStateR = 0.0
+                hrtfRenderer.reset()
                 noiseLow = 0.0; noiseMid = 0.0; noiseAirState = 0.0
             }
             active = command.enabled
@@ -96,20 +94,32 @@ class EightDExperienceDsp(private val sampleRate: Int = 44_100) {
         val lfoDInc = twoPi * 0.007 / sampleRate
         // The old 1.05 kHz near cutoff made even the close synth sound muffled.
         // Open the near field while retaining a softer, darker distant spectrum.
-        val filterNearAlpha = 1.0 - exp(-twoPi * 5_200.0 / sampleRate)
-        val filterFarAlpha = 1.0 - exp(-twoPi * 1_850.0 / sampleRate)
-        val filterStage2Alpha = 1.0 - exp(-twoPi * 3_600.0 / sampleRate)
-        val reverbDampAlpha = 1.0 - exp(-twoPi * 1_850.0 / sampleRate)
+        val filterNearAlpha = 1.0 - exp(-twoPi * 8_500.0 / sampleRate)
+        val filterFarAlpha = 1.0 - exp(-twoPi * 4_200.0 / sampleRate)
+        val filterStage2Alpha = 1.0 - exp(-twoPi * 7_800.0 / sampleRate)
+        val reverbDampAlpha = 1.0 - exp(-twoPi * 3_200.0 / sampleRate)
         val reverbLowNearAlpha = 1.0 - exp(-twoPi * 1_150.0 / sampleRate)
         val reverbLowFarAlpha = 1.0 - exp(-twoPi * 760.0 / sampleRate)
-        val pinnaFrontAlpha = 1.0 - exp(-twoPi * 4_800.0 / sampleRate)
-        val pinnaBackAlpha = 1.0 - exp(-twoPi * 6_200.0 / sampleRate)
         val earlyA = (sampleRate * 0.037).toInt()
         val earlyB = (sampleRate * 0.059).toInt()
         val earlyC = (sampleRate * 0.083).toInt()
         val noiseLowAlpha = 1.0 - exp(-twoPi * 420.0 / sampleRate)
         val noiseMidAlpha = 1.0 - exp(-twoPi * 1_450.0 / sampleRate)
-        val noiseAirAlpha = 1.0 - exp(-twoPi * 3_800.0 / sampleRate)
+        val noiseAirAlpha = 1.0 - exp(-twoPi * 8_500.0 / sampleRate)
+
+        // Select and smoothly morph measured KEMAR HRIRs once per PCM block.
+        // The trajectory is head-relative: front=0, right=+90°, rear=180°.
+        val blockJourneyTime = (orbitSample.toDouble() / sampleRate) % JOURNEY_SECONDS
+        val blockFarTravelEnd = ORBIT_SECONDS + DISTANCE_TRAVEL_SECONDS
+        val blockFarOrbitEnd = blockFarTravelEnd + ORBIT_SECONDS
+        val blockAzimuth = when {
+            blockJourneyTime < ORBIT_SECONDS -> twoPi * blockJourneyTime / ORBIT_SECONDS
+            blockJourneyTime < blockFarTravelEnd -> 0.0
+            blockJourneyTime < blockFarOrbitEnd -> twoPi * (blockJourneyTime - blockFarTravelEnd) / ORBIT_SECONDS
+            else -> 0.0
+        }
+        val blockElevation = ELEVATION_SWING_RADIANS * sin(blockAzimuth * 2.0)
+        hrtfRenderer.updateDirection(blockAzimuth, blockElevation, frameCount)
 
         for (frame in 0 until frameCount) {
             if (gainRampRemaining > 0) {
@@ -186,7 +196,7 @@ class EightDExperienceDsp(private val sampleRate: Int = 44_100) {
             noiseMid += noiseMidAlpha * (white - noiseMid)
             noiseAirState += noiseAirAlpha * (white - noiseAirState)
             val breath = (noiseMid - noiseLow) * (0.0045 + 0.0025 * ((driftD + 1.0) * 0.5))
-            val air = (noiseAirState - noiseMid) * 0.0012
+            val air = (noiseAirState - noiseMid) * 0.0009
             val slowSwell = 0.86 + 0.075 * driftC + 0.035 * driftD
             val rawPad = (voiceMix * slowSwell + drone) + breath + air
 
@@ -195,27 +205,16 @@ class EightDExperienceDsp(private val sampleRate: Int = 44_100) {
             // and return to the original front position. A brief front hold
             // makes the end position perceptible before the next repetition.
             val journeyTime = (orbitSample.toDouble() / sampleRate) % JOURNEY_SECONDS
-            val nearOrbitEnd = ORBIT_SECONDS
-            val farTravelEnd = nearOrbitEnd + DISTANCE_TRAVEL_SECONDS
+            val farTravelEnd = ORBIT_SECONDS + DISTANCE_TRAVEL_SECONDS
             val farOrbitEnd = farTravelEnd + ORBIT_SECONDS
             val returnEnd = farOrbitEnd + DISTANCE_TRAVEL_SECONDS
-            val azimuth = when {
-                journeyTime < nearOrbitEnd -> twoPi * journeyTime / ORBIT_SECONDS
-                journeyTime < farTravelEnd -> 0.0
-                journeyTime < farOrbitEnd -> twoPi * (journeyTime - farTravelEnd) / ORBIT_SECONDS
-                else -> 0.0
-            }
             val far = when {
-                journeyTime < nearOrbitEnd -> 0.0
-                journeyTime < farTravelEnd -> smoothStep((journeyTime - nearOrbitEnd) / DISTANCE_TRAVEL_SECONDS)
+                journeyTime < ORBIT_SECONDS -> 0.0
+                journeyTime < farTravelEnd -> smoothStep((journeyTime - ORBIT_SECONDS) / DISTANCE_TRAVEL_SECONDS)
                 journeyTime < farOrbitEnd -> 1.0
                 journeyTime < returnEnd -> 1.0 - smoothStep((journeyTime - farOrbitEnd) / DISTANCE_TRAVEL_SECONDS)
                 else -> 0.0
             }
-            val elevation = 0.045 * sin(azimuth * 2.0 + 0.42)
-            val lateral = sin(azimuth) * cos(elevation)
-            val frontBack = cos(azimuth) * cos(elevation)
-            val near = 1.0 - far
             val dryGain = 1.0 - 0.80 * far
             // More audible diffuse space than the lean melody revision: keep
             // the source present nearby, but let the room bloom around it.
@@ -249,32 +248,12 @@ class EightDExperienceDsp(private val sampleRate: Int = 44_100) {
             val monoSpatial = distanceFiltered * dryGain + room * wetGain
             sourceWrite++; if (sourceWrite == sourceDelay.size) sourceWrite = 0
 
-            // Slightly stronger, distance-dependent interaural timing and
-            // level shadow help the near-field return feel physically closer.
-            val itdSeconds = (0.00018 + 0.00052 * near) * abs(lateral)
-            val leftDelay = if (lateral > 0.0) itdSeconds * sampleRate else 0.0
-            val rightDelay = if (lateral < 0.0) itdSeconds * sampleRate else 0.0
-            val left = readDelay(sourceDelay, sourceWrite, leftDelay)
-            val right = readDelay(sourceDelay, sourceWrite, rightDelay)
-            val directLeft = monoSpatial + (left - distanceFiltered) * 0.20
-            val directRight = monoSpatial + (right - distanceFiltered) * 0.20
-
-            val nearShadow = (0.08 + 0.30 * near) * abs(lateral)
-            val leftLevel = if (lateral > 0.0) 1.0 - nearShadow else 1.0 - nearShadow * 0.18
-            val rightLevel = if (lateral < 0.0) 1.0 - nearShadow else 1.0 - nearShadow * 0.18
-            val backBlend = (1.0 - frontBack) * 0.5
-            val pinnaAlpha = pinnaFrontAlpha + (pinnaBackAlpha - pinnaFrontAlpha) * backBlend
-            pinnaLowL += pinnaAlpha * (directLeft - pinnaLowL)
-            pinnaLowR += pinnaAlpha * (directRight - pinnaLowR)
-            val notch = 0.045 + 0.025 * backBlend
-            val hrtfLeft = directLeft - (directLeft - pinnaLowL) * notch
-            val hrtfRight = directRight - (directRight - pinnaLowR) * notch
-
-            chorusStateL += 0.0016 * (hrtfLeft - chorusStateL)
-            chorusStateR += 0.0016 * (hrtfRight - chorusStateR)
-            val width = 0.025 + 0.018 * near
-            val outL = (hrtfLeft * leftLevel + (chorusStateR - chorusStateL) * width) * gain
-            val outR = (hrtfRight * rightLevel + (chorusStateL - chorusStateR) * width) * gain
+            // Measured 128-tap KEMAR HRIR convolution supplies the actual
+            // direction-dependent ITD, ILD and pinna spectral cues. No manual
+            // pan, fake interaural delay, chorus widening or pseudo-pinna EQ.
+            hrtfRenderer.processSample(monoSpatial)
+            val outL = hrtfRenderer.leftOutput * gain
+            val outR = hrtfRenderer.rightOutput * gain
             interleavedStereo[frame * 2] += outL.toFloat()
             interleavedStereo[frame * 2 + 1] += outR.toFloat()
             orbitSample++
@@ -298,14 +277,6 @@ class EightDExperienceDsp(private val sampleRate: Int = 44_100) {
         return 0.0
     }
 
-    private fun readDelay(buffer: DoubleArray, writeIndex: Int, delaySamples: Double): Double {
-        val whole = delaySamples.toInt()
-        val fraction = delaySamples - whole
-        val a = (writeIndex - 1 - whole + buffer.size) % buffer.size
-        val b = (a - 1 + buffer.size) % buffer.size
-        return buffer[a] * (1.0 - fraction) + buffer[b] * fraction
-    }
-
     companion object {
         const val CHORD_DURATION_SECONDS = 18.0
         const val CHORD_CROSSFADE_SECONDS = 4.0
@@ -313,6 +284,7 @@ class EightDExperienceDsp(private val sampleRate: Int = 44_100) {
         const val ORBIT_SECONDS = 24.0
         const val DISTANCE_TRAVEL_SECONDS = 8.0
         const val FRONT_HOLD_SECONDS = 4.0
+        private const val ELEVATION_SWING_RADIANS = 0.13962634016 // ±8°
         const val JOURNEY_SECONDS = ORBIT_SECONDS * 2.0 + DISTANCE_TRAVEL_SECONDS * 2.0 + FRONT_HOLD_SECONDS
         private val CHORD_FREQUENCIES_HZ = arrayOf(
             doubleArrayOf(220.0000, 261.6256, 329.6276, 493.8833, 659.2551), // A minor add9
