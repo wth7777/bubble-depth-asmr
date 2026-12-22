@@ -3954,7 +3954,7 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
                 // filaments. The fixed 2x8 loops are bounded and reuse the existing
                 // topology; no particles, dynamic arrays, or fractal field are added.
                 vec2 neuralTouchScreen=vec2((uTouch.x-0.5)*aspect.x,0.5-uTouch.y);
-                vec2 neuralTouchPlane=touchToRealmPlane(uTouch.xy,aspect.x,cameraYaw,cameraDrift,turnPan,zoom);
+                vec2 neuralTouchPlane=touchToRealmPlane(uTouch.xy,aspect.x,cameraYaw,vec2(0.0),turnPan,zoom);
                 neuralTouchPlane.y+=uCamera.y*0.13;
                 vec2 neuralTouch=rot2(neuralTouchPlane*0.72,cameraYaw*0.18)+
                     vec2(uCamera.x*0.12,uCamera.y*0.08);
@@ -3969,7 +3969,7 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
                         vec4 touchSeed=uSeeds[ti];
                         int touchRealm=int(mod(floor(touchSeed.w*1000.0+0.5),21.0));
                         if(touchRealm==2 && touchSeed.z>=0.0 && touchSeed.z<7.0){
-                            vec2 seedPlane=touchToRealmPlane(touchSeed.xy,aspect.x,cameraYaw,cameraDrift,turnPan,zoom);
+                            vec2 seedPlane=touchToRealmPlane(touchSeed.xy,aspect.x,cameraYaw,vec2(0.0),turnPan,zoom);
                             seedPlane.y+=uCamera.y*0.13;
                             vec2 touchCenter=rot2(seedPlane*0.72,cameraYaw*0.18)+
                                 vec2(uCamera.x*0.12,uCamera.y*0.08);
