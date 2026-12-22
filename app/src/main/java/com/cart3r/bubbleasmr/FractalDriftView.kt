@@ -3647,6 +3647,8 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
                 // scene: gentle zoom+roll right, zoom+roll left, drift up, or drift down.
                 // The route is seeded by the scene cycle, so it never changes frame-to-frame.
                 bool atlasScene = sceneType == 3;
+                // Keep the authored optical-illusion family exempt from generic spark overlays.
+                bool atlasIllusion = atlasScene && sceneFamily >= 94 && sceneFamily <= 97;
                 float cameraRoute = floor(worldHash(float(cycle) * 47.17 + realmSeed * 13.9) * 4.0);
                 float cameraEase = smoothstep(0.18, 0.68, lrPhaseLeg);
                 // Atlas compositions use a different authored coordinate scale; keep
