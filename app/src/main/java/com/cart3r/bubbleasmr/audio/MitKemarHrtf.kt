@@ -20,19 +20,24 @@ class MitKemarHrtfDataset private constructor(
     val measurementCount: Int,
     private val directions: FloatArray,
     private val left: FloatArray,
-    private val right: FloatArray
+    private val right: FloatArray,
+    private val sphericalMesh: SphericalHrirMesh?
 ) {
     // Precompute each measured ear's direct-arrival peak once. The old
     // three-nearest interpolation changed its contributor set abruptly at
     // spherical Voronoi boundaries, most audibly in the rear hemisphere.
     private val leftPeaks = IntArray(measurementCount) { peakIndex(left, it * tapCount) }
     private val rightPeaks = IntArray(measurementCount) { peakIndex(right, it * tapCount) }
+    // Reused on the audio thread: no per-block mesh lookup allocations.
+    private val meshVertexScratch = IntArray(3)
+    private val meshWeightScratch = FloatArray(3)
 
     /**
-     * Smooth all-direction inverse-distance interpolation for one head-relative
-     * source direction. Every measured direction contributes continuously; no
-     * top-three membership switch can abruptly change the ear spectrum.
-     * Per-ear direct-arrival alignment retains the measured interaural delay.
+     * Piecewise-linear interpolation over the convex spherical triangulation of
+     * the actual 710 KEMAR measurement directions. Adjacent faces share edge
+     * vertices, so the HRIR response is continuous across triangle boundaries.
+     * Each ear is onset-aligned independently and its weighted direct-arrival
+     * delay is restored, retaining measured interaural timing.
      */
     fun interpolate(azimuthRadians: Double, elevationRadians: Double, outLeft: FloatArray, outRight: FloatArray) {
         require(outLeft.size >= tapCount && outRight.size >= tapCount)
@@ -40,45 +45,52 @@ class MitKemarHrtfDataset private constructor(
         val x = (ce * sin(azimuthRadians)).toFloat()
         val y = sin(elevationRadians).toFloat()
         val z = (ce * cos(azimuthRadians)).toFloat()
-
-        var totalWeight = 0.0
-        var delayL = 0.0
-        var delayR = 0.0
-        for (measurement in 0 until measurementCount) {
-            val direction = measurement * 3
-            val dot = (directions[direction] * x + directions[direction + 1] * y +
-                directions[direction + 2] * z).toDouble().coerceIn(-1.0, 1.0)
-            val chordSquared = max(1.0e-12, 2.0 - 2.0 * dot)
-            // Fourth-power inverse chord distance gives nearby measurements
-            // priority while retaining a continuous, nonzero contribution from
-            // every direction. Unlike a hard top-K cutoff, weights never jump.
-            val weight = 1.0 / (chordSquared * chordSquared)
-            totalWeight += weight
-            delayL += weight * leftPeaks[measurement]
-            delayR += weight * rightPeaks[measurement]
+        val mesh = sphericalMesh
+        if (mesh == null) {
+            interpolateInverseDistance(x, y, z, outLeft, outRight)
+            return
         }
-        delayL /= totalWeight
-        delayR /= totalWeight
-
-        // Align each ear independently around its own direct-arrival peak,
-        // interpolate the complete measured field, then restore weighted ITD.
+        check(mesh.locate(x, y, z, meshVertexScratch, meshWeightScratch) >= 0) { "KEMAR spherical mesh did not cover requested direction" }
+        val i0 = meshVertexScratch[0]; val i1 = meshVertexScratch[1]; val i2 = meshVertexScratch[2]
+        val w0 = meshWeightScratch[0].toDouble(); val w1 = meshWeightScratch[1].toDouble(); val w2 = meshWeightScratch[2].toDouble()
+        val delayL = w0 * leftPeaks[i0] + w1 * leftPeaks[i1] + w2 * leftPeaks[i2]
+        val delayR = w0 * rightPeaks[i0] + w1 * rightPeaks[i1] + w2 * rightPeaks[i2]
+        val base0 = i0 * tapCount; val base1 = i1 * tapCount; val base2 = i2 * tapCount
+        val peakL0 = leftPeaks[i0]; val peakL1 = leftPeaks[i1]; val peakL2 = leftPeaks[i2]
+        val peakR0 = rightPeaks[i0]; val peakR1 = rightPeaks[i1]; val peakR2 = rightPeaks[i2]
         for (tap in 0 until tapCount) {
-            var sumL = 0.0
-            var sumR = 0.0
+            outLeft[tap] = (w0 * sampleLinear(left, base0, tap - delayL + peakL0) +
+                w1 * sampleLinear(left, base1, tap - delayL + peakL1) +
+                w2 * sampleLinear(left, base2, tap - delayL + peakL2)).toFloat()
+            outRight[tap] = (w0 * sampleLinear(right, base0, tap - delayR + peakR0) +
+                w1 * sampleLinear(right, base1, tap - delayR + peakR1) +
+                w2 * sampleLinear(right, base2, tap - delayR + peakR2)).toFloat()
+        }
+    }
+
+    /** Compatibility path used only by explicitly mesh-free synthetic parser fixtures. */
+    private fun interpolateInverseDistance(x: Float, y: Float, z: Float, outLeft: FloatArray, outRight: FloatArray) {
+        var totalWeight = 0.0; var delayL = 0.0; var delayR = 0.0
+        for (measurement in 0 until measurementCount) {
+            val d = measurement * 3
+            val dot = (directions[d] * x + directions[d + 1] * y + directions[d + 2] * z).toDouble().coerceIn(-1.0, 1.0)
+            val chordSquared = max(1.0e-12, 2.0 - 2.0 * dot)
+            val weight = 1.0 / (chordSquared * chordSquared)
+            totalWeight += weight; delayL += weight * leftPeaks[measurement]; delayR += weight * rightPeaks[measurement]
+        }
+        delayL /= totalWeight; delayR /= totalWeight
+        for (tap in 0 until tapCount) {
+            var sumL = 0.0; var sumR = 0.0
             for (measurement in 0 until measurementCount) {
-                val direction = measurement * 3
-                val dot = (directions[direction] * x + directions[direction + 1] * y +
-                    directions[direction + 2] * z).toDouble().coerceIn(-1.0, 1.0)
+                val d = measurement * 3
+                val dot = (directions[d] * x + directions[d + 1] * y + directions[d + 2] * z).toDouble().coerceIn(-1.0, 1.0)
                 val chordSquared = max(1.0e-12, 2.0 - 2.0 * dot)
                 val weight = 1.0 / (chordSquared * chordSquared) / totalWeight
                 val base = measurement * tapCount
-                val peakL = leftPeaks[measurement]
-                val peakR = rightPeaks[measurement]
-                sumL += weight * sampleLinear(left, base, tap - delayL + peakL)
-                sumR += weight * sampleLinear(right, base, tap - delayR + peakR)
+                sumL += weight * sampleLinear(left, base, tap - delayL + leftPeaks[measurement])
+                sumR += weight * sampleLinear(right, base, tap - delayR + rightPeaks[measurement])
             }
-            outLeft[tap] = sumL.toFloat()
-            outRight[tap] = sumR.toFloat()
+            outLeft[tap] = sumL.toFloat(); outRight[tap] = sumR.toFloat()
         }
     }
 
@@ -109,12 +121,17 @@ class MitKemarHrtfDataset private constructor(
 
     companion object {
         private val MAGIC = byteArrayOf(75, 69, 77, 65, 82, 48, 49, 0) // KEMAR01\0
+        private val MESH_MAGIC = byteArrayOf(75, 84, 82, 73, 48, 48, 48, 49) // KTRI0001
         const val EXPECTED_SAMPLE_RATE = 44_100
         const val EXPECTED_TAPS = 128
         const val EXPECTED_MEASUREMENTS = 710
 
         /** Strict parser for the generated, little-endian MIT KEMAR runtime asset. */
-        fun fromBytes(bytes: ByteArray, requireCompleteDataset: Boolean = true): MitKemarHrtfDataset {
+        fun fromBytes(
+            bytes: ByteArray,
+            requireCompleteDataset: Boolean = true,
+            requireSphericalMesh: Boolean = true
+        ): MitKemarHrtfDataset {
             require(bytes.size >= 24) { "HRTF asset is truncated" }
             val input = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
             val magic = ByteArray(8)
@@ -131,8 +148,8 @@ class MitKemarHrtfDataset private constructor(
             if (requireCompleteDataset) require(count == EXPECTED_MEASUREMENTS) {
                 "Expected $EXPECTED_MEASUREMENTS KEMAR directions, found $count"
             }
-            val expectedBytes = 24L + count.toLong() * (12L + taps.toLong() * 8L)
-            require(expectedBytes == bytes.size.toLong()) { "HRTF asset size mismatch" }
+            val baseBytes = 24L + count.toLong() * (12L + taps.toLong() * 8L)
+            require(baseBytes <= bytes.size.toLong()) { "HRTF asset size mismatch" }
 
             val directions = FloatArray(count * 3)
             val left = FloatArray(count * taps)
@@ -159,8 +176,83 @@ class MitKemarHrtfDataset private constructor(
                     right[filterBase + tap] = value
                 }
             }
-            return MitKemarHrtfDataset(sampleRate, taps, count, directions, left, right)
+            val mesh = if (input.position().toLong() < bytes.size.toLong()) {
+                require(bytes.size.toLong() - input.position().toLong() >= 16L) { "Truncated spherical mesh trailer" }
+                val meshMagic = ByteArray(8); input.get(meshMagic)
+                require(meshMagic.contentEquals(MESH_MAGIC)) { "Unknown HRTF asset trailer" }
+                val meshVertices = input.int
+                val triangleCount = input.int
+                require(meshVertices == count) { "Spherical mesh vertex count mismatch" }
+                require(triangleCount in 4..10000) { "Invalid spherical mesh triangle count" }
+                require(input.remaining().toLong() == triangleCount.toLong() * 12L) { "Spherical mesh trailer size mismatch" }
+                val triangles = IntArray(triangleCount * 3)
+                for (i in triangles.indices) {
+                    val index = input.int
+                    require(index in 0 until count) { "Spherical mesh index out of range" }
+                    triangles[i] = index
+                }
+                SphericalHrirMesh(directions, triangles)
+            } else {
+                require(!requireSphericalMesh) { "Production KEMAR asset is missing its spherical triangle mesh" }
+                null
+            }
+            require(!requireSphericalMesh || mesh != null) { "Spherical mesh is required" }
+            return MitKemarHrtfDataset(sampleRate, taps, count, directions, left, right, mesh)
         }
+    }
+}
+
+/** Allocation-free barycentric lookup on the offline-generated convex spherical mesh. */
+private class SphericalHrirMesh(private val xyz: FloatArray, private val triangles: IntArray) {
+    init {
+        require(xyz.size >= 9 && xyz.size % 3 == 0)
+        require(triangles.size >= 12 && triangles.size % 3 == 0)
+        for (v in xyz) require(v.isFinite())
+        for (i in triangles) require(i in 0 until xyz.size / 3)
+    }
+
+    fun locate(dx: Float, dy: Float, dz: Float, vertexOut: IntArray, weightOut: FloatArray): Int {
+        val norm = sqrt(dx * dx + dy * dy + dz * dz)
+        if (!norm.isFinite() || norm < 1.0e-8f) return -1
+        val x = dx / norm; val y = dy / norm; val z = dz / norm
+        var best = -1; var bestMinimum = -Float.MAX_VALUE
+        var bestA = 0f; var bestB = 0f; var bestC = 0f
+        var face = 0
+        while (face < triangles.size / 3) {
+            val ia = triangles[face * 3]; val ib = triangles[face * 3 + 1]; val ic = triangles[face * 3 + 2]
+            val a = ia * 3; val b = ib * 3; val c = ic * 3
+            val abx = xyz[b] - xyz[a]; val aby = xyz[b + 1] - xyz[a + 1]; val abz = xyz[b + 2] - xyz[a + 2]
+            val acx = xyz[c] - xyz[a]; val acy = xyz[c + 1] - xyz[a + 1]; val acz = xyz[c + 2] - xyz[a + 2]
+            val nx = aby * acz - abz * acy; val ny = abz * acx - abx * acz; val nz = abx * acy - aby * acx
+            val denominator = nx * x + ny * y + nz * z
+            if (kotlin.math.abs(denominator) > 1.0e-9f) {
+                val plane = nx * xyz[a] + ny * xyz[a + 1] + nz * xyz[a + 2]
+                val scale = plane / denominator
+                if (scale > 0f && scale.isFinite()) {
+                    val px = x * scale - xyz[a]; val py = y * scale - xyz[a + 1]; val pz = z * scale - xyz[a + 2]
+                    val d00 = abx * abx + aby * aby + abz * abz; val d01 = abx * acx + aby * acy + abz * acz
+                    val d11 = acx * acx + acy * acy + acz * acz; val d20 = px * abx + py * aby + pz * abz
+                    val d21 = px * acx + py * acy + pz * acz; val denom = d00 * d11 - d01 * d01
+                    if (kotlin.math.abs(denom) > 1.0e-12f) {
+                        val wb = (d11 * d20 - d01 * d21) / denom; val wc = (d00 * d21 - d01 * d20) / denom
+                        val wa = 1f - wb - wc; val minimum = minOf(wa, wb, wc)
+                        if (minimum >= -2.0e-5f && minimum > bestMinimum) {
+                            best = face; bestMinimum = minimum; bestA = wa; bestB = wb; bestC = wc
+                        }
+                    }
+                }
+            }
+            face++
+        }
+        if (best < 0) return -1
+        val base = best * 3
+        vertexOut[0] = triangles[base]; vertexOut[1] = triangles[base + 1]; vertexOut[2] = triangles[base + 2]
+        val sum = bestA + bestB + bestC
+        if (!sum.isFinite() || kotlin.math.abs(sum) < 1.0e-8f) return -1
+        weightOut[0] = (bestA / sum).coerceIn(0f, 1f); weightOut[1] = (bestB / sum).coerceIn(0f, 1f)
+        weightOut[2] = (bestC / sum).coerceIn(0f, 1f)
+        weightOut[2] += 1f - (weightOut[0] + weightOut[1] + weightOut[2])
+        return best
     }
 }
 
