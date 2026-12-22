@@ -397,7 +397,7 @@ private fun StillwaterApp(audio: AsmrAudioEngine, prefs: android.content.SharedP
     // Sensitivity and palette selections for Luminous Realms fractal drift.
     // Continuous gain: 0.12x..6.00x; 1.0f preserves the original response.
     var audioSensitivity by remember { mutableStateOf(prefs.getFloat("luminous_audio_sensitivity", 1.0f)) }
-    var luminousDesignInterval by remember { mutableStateOf(prefs.getFloat("luminous_design_interval_seconds", 25f).coerceIn(5f, 30f)) }
+    var luminousDesignInterval by remember { mutableStateOf(prefs.getFloat("luminous_design_interval_seconds", 25f).coerceIn(8f, 30f)) }
     var mood by remember { mutableStateOf(prefs.getInt("luminous_mood", 0).coerceIn(0, 6)) }
     var neonDimensionsEnabled by remember { mutableStateOf(false) }
     var reactToOtherApps by remember { mutableStateOf(false) }
@@ -878,7 +878,7 @@ private fun StillwaterApp(audio: AsmrAudioEngine, prefs: android.content.SharedP
                                 onAudioSensitivityChange = { audioSensitivity = it; fractalDriftView?.setAudioSensitivity(it) },
                                 designIntervalSeconds = luminousDesignInterval,
                                 onDesignIntervalChange = { value ->
-                                    luminousDesignInterval = value.coerceIn(5f, 30f)
+                                    luminousDesignInterval = value.coerceIn(8f, 30f)
                                     prefs.edit().putFloat("luminous_design_interval_seconds", luminousDesignInterval).apply()
                                     fractalDriftView?.setDesignIntervalSeconds(luminousDesignInterval)
                                 },

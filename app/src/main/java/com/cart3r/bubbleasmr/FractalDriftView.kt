@@ -78,7 +78,7 @@ private class LuminousSceneDirector(seed: Float) {
     private var intervalAnchorTime = 0f
     @Volatile var intervalSeconds: Float = 25f
         set(value) {
-            val bounded = value.coerceIn(5f, 30f)
+            val bounded = value.coerceIn(8f, 30f)
             if (field != bounded) {
                 field = bounded
                 intervalAnchorTime = lastSampleTime
@@ -206,7 +206,7 @@ private class LuminousSceneDirector(seed: Float) {
     fun sample(timeSeconds: Float, forcedType: Int? = null): LuminousSceneFrame {
         val safeTime = timeSeconds.coerceAtLeast(0f)
         lastSampleTime = safeTime
-        val interval = intervalSeconds.coerceIn(5f, 30f)
+        val interval = intervalSeconds.coerceIn(8f, 30f)
         val elapsedInSchedule = (safeTime - intervalAnchorTime).coerceAtLeast(0f)
         val targetCycle = (elapsedInSchedule / interval).toInt()
         if (forcedType != lastForcedType) {
@@ -291,7 +291,7 @@ class FractalDriftView(
 
     fun setAudioReactive(value: Boolean) { renderer?.audioReactive = value }
     /** Design dwell time, independent of the existing fade window. */
-    fun setDesignIntervalSeconds(value: Float) { renderer?.sceneIntervalSeconds = value.coerceIn(5f, 30f) }
+    fun setDesignIntervalSeconds(value: Float) { renderer?.sceneIntervalSeconds = value.coerceIn(8f, 30f) }
     /** Continuous response gain: 0.12x..6.00x; 1.00x preserves the original response. */
     fun setAudioSensitivity(value: Float) {
         renderer?.audioSensitivity = value.coerceIn(0.12f, 6.00f)
@@ -656,7 +656,7 @@ private class FractalRenderer(
     private val worldSeed = sessionSeed.seed
     private val sceneDirector = LuminousSceneDirector(worldSeed)
     @Volatile var sceneIntervalSeconds = 25f
-        set(value) { field = value.coerceIn(5f, 30f); sceneDirector.intervalSeconds = field }
+        set(value) { field = value.coerceIn(8f, 30f); sceneDirector.intervalSeconds = field }
     private var lastAudioSampleNs = 0L
     private var smoothBass = 0f
     private var smoothMids = 0f
@@ -982,7 +982,7 @@ private class FractalRenderer(
             sceneFrame.visibility,
             sceneFrame.structuralVariant
         )
-        uniform1f("uSceneInterval", sceneIntervalSeconds.coerceIn(5f, 30f))
+        uniform1f("uSceneInterval", sceneIntervalSeconds.coerceIn(8f, 30f))
         uniform1f("uOpeningSpecies", sessionSeed.openingSpecies.toFloat())
         uniform1f("uThermalLevel", thermalStatus.toFloat())
         uniform1f("uMood",mood.toFloat())
@@ -3595,7 +3595,7 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
                 float fractalWeight=sceneType==0?1.0:0.0;
                 float kaleidoWeight=sceneType==1?1.0:0.0;
                 float neuralWeight=sceneType==2?1.0:0.0;
-                float leg=clamp(uSceneInterval,5.0,30.0);
+                float leg=clamp(uSceneInterval,8.0,30.0);
                 int cycle=int(floor(t/leg));
                 float lrPhaseLeg=fract(t/leg);
                 int family=sceneFamily;
@@ -3642,35 +3642,55 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
                 float globalSculptStrength=clamp(uTouchStrength,0.0,1.0);
                 vec2 warpedScreenUv=lrScreenUv+sculptOffset*sculptFalloff*globalSculptStrength;
 
-                // CAMERA DIRECTOR v2 — every scene begins with a wide establishing view.
-                // After the opening hold, one deterministic random route is selected per
-                // scene: gentle zoom+roll right, zoom+roll left, drift up, or drift down.
-                // The route is seeded by the scene cycle, so it never changes frame-to-frame.
+                // CAMERA DIRECTOR v3 — consistent wide opening, gentle approach, then
+                // a smooth randomized sequence of restrained exploratory movements.
+                // Every scene resets to its calibrated establishing distance; route choices
+                // change only at eased segment boundaries, never frame-to-frame.
                 bool atlasScene = sceneType == 3;
                 // Keep the authored optical-illusion family exempt from generic spark overlays.
                 bool atlasIllusion = atlasScene && sceneFamily >= 94 && sceneFamily <= 97;
-                float cameraRoute = floor(worldHash(float(cycle) * 47.17 + realmSeed * 13.9) * 4.0);
-                float cameraEase = smoothstep(0.18, 0.68, lrPhaseLeg);
-                // Atlas compositions use a different authored coordinate scale; keep
-                // their establishing view wide without making the artwork undersized.
                 float cameraBaseZoom = atlasScene ? 0.335 : 0.245;
-                float cameraZoomTarget = atlasScene
-                    ? (cameraRoute < 2.0 ? 0.395 : 0.365)
-                    : (cameraRoute < 2.0 ? 0.345 : 0.305);
-                float zoom = mix(cameraBaseZoom, cameraZoomTarget, cameraEase);
-                float cameraRoll = cameraRoute < 1.0 ? 0.105 :
-                    (cameraRoute < 2.0 ? -0.105 : 0.0);
-                float cameraVertical = cameraRoute < 2.0 ? 0.0 :
-                    (cameraRoute < 3.0 ? -0.075 : 0.075);
-                float cameraYaw = cameraRoll * cameraEase + uCamera.x * 0.010 * cameraEase;
-                vec2 cameraDrift = vec2(0.0);
-                vec2 turnPan = vec2(
-                    cameraRoute < 2.0 ? cameraRoll * 0.18 * cameraEase : 0.0,
-                    cameraVertical * cameraEase
-                ) + vec2(uCamera.z, uCamera.w) * (0.008 * cameraEase);
+                // Tiny deterministic per-design calibration compensates for authored artwork
+                // bounds while keeping opening screen occupancy nearly identical.
+                float cameraCalibration = mix(0.99, 1.01,
+                    worldHash(float(sceneType) * 31.7 + float(sceneFamily) * 7.91 + 4.3));
+                cameraBaseZoom *= cameraCalibration;
+                float cameraApproach = smoothstep(0.025, 0.36, lrPhaseLeg);
+                float routeProgress = clamp((lrPhaseLeg - 0.36) / 0.64, 0.0, 1.0);
+                float routeCount = uSceneInterval < 14.0 ? 1.0 :
+                    (uSceneInterval < 22.0 ? 2.0 : 3.0);
+                float routePosition = routeProgress * routeCount;
+                float routeIndex = min(floor(routePosition), routeCount - 1.0);
+                float routeLocal = fract(routePosition);
+                float routeBlend = smoothstep(0.0, 1.0, routeLocal);
+                float routeStartEase = smoothstep(0.0, 0.10, routeProgress);
+                float routeSeedA = worldHash(float(cycle) * 47.17 + routeIndex * 19.31 + realmSeed * 13.9);
+                float routeSeedB = worldHash(float(cycle) * 47.17 + (routeIndex + 1.0) * 19.31 + realmSeed * 13.9);
+                float routeModeA = floor(routeSeedA * 5.0);
+                float routeModeB = floor(routeSeedB * 5.0);
+                float routeYawA = routeModeA < 1.0 ? 0.095 : (routeModeA < 2.0 ? -0.095 : 0.0);
+                float routeYawB = routeModeB < 1.0 ? 0.095 : (routeModeB < 2.0 ? -0.095 : 0.0);
+                float routePanXA = routeModeA < 1.0 ? 0.018 : (routeModeA < 2.0 ? -0.018 : 0.0);
+                float routePanXB = routeModeB < 1.0 ? 0.018 : (routeModeB < 2.0 ? -0.018 : 0.0);
+                float routePanYA = routeModeA >= 2.0 && routeModeA < 3.0 ? -0.032 :
+                    (routeModeA >= 3.0 && routeModeA < 4.0 ? 0.032 : 0.0);
+                float routePanYB = routeModeB >= 2.0 && routeModeB < 3.0 ? -0.032 :
+                    (routeModeB >= 3.0 && routeModeB < 4.0 ? 0.032 : 0.0);
+                float routeZoomA = routeModeA >= 4.0 ? 0.92 : 1.075;
+                float routeZoomB = routeModeB >= 4.0 ? 0.92 : 1.075;
+                float routeYaw = mix(routeYawA, routeYawB, routeBlend) * routeStartEase;
+                vec2 routePan = mix(vec2(routePanXA, routePanYA),
+                    vec2(routePanXB, routePanYB), routeBlend) * routeStartEase;
+                float routeZoom = mix(routeZoomA, routeZoomB, routeBlend);
+                // The approach is deliberately modest; a pull-back route can widen the
+                // view again before the next route changes direction or rolls the scene.
+                float zoom = cameraBaseZoom * mix(1.0, 1.075, cameraApproach) *
+                    mix(1.0, routeZoom / 1.075, routeStartEase);
+                float cameraYaw = routeYaw + uCamera.x * 0.006 * cameraApproach;
+                vec2 turnPan = routePan + vec2(uCamera.z, uCamera.w) * (0.004 * cameraApproach);
                 vec2 plane=rot2(warpedScreenUv, cameraYaw);
-                plane=(plane+cameraDrift+turnPan)/zoom;
-                plane.y += uCamera.y * 0.025;
+                plane=(plane+turnPan)/zoom;
+                plane.y += uCamera.y * 0.012;
                 // Atlas compositions already contain their own bounded audio response.
                 // Applying the generic fractal coordinate warp here was a second camera-like
                 // transform: it cropped wide works and destabilized optical illusions.

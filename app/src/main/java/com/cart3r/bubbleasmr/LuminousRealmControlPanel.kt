@@ -98,11 +98,11 @@ fun LuminousRealmControlPanel(
 ) {
     val gain = audioSensitivity.coerceIn(0.12f, 6.00f)
     val sensitivityInteraction = remember { MutableInteractionSource() }
-    val interval = designIntervalSeconds.coerceIn(5f, 30f)
+    val interval = designIntervalSeconds.coerceIn(8f, 30f)
     val intervalInteraction = remember { MutableInteractionSource() }
     val intervalDragging by intervalInteraction.collectIsDraggedAsState()
     LaunchedEffect(intervalDragging, interval) {
-        val previewLevel = ((interval - 5f) / 25f).coerceIn(0f, 1f)
+        val previewLevel = ((interval - 8f) / 22f).coerceIn(0f, 1f)
         onIntervalPreview(previewLevel, intervalDragging)
     }
     val sensitivityDragging by sensitivityInteraction.collectIsDraggedAsState()
@@ -184,8 +184,8 @@ fun LuminousRealmControlPanel(
             }
             Slider(
                 value = interval,
-                onValueChange = { onDesignIntervalChange(it.coerceIn(5f, 30f)) },
-                valueRange = 5f..30f,
+                onValueChange = { onDesignIntervalChange(it.coerceIn(8f, 30f)) },
+                valueRange = 8f..30f,
                 interactionSource = intervalInteraction,
                 colors = SliderDefaults.colors(
                     thumbColor = LrPearl,
@@ -196,7 +196,7 @@ fun LuminousRealmControlPanel(
                 )
             )
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Text("5 SEC", color = LrMist.copy(alpha = 0.62f), fontSize = 8.sp, letterSpacing = 0.8.sp)
+                Text("8 SEC", color = LrMist.copy(alpha = 0.62f), fontSize = 8.sp, letterSpacing = 0.8.sp)
                 Text("30 SEC", color = LrMist.copy(alpha = 0.62f), fontSize = 8.sp, letterSpacing = 0.8.sp)
             }
         }
