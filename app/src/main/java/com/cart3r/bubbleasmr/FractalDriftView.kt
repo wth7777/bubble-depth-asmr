@@ -3642,121 +3642,58 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
                 float globalSculptStrength=clamp(uTouchStrength,0.0,1.0);
                 vec2 warpedScreenUv=lrScreenUv+sculptOffset*sculptFalloff*globalSculptStrength;
 
-                                // CAMERA DIRECTOR v4 — cinematic flying camera with calibrated starting distance.
+                                                // CAMERA DIRECTOR v4 — cinematic flying camera with calibrated starting distance.
                 // Restores stronger flying movement: sweeping left/right, climbing/descending,
                 // smooth rolling turns, curved exploratory paths, and occasional pull-back.
-                // Each cycle gets a deterministic but varied itinerary; Atlas compositions stay stable.
                 bool atlasScene = sceneType == 3;
-                // Keep the authored optical-illusion family exempt from generic spark overlays.
                 bool atlasIllusion = atlasScene && sceneFamily >= 94 && sceneFamily <= 97;
-                // Preserve the existing v3 calibrated opening distance.
                 float cameraBaseZoom = atlasScene ? 0.335 : 0.245;
-                float cameraCalibration = mix(
-                    0.99,
-                    1.01,
-                    worldHash(float(sceneType) * 31.7 + float(sceneFamily) * 7.91 + 4.3)
-                );
-                cameraBaseZoom *= cameraCalibration;
+                cameraBaseZoom *= mix(0.99, 1.01, worldHash(float(sceneType) * 31.7 + float(sceneFamily) * 7.91 + 4.3));
 
-                // Bounded approach and retreat envelope.
                 float approach = smoothstep(0.025, 0.38, lrPhaseLeg);
                 float turn = smoothstep(0.43, 0.76, lrPhaseLeg);
                 float retreat = smoothstep(0.76, 0.985, lrPhaseLeg);
 
-                // Deterministic per-cycle camera itinerary seed.
-                float cameraRollDirection =
-                    worldHash(float(cycle) * 53.17 + realmSeed * 17.3) < 0.5 ? -1.0 : 1.0;
-                float cameraVerticalDirection =
-                    worldHash(float(cycle) * 27.41 + realmSeed * 13.7) < 0.5 ? -1.0 : 1.0;
+                float cameraRollDirection = worldHash(float(cycle) * 53.17 + realmSeed * 17.3) < 0.5 ? -1.0 : 1.0;
+                float cameraVerticalDirection = worldHash(float(cycle) * 27.41 + realmSeed * 13.7) < 0.5 ? -1.0 : 1.0;
                 float cameraFraming = worldHash(float(cycle) * 31.71 + 44.2);
 
-                // Three smoothly connected route segments when interval permits.
-                float routeCount = uSceneInterval < 14.0 ? 1.0 :
-                    (uSceneInterval < 22.0 ? 2.0 : 3.0);
+                float routeCount = uSceneInterval < 14.0 ? 1.0 : (uSceneInterval < 22.0 ? 2.0 : 3.0);
                 float routeProgress = clamp((lrPhaseLeg - 0.36) / 0.64, 0.0, 1.0);
                 float routePosition = routeProgress * routeCount;
                 float routeIndex = min(floor(routePosition), routeCount - 1.0);
                 float routeLocal = fract(routePosition);
                 float routeBlend = smoothstep(0.0, 1.0, routeLocal);
 
-                // Five route styles seeded per cycle: right sweep, left sweep, upward sweep,
-                // downward sweep, pull-back.
                 float routeModeA = floor(worldHash(float(cycle) * 47.17 + routeIndex * 19.31 + realmSeed * 13.9) * 5.0);
                 float routeModeB = floor(worldHash(float(cycle) * 47.17 + (routeIndex + 1.0) * 19.31 + realmSeed * 13.9) * 5.0);
 
-                float routeYawA = routeModeA < 1.0 ? 0.28 :
-                    (routeModeA < 2.0 ? -0.28 : 0.0);
-                float routeYawB = routeModeB < 1.0 ? 0.28 :
-                    (routeModeB < 2.0 ? -0.28 : 0.0);
-
-                float routePanXA = routeModeA < 1.0 ? 0.040 :
-                    (routeModeA < 2.0 ? -0.040 : 0.0);
-                float routePanXB = routeModeB < 1.0 ? 0.040 :
-                    (routeModeB < 2.0 ? -0.040 : 0.0);
-
-                float routePanYA = routeModeA < 2.0 ? 0.0 :
-                    (routeModeA < 3.0 ? -0.040 :
-                    (routeModeA < 4.0 ? 0.040 : 0.0));
-                float routePanYB = routeModeB < 2.0 ? 0.0 :
-                    (routeModeB < 3.0 ? -0.040 :
-                    (routeModeB < 4.0 ? 0.040 : 0.0));
-
+                float routeYawA = routeModeA < 1.0 ? 0.28 : (routeModeA < 2.0 ? -0.28 : 0.0);
+                float routeYawB = routeModeB < 1.0 ? 0.28 : (routeModeB < 2.0 ? -0.28 : 0.0);
+                float routePanXA = routeModeA < 1.0 ? 0.040 : (routeModeA < 2.0 ? -0.040 : 0.0);
+                float routePanXB = routeModeB < 1.0 ? 0.040 : (routeModeB < 2.0 ? -0.040 : 0.0);
+                float routePanYA = routeModeA < 2.0 ? 0.0 : (routeModeA < 3.0 ? -0.040 : (routeModeA < 4.0 ? 0.040 : 0.0));
+                float routePanYB = routeModeB < 2.0 ? 0.0 : (routeModeB < 3.0 ? -0.040 : (routeModeB < 4.0 ? 0.040 : 0.0));
                 float routeZoomA = routeModeA >= 4.0 ? 0.92 : 1.10;
                 float routeZoomB = routeModeB >= 4.0 ? 0.92 : 1.10;
 
-                // Restrained organic curved drift layered into the route.
                 vec2 cameraDrift = vec2(
                     sin(lrPhaseLeg * 6.28318 + realmSeed * 6.0) * 0.065 +
                     sin(lrPhaseLeg * 3.1 + cameraFraming * 6.0) * 0.020,
-
-                    sin(lrPhaseLeg * 6.28318 *
-                        (1.0 + worldHash(float(cycle) * 9.7)) +
-                        realmSeed * 4.0) * 0.085 +
+                    sin(lrPhaseLeg * 6.28318 * (1.0 + worldHash(float(cycle) * 9.7)) + realmSeed * 4.0) * 0.085 +
                     cos(lrPhaseLeg * 3.7 + realmVariant * 6.0) * 0.030
                 ) * approach;
 
-                cameraDrift += vec2(uCamera.z, uCamera.w) * 0.035;
-
-                // Controlled approach ceiling — zoom never exceeds 1.22x calibrated base.
-                float closeZoom = atlasScene
-                    ? mix(0.355, 0.390, cameraFraming)
-                    : mix(0.260, 0.280, cameraFraming);
-
+                float closeZoom = atlasScene ? mix(0.355, 0.390, cameraFraming) : mix(0.260, 0.280, cameraFraming);
                 float zoom = mix(cameraBaseZoom, closeZoom, approach);
+                zoom += (sin(t * 0.075 + realmSeed * 6.28318) * 0.010 + sin(t * 0.031 + cameraFraming * 6.28318) * 0.006) * approach;
+                zoom = mix(zoom, cameraBaseZoom * 1.035, retreat);
+                zoom = clamp(zoom, cameraBaseZoom * 0.985, cameraBaseZoom * 1.22);
 
-                zoom += (
-                    sin(t * 0.075 + realmSeed * 6.28318) * 0.010 +
-                    sin(t * 0.031 + cameraFraming * 6.28318) * 0.006
-                ) * approach;
-
-                // Pull back before the next composition.
-                float retreatZoom = cameraBaseZoom * 1.035;
-
-                zoom = mix(zoom, retreatZoom, retreat);
-
-                zoom = clamp(
-                    zoom,
-                    cameraBaseZoom * 0.985,
-                    cameraBaseZoom * 1.22
-                );
-
-                // Restore expressive camera rotation — stronger than v3.
                 float yawAmplitude = atlasScene ? 0.42 : 0.72;
-                float cameraYaw =
-                    cameraRollDirection * yawAmplitude * turn +
-                    sin(t * 0.075 + realmSeed * 6.28318) * 0.040 * approach +
-                    uCamera.x * (atlasScene ? 0.050 : 0.14);
+                float cameraYaw = cameraRollDirection * yawAmplitude * turn + sin(t * 0.075 + realmSeed * 6.28318) * 0.040 * approach + uCamera.x * (atlasScene ? 0.050 : 0.14);
+                vec2 turnPan = mix(vec2(-0.065, 0.025), vec2(cameraRollDirection * (atlasScene ? 0.14 : 0.22), cameraVerticalDirection * (atlasScene ? 0.105 : 0.15)), turn) * approach;
 
-                // Sweeping turns with vertical and lateral variation.
-                vec2 turnPan = mix(
-                    vec2(-0.065, 0.025),
-                    vec2(
-                        cameraRollDirection * (atlasScene ? 0.14 : 0.22),
-                        cameraVerticalDirection * (atlasScene ? 0.105 : 0.15)
-                    ),
-                    turn
-                );
-                turnPan *= approach;
                 vec2 plane=rot2(warpedScreenUv, cameraYaw);
                 plane=(plane+cameraDrift+turnPan)/zoom;
                 plane.y += uCamera.y * 0.012;
