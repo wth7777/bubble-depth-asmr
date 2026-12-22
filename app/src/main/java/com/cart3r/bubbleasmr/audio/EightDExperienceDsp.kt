@@ -9,15 +9,9 @@ import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.exp
 import kotlin.math.max
+import kotlin.math.min
 import kotlin.math.sin
 
-/**
- * Perceptual distance envelope for the 68-second 8D journey.
- *
- * The orbit remains unchanged: 24 s close orbit, 8 s recession, 24 s distant
- * orbit, 8 s approach, and a 4 s front hold. The envelope drives independent
- * direct-level, air-absorption and room-field cues; it is not a volume fade.
- */
 internal object EightDDistanceModel {
     private const val ORBIT_SECONDS = 24.0
     private const val TRAVEL_SECONDS = 8.0
@@ -38,20 +32,16 @@ internal object EightDDistanceModel {
         }
     }
 
-    /** Near-field direct sound remains clear; the distant direct path is ~16% level. */
     fun directGain(distance: Double): Double = 1.04 - 0.88 * distance.coerceIn(0.0, 1.0)
 
-    /** The room field becomes dominant as the source recedes. */
     fun wetGain(distance: Double): Double = 0.16 + 0.84 * distance.coerceIn(0.0, 1.0)
 
-    /** Two cascaded low-pass stages model progressive high-frequency air absorption. */
     fun firstStageCutoffHz(distance: Double): Double =
         12_500.0 - 9_000.0 * distance.coerceIn(0.0, 1.0)
 
     fun secondStageCutoffHz(distance: Double): Double =
         10_500.0 - 5_300.0 * distance.coerceIn(0.0, 1.0)
 
-    /** Longer, darker late-field decay as the source moves farther away. */
     fun reverbFeedback(distance: Double, line: Int): Double {
         val index = line.coerceIn(0, 3)
         val near = when (index) { 0 -> 0.66; 1 -> 0.64; 2 -> 0.62; else -> 0.60 }
@@ -65,25 +55,15 @@ internal object EightDDistanceModel {
     }
 }
 
-/**
- * Luminous Seed Diversity audio renderer.
- *
- * Decodes the seeded OGG Vorbis loop and routes it through the same
- * distance/reverb/HRTF pipeline as the previous synthesizer. The music loop
- * repeats independently of the camera orbit; the orbit only drives spatial
- * positioning (azimuth, elevation, distance) and the distance-dependent
- * filtering/reverb.
- *
- * renderInto is allocation-free after construction and does not own an
- * AudioTrack.
- */
 class EightDExperienceDsp(
     private val sampleRate: Int = 44_100,
     hrtfDataset: MitKemarHrtfDataset,
     context: android.content.Context
 ) {
     private val hrtfRenderer = HrtfBinauralRenderer(hrtfDataset, sampleRate)
-    private data class Command(val enabled: Boolean, val volume: Double)
+    private val musicPcm = FloatArray(0)
+    private var musicReadIndex = 0L
+
     private val pending = AtomicReference<Command?>(Command(false, DEFAULT_VOLUME))
     private var active = false
     private var gain = 0.0
@@ -92,11 +72,6 @@ class EightDExperienceDsp(
     private var gainStep = 0.0
     private var orbitSample = 0L
 
-    // Decoded OGG loop (mono, 44.1 kHz) and read cursor.
-    private val musicPcm = FloatArray(0)
-    private var musicReadIndex = 0L
-
-    // Filter/reverb state (unchanged from previous implementation).
     private var filterStage1 = 0.0
     private var filterStage2 = 0.0
     private var reverbLow = 0.0
@@ -114,12 +89,11 @@ class EightDExperienceDsp(
         decodeOggLoop(context)
     }
 
-    /** Decode the bundled Ogg Vorbis loop into a mono FloatArray at 44.1 kHz. */
     private fun decodeOggLoop(context: android.content.Context) {
         val extractor = MediaExtractor()
-        extractor.setDataSource(context.resources.openRawResource(R.raw.seed_loop))
+        extractor.setDataSource(context.resources.openRawResource(com.cart3r.bubbleasmr.R.raw.seed_loop))
 
-        val trackIndex = extractor.trackCount.indices.firstOrNull { i ->
+        val trackIndex = extractor.trackCount.indices.first { i ->
             extractor.getTrackFormat(i).getString(MediaFormat.KEY_MIME) == "audio/vorbis"
         } ?: throw IllegalStateException("No Vorbis track found in seed_loop.ogg")
 
@@ -133,7 +107,6 @@ class EightDExperienceDsp(
         val inputBuffers = codec.getInputBuffers()
         val outputBuffers = codec.getOutputBuffers()
 
-        // 11 seconds @ 44.1 kHz mono = ~485,100 samples; allocate generously.
         val pcmBuffer = FloatArray(44100 * 12)
         var pcmIndex = 0
         var sawEos = false
@@ -153,23 +126,23 @@ class EightDExperienceDsp(
                 }
             }
 
-            val outputIndex = codec.dequeueOutputBuffer(10000)
+            val bufferInfo = android.media.MediaCodec.BufferInfo()
+            val outputIndex = codec.dequeueOutputBuffer(bufferInfo, 10000)
             if (outputIndex >= 0) {
                 val outputBuffer = outputBuffers[outputIndex]
-                val byteCount = outputBuffer.size()
+                val byteCount = bufferInfo.size
                 val byteArray = ByteArray(byteCount)
                 outputBuffer.get(byteArray)
 
-                // Convert 16-bit PCM to float.
                 for (i in 0 until byteCount / 2) {
-                    val sample = byteArray[i * 2].toInt() or (byteArray[i * 2 + 1] shl 8)
+                    val sample = byteArray[i * 2].toInt() or (byteArray[i * 2 + 1].toInt() shl 8)
                     val signed = if (sample > 32767) sample - 65536 else sample
                     pcmBuffer[pcmIndex] = signed / 32768.0f
                     pcmIndex++
                 }
 
                 codec.releaseOutputBuffer(outputIndex, false)
-                if ((outputBuffer.flags() and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) {
+                if ((bufferInfo.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) {
                     sawEos = true
                 }
             }
@@ -181,7 +154,6 @@ class EightDExperienceDsp(
         codec.release()
         extractor.release()
 
-        // Trim to actual decoded length.
         musicPcm = pcmBuffer.copyOf(pcmIndex)
     }
 
@@ -221,8 +193,6 @@ class EightDExperienceDsp(
         val earlyB = (sampleRate * 0.059).toInt()
         val earlyC = (sampleRate * 0.083).toInt()
 
-        // Select and smoothly morph measured KEMAR HRIRs once per PCM block.
-        // The trajectory is head-relative: front=0, right=+90°, rear=180°.
         val blockJourneyTime = (orbitSample.toDouble() / sampleRate) % JOURNEY_SECONDS
         val blockFarTravelEnd = ORBIT_SECONDS + DISTANCE_TRAVEL_SECONDS
         val blockFarOrbitEnd = blockFarTravelEnd + ORBIT_SECONDS
@@ -242,11 +212,17 @@ class EightDExperienceDsp(
                 if (gainRampRemaining == 0) gain = targetGain
             } else gain = targetGain
 
-            // Read PCM sample from the seeded OGG loop.
             val pcmSample = musicPcm[musicReadIndex.toInt()]
             musicReadIndex = (musicReadIndex + 1) % musicPcm.size
 
-            // Distance/reverb filter chain (unchanged from previous implementation).
+            val journeyTime = (orbitSample.toDouble() / sampleRate) % JOURNEY_SECONDS
+            val far = EightDDistanceModel.envelope(journeyTime)
+            val dryGain = EightDDistanceModel.directGain(far)
+            val wetGain = EightDDistanceModel.wetGain(far)
+            val cutoffAlpha = filterNearAlpha + (filterFarAlpha - filterNearAlpha) * far
+            val cutoffStage2Alpha = filterStage2NearAlpha + (filterStage2FarAlpha - filterStage2NearAlpha) * far
+            val reverbDampAlpha = reverbDampNearAlpha + (reverbDampFarAlpha - reverbDampNearAlpha) * far
+
             filterStage1 += cutoffAlpha * (pcmSample - filterStage1)
             filterStage2 += cutoffStage2Alpha * (filterStage1 - filterStage2)
             val distanceFiltered = filterStage2
@@ -274,8 +250,6 @@ class EightDExperienceDsp(
             val monoSpatial = distanceFiltered * dryGain + room * wetGain
             sourceWrite++; if (sourceWrite == sourceDelay.size) sourceWrite = 0
 
-            // Measured 128-tap KEMAR HRIR convolution supplies the actual
-            // direction-dependent ITD, ILD and pinna spectral cues.
             hrtfRenderer.processSample(monoSpatial)
             val outL = hrtfRenderer.leftOutput * gain
             val outR = hrtfRenderer.rightOutput * gain
@@ -293,7 +267,7 @@ class EightDExperienceDsp(
         const val ORBIT_SECONDS = 24.0
         const val DISTANCE_TRAVEL_SECONDS = 8.0
         const val FRONT_HOLD_SECONDS = 4.0
-        private const val ELEVATION_SWING_RADIANS = 0.13962634016 // ±8°
+        private const val ELEVATION_SWING_RADIANS = 0.13962634016
         const val JOURNEY_SECONDS = ORBIT_SECONDS * 2.0 + DISTANCE_TRAVEL_SECONDS * 2.0 + FRONT_HOLD_SECONDS
     }
 }
