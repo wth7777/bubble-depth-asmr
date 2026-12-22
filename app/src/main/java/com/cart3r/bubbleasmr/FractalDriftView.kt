@@ -131,16 +131,16 @@ private class LuminousSceneDirector(seed: Float) {
             66, 67, 68).map { LuminousDesignRef(3, it) },
         // Neon Dimensions remains a distinct, user-selectable experience
         (0 until 4).map { LuminousDesignRef(4, it) },
-        // Spectrum Worlds: eight distinct music-driven interpretations of the 24-band feed.
-        (98..105).map { LuminousDesignRef(3, it) }
+        // Spectrum Worlds: eleven distinct music-driven interpretations of the 24-band feed.
+        (98..108).map { LuminousDesignRef(3, it) }
     )
 
     init {
         val all = visualFamilies.flatten()
-        require(all.size == 199) { "Curated catalog must contain 199 designs; found ${all.size}" }
+        require(all.size == 202) { "Curated catalog must contain 202 designs; found ${all.size}" }
         require(all.toSet().size == all.size) { "A Luminous design was assigned to more than one visual family" }
         require((0..4).all { type -> all.count { it.type == type } == when (type) {
-            0 -> 75; 1, 2 -> 16; 3 -> 88; else -> 4
+            0 -> 75; 1, 2 -> 16; 3 -> 91; else -> 4
         } }) { "Curated catalog is missing an existing renderer design" }
     }
 
@@ -856,6 +856,9 @@ private class FractalRenderer(
                 103 -> "HARMONIC_CRYSTALS"
                 104 -> "LIQUID_FREQUENCIES"
                 105 -> "SPECTRUM_MANDALA"
+                106 -> "TRIAD_BLOOM"
+                107 -> "SPECTRAL_TOPOGRAPHY"
+                108 -> "RESONANCE_CELLS"
                 else -> "ATLAS_${sceneFrame.familyId}"
             } else "${sceneName}_${sceneFrame.familyId}"
             val cameraProfile = when {
@@ -1589,7 +1592,8 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
                 if(uPalette<3.5) return hsv2rgb(vec3(0.118+0.012*sin(x*3.0),0.82,v)); // Emerald Gold: gold is dominant
                 if(uPalette<4.5) return hsv2rgb(vec3(0.775+0.025*sin(x*3.2),0.82,v)); // Violet Nebula
                 if(uPalette<5.5) return hsv2rgb(vec3(fract(x*0.31+0.07),0.86,v));       // Prismatic Infinity
-                // Tropical Flava: bright cyan, turquoise, coral, mango, lime and hot pink.
+                // Tropical Flava is the final selectable palette; the red/green/yellow triad
+                // is used only as an occasional artwork treatment in selected designs.
                 return hsv2rgb(vec3(tropicalHue(x*0.37+0.13*sin(x*2.0)),0.99,1.0));
             }
 
@@ -1612,8 +1616,8 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
                 vec3 mainColor=moodPrimary(x+species*0.07+family*0.03);
                 vec3 accentColor=moodAccent(x+family*0.11);
                 float accentMask=smoothstep(0.82,0.985,detail)*(uPalette>4.5?0.42:0.22);
-                // Tropical Flava stays vivid: both color families are high-saturation,
-                // high-value tropical hues, never muted or earthy tones.
+                // Each named palette retains its own identity; selected artwork can
+                // introduce a restrained complementary triad independently of the UI palette.
                 return mix(mainColor,accentColor,accentMask);
             }
 
@@ -1651,12 +1655,12 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
                     else if(variant==1) q=exp(-abs(sin(p.x*4.2+sin(p.y*3.1+time*0.06))*sin(p.y*4.7-p.x*2.2))*27.0)*exp(-r*0.10);
                     else if(variant==2) q=exp(-abs(sin(a*5.0+log(r+0.18)*7.0+time*0.05))*24.0)*exp(-r*0.16);
                     else q=exp(-abs(sin(r*9.0+sin(a*7.0+time*0.06)*1.3))*23.0)*exp(-r*0.15);
-                } else { // Tropical Flava: sunburst petals, wave lattice, hibiscus-like geometry
+                } else if(mood==6) { // Tropical Flava: sunburst petals and hibiscus forms.
                     if(variant==0) q=exp(-abs(sin(a*7.0+sin(a*3.0+time*0.10)*1.4+r*2.2))*25.0)*exp(-r*0.14);
                     else if(variant==1) q=exp(-abs(sin(p.x*4.8+sin(p.y*2.6+time*0.09)*1.8)*sin(p.y*4.2-p.x*1.7))*28.0)*exp(-r*0.11);
                     else if(variant==2) q=exp(-abs(sin(a*10.0+sin(r*5.0-time*0.08)*1.2))*25.0)*exp(-abs(r-(0.18+0.07*sin(a*5.0)))*1.8);
                     else q=exp(-abs(sin(r*8.0+sin(a*6.0+time*0.09)*1.6+a*2.0))*24.0)*exp(-r*0.13);
-                }
+                } else { q=0.0; }
                 return clamp(q,0.0,1.0);
             }
 
@@ -1671,7 +1675,7 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
                 else if(mood==3){float branch=abs(sin(a*5.0+sin(a*2.0)*1.2+phase));motif=exp(-abs(branch-r*2.1)*18.0)*exp(-abs(r-(0.09+age*0.075))*3.5);}
                 else if(mood==4){float petals=abs(sin(a*8.0+sin(r*5.0+phase)*1.3+age*0.7));motif=exp(-abs(petals-r*2.3)*18.0)*exp(-abs(r-(0.08+age*0.09))*3.7);}
                 else if(mood==5){float prism=abs(sin(a*11.0+sin(a*3.0+phase)*1.1+r*2.8-age*0.5));motif=exp(-abs(prism-r*2.0)*18.0)*exp(-abs(r-(0.10+age*0.08))*3.4);}
-                else {float hibiscus=abs(sin(a*6.0+sin(a*2.0+phase)*1.5+age*0.8));motif=exp(-abs(hibiscus-r*2.15)*20.0)*exp(-abs(r-(0.09+age*0.09))*4.0);}
+                else if(mood==6){float hibiscus=abs(sin(a*6.0+sin(a*2.0+phase)*1.5+age*0.8));motif=exp(-abs(hibiscus-r*2.15)*20.0)*exp(-abs(r-(0.09+age*0.09))*4.0);}
                 return motif*growth*fade;
             }
 
@@ -3283,6 +3287,15 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
                 float v=pow(clamp(spectrumValue(index),0.0,1.0),0.72);
                 return (1.0-smoothstep(width,width+0.012,d))*v;
             }
+            vec3 triadArtworkColor(float x){
+                // Deliberate green/red/yellow color blocking for a few Prismatic and
+                // Neon compositions; never changes the user's selected palette.
+                float band=fract(x*0.73+0.09*sin(x*2.3));
+                if(band<0.52) return vec3(0.035,0.72,0.34);
+                if(band<0.79) return vec3(0.88,0.055,0.13);
+                return vec3(1.0,0.76,0.055);
+            }
+
             vec3 spectrumWorld(vec2 p,float t,float seed,int mode,float variant){
                 float bass=(spectrumValue(0)+spectrumValue(1)+spectrumValue(2)+spectrumValue(3))*0.25;
                 float mid=(spectrumValue(8)+spectrumValue(9)+spectrumValue(10)+spectrumValue(11))*0.25;
@@ -3347,15 +3360,54 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
                         detail+=exp(-abs(d-radius)*24.0)*v*0.18;
                     }
                     field=smoothstep(0.22,0.78,field);
-                }else{ // Spectrum Mandala: 12-fold mirrored petals driven by all 24 bins.
+                }else if(mode==105){ // Spectrum Mandala: 12-fold mirrored petals driven by all 24 bins.
                     float folded=abs(mod(a+PI/12.0,PI/6.0)-PI/12.0);
                     float idx=clamp(floor(folded/(PI/6.0)*24.0),0.0,23.0),v=spectrumValue(int(idx));
                     float petalR=0.34+v*0.34+0.055*cos(folded*24.0+phase);
                     field=exp(-abs(r-petalR)*34.0)*(0.32+0.68*v);
                     detail=exp(-abs(r-(0.17+mid*0.12))*48.0)*0.28+exp(-folded*75.0)*smoothstep(0.12,0.24,r)*0.16;
+                }else if(mode==106){ // Triad Bloom: three broad filled petals, each grouped from eight bands.
+                    float sector=6.2831853/3.0,folded=abs(mod(a+sector*0.5,sector)-sector*0.5);
+                    int group=clamp(int(floor((a+PI)/sector)),0,2);
+                    float v=(spectrumValue(group*8)+spectrumValue(group*8+1)+spectrumValue(group*8+2)+spectrumValue(group*8+3)+
+                        spectrumValue(group*8+4)+spectrumValue(group*8+5)+spectrumValue(group*8+6)+spectrumValue(group*8+7))*0.125;
+                    float petalRadius=0.24+pow(v,0.72)*0.55;
+                    float petalWidth=0.18+v*0.10;
+                    float petalShape=exp(-pow(folded/(petalWidth+0.0001),2.0)*2.0);
+                    field=petalShape*(1.0-smoothstep(petalRadius-0.04,petalRadius+0.04,r))*smoothstep(0.06,0.20,r);
+                    detail=exp(-abs(r-petalRadius)*20.0)*v*0.24+exp(-r*r*9.0)*(0.18+bass*0.28);
+                }else if(mode==107){ // Spectral Topography: layered filled hills shaped by all 24 bins.
+                    float x=clamp((p.x+1.0)*0.5,0.0,0.999),f=x*23.0;
+                    int i=int(floor(f));float v=mix(spectrumValue(i),spectrumValue(min(i+1,23)),smoothstep(0.0,1.0,fract(f)));
+                    float ridge=-0.72+pow(v,0.72)*1.10+0.045*sin(x*8.0+phase*0.32);
+                    float terrace=0.0;
+                    for(int layer=0;layer<4;layer++){
+                        float offset=float(layer)*0.19;
+                        float level=ridge-offset;
+                        terrace+=smoothstep(level-0.035,level+0.035,p.y)*(0.30-float(layer)*0.045);
+                    }
+                    field=clamp(terrace,0.0,0.92);
+                    detail=exp(-abs(p.y-ridge)*18.0)*(0.16+upper*0.24);
+                }else if(mode==108){ // Resonance Cells: twelve rounded, softly fused audio-responsive cells.
+                    float cellField=0.0,cellEdge=0.0;
+                    for(int i=0;i<12;i++){
+                        float fi=float(i),v=(spectrumValue(i*2)+spectrumValue(i*2+1))*0.5;
+                        float ang=fi*0.523599+phase*0.055;
+                        vec2 center=vec2(cos(ang),sin(ang))*(0.22+v*0.24);
+                        float radius=0.105+v*0.105;
+                        float d=length(p-center);
+                        cellField+=exp(-pow(d/(radius+0.0001),2.0)*2.0);
+                        cellEdge+=exp(-abs(d-radius)*24.0)*v;
+                    }
+                    field=smoothstep(0.34,0.86,cellField);
+                    detail=cellEdge*0.035+exp(-r*4.0)*(0.08+bass*0.18);
                 }
                 vec3 color=mix(c1,c2,clamp(0.25+0.55*field+0.12*treble,0.0,1.0));
                 color=mix(color,c3,clamp(0.16+0.28*air+0.10*sin(phase+field*6.0),0.0,0.48));
+                if(uPalette>4.5 && uPalette<5.5 && (mode==106 || mode==108)){
+                    float triadMask=clamp(0.24+0.22*field+0.10*detail,0.0,0.48);
+                    color=mix(color,triadArtworkColor(phase+float(mode)*0.13+a*0.11),triadMask);
+                }
                 float glow=clamp(field*(0.58+0.24*total)+detail*(0.42+0.20*upper),0.0,1.35);
                 return color*glow+vec3(0.003,0.005,0.016)+color*(0.008+0.012*exp(-r*2.0)+0.012*total);
             }
@@ -3369,7 +3421,7 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
                 float seedB=fract(seed*7.13+float(mode)*0.317+seedSlot*0.113);
                 float seedC=fract(seed*19.70+float(mode)*0.217+seedSlot*0.173);
                 float seededVariant=fract(seedA*0.47+seedB*0.32+seedC*0.21);
-                if(mode>=98 && mode<=105) return spectrumWorld(p,t+seedA*9.0,seed,mode,variant);
+                if(mode>=98 && mode<=108) return spectrumWorld(p,t+seedA*9.0,seed,mode,variant);
                 if(mode>=60 && mode<=86) return expandedAtlas27(p,t+seedA*23.0,seed,bass,mids,highs,mode,seededVariant);
                 float phase=t+seed*97.0+seedA*31.0+seedB*17.0+seededVariant*13.7;
                 // Music reshapes the mathematical coordinates, not just their brightness.
@@ -3519,6 +3571,10 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
                 color+=violet*(facet*0.22+core*0.16);
                 color+=mint*(fine*(0.035+air*0.08));
                 color+=mix(cyan,magenta,0.5)*(pow(clamp(energy,0.0,1.0),2.0)*0.20);
+                if(family==3){
+                    float triadCellMask=clamp(primary*0.18+cellEdge*0.10,0.0,0.24);
+                    color=mix(color,triadArtworkColor(a*0.21+q.x*0.17+flow),triadCellMask);
+                }
                 color*=pulse;
                 color+=vec3(0.18,0.58,0.95)*spark*(0.025+fine*0.08);
                 float vignette=1.0-smoothstep(0.78,1.62,r);
@@ -3691,7 +3747,8 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
                     plane+=vec2(sin(plane.y*39.0+phase+t*0.22),cos(plane.x*41.0-phase-t*0.20))*
                         (edgeShimmer*0.34+sparkDetail*0.08);
 
-                    // Realm-specific framing and organic camera drift; no unbounded zoom.
+"""
+        private const val FRAGMENT_PART_B1B = """                    // Realm-specific framing and organic camera drift; no unbounded zoom.
                     plane=rot2(plane,(realmVariant-0.5)*0.30);
                     plane += vec2((realmSeed-0.5)*0.21, (worldHash(float(cycle)+8.2)-0.5)*0.17);
                     // Stable seeded coordinate warp changes the actual iteration paths
@@ -4059,10 +4116,9 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
                 }
                 // Do not add a generic filigree/etched overlay to authored scenes.
                 // Each design must retain only the geometry it explicitly draws.
-                float trebleEnergy=clamp(band17*0.16+band18*0.20+band19*0.25+band20*0.29,0.0,0.20);
-                float fineGlint=pow(max(0.0,sin(plane.x*37.0+sin(plane.y*13.0+phase)*1.7+t*0.16)),18.0);
-                vec3 glintTint=moodAccent(phase*0.07+length(plane)*0.31+uWorldSeed);
-                if (!atlasIllusion) selectedSceneColor+=glintTint*fineGlint*trebleEnergy*0.62;
+                // Removed the former full-frame fineGlint coordinate overlay. It created
+                // repeated top-to-bottom wavy stripes across otherwise unrelated scenes.
+                // Musical detail now comes from each authored design and localized sparks.
                 // Highest bands trigger a short, smoothed sparkle envelope in Kotlin.
                 // Fixed four-point placement keeps the effect deterministic and cheap.
                 if(uSparkPulse>0.001 && !atlasIllusion){
@@ -4596,11 +4652,12 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
             }"""
         // Assemble at runtime: never let Kotlin constant-fold the complete GLSL source
         // into one JVM CONSTANT_Utf8 entry (the class-file limit is 65,535 bytes).
-        private val FRAGMENT: String = buildString(FRAGMENT_PART_A.length + FRAGMENT_PART_B0.length + FRAGMENT_PART_B1.length + FRAGMENT_PART_B1A.length + FRAGMENT_PART_B2.length) {
+        private val FRAGMENT: String = buildString(FRAGMENT_PART_A.length + FRAGMENT_PART_B0.length + FRAGMENT_PART_B1.length + FRAGMENT_PART_B1A.length + FRAGMENT_PART_B1B.length + FRAGMENT_PART_B2.length) {
             append(FRAGMENT_PART_A)
             append(FRAGMENT_PART_B0)
             append(FRAGMENT_PART_B1)
             append(FRAGMENT_PART_B1A)
+            append(FRAGMENT_PART_B1B)
             append(FRAGMENT_PART_B2)
         }
     }
