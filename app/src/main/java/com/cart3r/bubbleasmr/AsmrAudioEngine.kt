@@ -381,7 +381,7 @@ class AsmrAudioEngine(context: Context) : SleepAudioParticipant {
     private val eightDHrtfDataset = MitKemarHrtfDataset.fromBytes(
         appContext.assets.open("mit-kemar-hrtf.bin").use { it.readBytes() }
     )
-    private val eightDExperience = EightDExperienceDsp(sampleRate, eightDHrtfDataset)
+    private val eightDExperience = EightDExperienceDsp(sampleRate, eightDHrtfDataset, appContext)
     private val eightDBuffer = FloatArray(512 * 2)
     /** User-controlled binaural amplitude (0.0-0.15), independent of Sleep Timer group gain. */
     @Volatile private var binauralAmplitude = 0.06f
