@@ -145,7 +145,12 @@ private class LuminousSceneDirector(seed: Float) {
     }
 
     private fun refillFamilyDeck() {
-        val next = (0 until visualFamilies.size).shuffled(random).toMutableList()
+        // Neon Dimensions is a separately selected experience, never a
+        // random background family under Solar Ember or another standard palette.
+        val next = (0 until visualFamilies.size)
+            .filter { it != 5 }
+            .shuffled(random)
+            .toMutableList()
         if (next.firstOrNull() == previousFamily && next.size > 1) {
             val swap = next.indexOfFirst { it != previousFamily }
             if (swap > 0) { val first = next[0]; next[0] = next[swap]; next[swap] = first }
@@ -3565,22 +3570,37 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
                     sin(p.y*21.0-p.x*1.6-flow*0.7))*25.0);
                 float pulse=0.86+0.14*sin(t*0.31+variant*6.28318+r*1.4)+bass*0.10;
                 float energy=clamp(primary*0.72+secondary*0.34+facet*0.22+cellEdge*0.52,0.0,1.7);
-                vec3 cyan=hsv2rgb(vec3(0.515+0.018*sin(r*2.0+flow),0.96,1.0));
-                vec3 magenta=hsv2rgb(vec3(0.865+0.025*sin(a*2.0-flow),0.94,1.0));
-                vec3 violet=hsv2rgb(vec3(0.735+0.018*cos(r*3.0+flow),0.88,0.98));
-                vec3 mint=hsv2rgb(vec3(0.455+0.012*sin(a*4.0),0.82,0.92));
-                vec3 color=vec3(0.0015,0.0025,0.012);
-                color+=cyan*(primary*(0.42+highs*0.22)+cellEdge*0.30);
-                color+=magenta*(secondary*(0.34+mids*0.16)+facet*0.18);
-                color+=violet*(facet*0.22+core*0.16);
-                color+=mint*(fine*(0.035+air*0.08));
-                color+=mix(cyan,magenta,0.5)*(pow(clamp(energy,0.0,1.0),2.0)*0.20);
-                if(family==3){
-                    float triadCellMask=clamp(primary*0.18+cellEdge*0.10,0.0,0.24);
-                    color=mix(color,triadArtworkColor(a*0.21+q.x*0.17+flow),triadCellMask);
+                float hueBase = fract(
+                    0.03 + r * 0.12 + a * 0.045 + flow * 0.025 + variant * 0.31
+                );
+
+                vec3 neonPrimary = hsv2rgb(vec3(hueBase, 0.99, 1.0));
+                vec3 neonSecondary = hsv2rgb(vec3(fract(hueBase + 0.22), 0.98, 1.0));
+                vec3 neonFacet = hsv2rgb(vec3(fract(hueBase + 0.46), 0.96, 1.0));
+                vec3 neonFine = hsv2rgb(vec3(fract(hueBase + 0.70), 0.96, 1.0));
+
+                vec3 color = vec3(0.0015, 0.0025, 0.012);
+                color += neonPrimary * (primary * (0.42 + highs * 0.22) + cellEdge * 0.30);
+                color += neonSecondary * (secondary * (0.34 + mids * 0.16) + facet * 0.18);
+                color += neonFacet * (facet * 0.22 + core * 0.16);
+                color += neonFine * (fine * (0.035 + air * 0.08));
+                color += mix(neonPrimary, neonSecondary, 0.5)
+                    * (pow(clamp(energy, 0.0, 1.0), 2.0) * 0.20);
+
+                if (family == 3) {
+                    float spectrumCellMask = clamp(primary * 0.18 + cellEdge * 0.10, 0.0, 0.24);
+                    vec3 spectrumCellColor = hsv2rgb(vec3(
+                        fract(hueBase + 0.52 + a * 0.025),
+                        0.99,
+                        1.0
+                    ));
+                    color = mix(color, spectrumCellColor, spectrumCellMask);
                 }
-                color*=pulse;
-                color+=vec3(0.18,0.58,0.95)*spark*(0.025+fine*0.08);
+
+                color *= pulse;
+
+                vec3 neonSparkColor = hsv2rgb(vec3(fract(hueBase + 0.88), 0.96, 1.0));
+                color += neonSparkColor * spark * (0.025 + fine * 0.08);
                 float vignette=1.0-smoothstep(0.78,1.62,r);
                 return color*(0.72+0.28*vignette);
             }
