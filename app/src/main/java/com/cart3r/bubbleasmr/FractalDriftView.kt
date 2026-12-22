@@ -57,7 +57,7 @@ private fun nextLuminousSessionSeed(context: Context): LuminousSessionSeed {
 }
 
 /**
- * Six balanced visual families. The five renderer types are implementation
+ * Seven balanced visual families. The five renderer types are implementation
  * backends, not probability buckets. Every family gets one place in each
  * shuffled six-entry family deck; each design gets one ticket in its own
  * family's shuffled design bag.
@@ -88,8 +88,8 @@ private class LuminousSceneDirector(seed: Float) {
 
     private val random = Random((seed * 2_147_483_647f).toInt() xor 0x6D31A27)
     private val familyDeck = mutableListOf<Int>()
-    private val designBags = Array(6) { mutableListOf<LuminousDesignRef>() }
-    private val previousDesignByFamily = arrayOfNulls<LuminousDesignRef>(6)
+    private val designBags = Array(7) { mutableListOf<LuminousDesignRef>() }
+    private val previousDesignByFamily = arrayOfNulls<LuminousDesignRef>(7)
     private val previousSeedByDesign = mutableMapOf<LuminousDesignRef, Int>()
     private var previousFamily = -1
     private val neonDesignBag = mutableListOf<Int>()
@@ -101,7 +101,7 @@ private class LuminousSceneDirector(seed: Float) {
     private var currentVisualFamily = 0
     private var currentVariant = 0f
 
-    // Each (type,id) is assigned exactly once. Six visual families are
+    // Each (type,id) is assigned exactly once. Seven visual families are
     // intentionally distinct from the five renderer backends. Journey and
     // optical-illusion content is excluded from the active catalog.
     private val visualFamilies: List<List<LuminousDesignRef>> = listOf(
@@ -130,15 +130,17 @@ private class LuminousSceneDirector(seed: Float) {
         listOf(3, 10, 12, 25, 26, 28, 29, 33, 35, 36, 45, 47, 50, 53,
             66, 67, 68).map { LuminousDesignRef(3, it) },
         // Neon Dimensions remains a distinct, user-selectable experience
-        (0 until 4).map { LuminousDesignRef(4, it) }
+        (0 until 4).map { LuminousDesignRef(4, it) },
+        // Spectrum Worlds: eight distinct music-driven interpretations of the 24-band feed.
+        (98..105).map { LuminousDesignRef(3, it) }
     )
 
     init {
         val all = visualFamilies.flatten()
-        require(all.size == 191) { "Curated catalog must contain 191 designs; found ${all.size}" }
+        require(all.size == 199) { "Curated catalog must contain 199 designs; found ${all.size}" }
         require(all.toSet().size == all.size) { "A Luminous design was assigned to more than one visual family" }
         require((0..4).all { type -> all.count { it.type == type } == when (type) {
-            0 -> 75; 1, 2 -> 16; 3 -> 80; else -> 4
+            0 -> 75; 1, 2 -> 16; 3 -> 88; else -> 4
         } }) { "Curated catalog is missing an existing renderer design" }
     }
 
@@ -846,6 +848,14 @@ private class FractalRenderer(
                 22 -> "COSMIC_CURRENTS"
                 23 -> "CHAOTIC_SILK"
                 24 -> "NEURAL_GARDEN"
+                98 -> "SPECTRUM_PRISM"
+                99 -> "HARMONIC_BLOOM"
+                100 -> "LIVING_SPECTROGRAM"
+                101 -> "FREQUENCY_MOUNTAINS"
+                102 -> "RESONANCE_RINGS"
+                103 -> "HARMONIC_CRYSTALS"
+                104 -> "LIQUID_FREQUENCIES"
+                105 -> "SPECTRUM_MANDALA"
                 else -> "ATLAS_${sceneFrame.familyId}"
             } else "${sceneName}_${sceneFrame.familyId}"
             val cameraProfile = when {
@@ -853,7 +863,7 @@ private class FractalRenderer(
                 sceneFrame.sceneType == 4 -> "NEON"
                 else -> "EXPLORATORY"
             }
-            Log.i("FractalDrift", "SCENE_DIRECTOR cycle=${sceneFrame.cycle} type=$sceneName family=$familyName id=${sceneFrame.familyId} profile=$cameraProfile variant=${sceneFrame.structuralVariant} selection=EQUAL_SIX_FAMILY_DECK")
+            Log.i("FractalDrift", "SCENE_DIRECTOR cycle=${sceneFrame.cycle} type=$sceneName family=$familyName id=${sceneFrame.familyId} profile=$cameraProfile variant=${sceneFrame.structuralVariant} selection=EQUAL_SEVEN_FAMILY_DECK")
             lastSceneDirectorCycle = sceneFrame.cycle
         }
         val audio = if (audioReactive) FractalAudioBus.snapshot()
@@ -3258,6 +3268,98 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
                 return max(col,vec3(0.0));
             }
 
+            float spectrumValue(int index){
+                int safeIndex=clamp(index,0,23);
+                vec4 packed=uSpectrum[safeIndex/4];
+                int lane=safeIndex-(safeIndex/4)*4;
+                if(lane==0)return packed.x;
+                if(lane==1)return packed.y;
+                if(lane==2)return packed.z;
+                return packed.w;
+            }
+            float spectrumBar(int index,float x,float width){
+                float center=(float(index)+0.5)/24.0;
+                float d=abs(x-center);
+                float v=pow(clamp(spectrumValue(index),0.0,1.0),0.72);
+                return (1.0-smoothstep(width,width+0.012,d))*v;
+            }
+            vec3 spectrumWorld(vec2 p,float t,float seed,int mode,float variant){
+                float bass=(spectrumValue(0)+spectrumValue(1)+spectrumValue(2)+spectrumValue(3))*0.25;
+                float mid=(spectrumValue(8)+spectrumValue(9)+spectrumValue(10)+spectrumValue(11))*0.25;
+                float upper=(spectrumValue(12)+spectrumValue(13)+spectrumValue(14)+spectrumValue(15))*0.25;
+                float treble=(spectrumValue(16)+spectrumValue(17)+spectrumValue(18)+spectrumValue(19))*0.25;
+                float air=(spectrumValue(20)+spectrumValue(21)+spectrumValue(22)+spectrumValue(23))*0.25;
+                float total=(bass+mid+upper+treble+air)*0.2;
+                float phase=t*0.22+seed*31.0+variant*6.28318;
+                float a=atan(p.y,p.x),r=length(p),field=0.0,detail=0.0;
+                vec3 c1=palette(phase*0.035+float(mode)*0.17,float(mode)+1.0,seed*7.0);
+                vec3 c2=moodAccent(phase*0.07+float(mode)*0.31);
+                vec3 c3=palette(phase*0.025+0.61,float(mode)+3.0,seed*11.0+1.7);
+                if(mode==98){ // Prism Spectrum: 24 vertical bars with smooth peak caps.
+                    float x=clamp((p.x+1.0)*0.5,0.0,0.999), y=p.y+0.83;
+                    for(int i=0;i<24;i++){
+                        float v=pow(spectrumValue(i),0.72),bar=spectrumBar(i,x,0.0105+variant*0.002);
+                        field+=bar*(1.0-smoothstep(v*1.00,v*1.00+0.025,y))*0.78;
+                        detail+=bar*exp(-abs(y-v)*95.0)*0.38;
+                    }
+                }else if(mode==99){ // Harmonic Bloom: 24 radial petals grow with their own bins.
+                    float idx=clamp(floor((a+PI)/(2.0*PI)*24.0),0.0,23.0);
+                    float v=pow(spectrumValue(int(idx)),0.72);
+                    float petal=exp(-abs(r-(0.20+v*0.58+0.022*sin(a*24.0+phase)))*40.0);
+                    float spoke=exp(-abs(mod(a+PI/24.0,PI/12.0)-PI/24.0)*105.0);
+                    field=petal*(0.35+0.65*v)+spoke*v*0.20;
+                    detail=exp(-r*8.0)*(0.10+bass*0.45);
+                }else if(mode==100){ // Living Spectrogram: flowing frequency ribbons, not a static graph.
+                    float x=clamp((p.x+1.0)*0.5,0.0,0.999);
+                    for(int i=0;i<24;i++){
+                        float v=spectrumValue(i);
+                        float ridge=-0.72+v*1.20+0.035*sin(x*9.0+phase+float(i)*0.19);
+                        float band=exp(-abs(p.y-ridge)*32.0);
+                        field+=spectrumBar(i,x,0.018)*(band+exp(-abs(p.y-ridge+0.075)*18.0)*0.28);
+                    }
+                }else if(mode==101){ // Frequency Mountains: broad filled ridges rise with the spectrum.
+                    float x=clamp((p.x+1.0)*0.5,0.0,0.999), f=x*23.0;
+                    int i=int(floor(f)); float v=mix(spectrumValue(i),spectrumValue(min(i+1,23)),smoothstep(0.0,1.0,fract(f)));
+                    float ridge=-0.68+pow(v,0.78)*1.05+0.035*sin(x*17.0+phase);
+                    field=smoothstep(ridge-0.018,ridge+0.018,p.y)*0.90;
+                    detail=exp(-abs(p.y-ridge)*28.0)*0.12;
+                }else if(mode==102){ // Resonance Rings: six independent frequency-group rings.
+                    for(int i=0;i<6;i++){
+                        float v=(spectrumValue(i*4)+spectrumValue(i*4+1)+spectrumValue(i*4+2)+spectrumValue(i*4+3))*0.25;
+                        float rr=0.16+float(i)*0.125+v*0.11;
+                        field+=exp(-abs(r-rr)*42.0)*(0.35+0.65*v)*(0.68+0.32*cos(a*(4.0+float(i)*2.0)+phase));
+                    }
+                    detail=exp(-r*7.0)*(0.10+bass*0.45);
+                }else if(mode==103){ // Harmonic Crystals: filled facets with audio-grown crystal petals.
+                    float folded=abs(mod(a+PI/12.0,PI/6.0)-PI/12.0);
+                    float idx=clamp(floor((a+PI)/(2.0*PI)*24.0),0.0,23.0),v=pow(spectrumValue(int(idx)),0.78);
+                    float outer=0.24+v*0.58;
+                    field=smoothstep(outer+0.025,outer-0.025,r)*0.30;
+                    field+=exp(-folded*(18.0+v*35.0))*smoothstep(0.12,0.28,r)*(1.0-smoothstep(outer-0.02,outer+0.02,r))*0.55;
+                    detail=exp(-abs(r-outer)*48.0)*0.35;
+                }else if(mode==104){ // Liquid Frequencies: eight merging, smooth audio-driven cells.
+                    for(int i=0;i<8;i++){
+                        float fi=float(i),v=(spectrumValue(i*3)+spectrumValue(i*3+1)+spectrumValue(i*3+2))*0.3333;
+                        float ang=fi*0.785398+phase*0.12;
+                        vec2 center=vec2(cos(ang),sin(ang))*(0.27+v*0.18)+0.045*vec2(sin(phase+fi),cos(phase*0.83+fi*1.7));
+                        float radius=0.12+v*0.12,d=length(p-center);
+                        field=max(field,1.0-smoothstep(radius-0.035,radius+0.035,d));
+                        detail+=exp(-abs(d-radius)*24.0)*v*0.18;
+                    }
+                    field=smoothstep(0.22,0.78,field);
+                }else{ // Spectrum Mandala: 12-fold mirrored petals driven by all 24 bins.
+                    float folded=abs(mod(a+PI/12.0,PI/6.0)-PI/12.0);
+                    float idx=clamp(floor(folded/(PI/6.0)*24.0),0.0,23.0),v=spectrumValue(int(idx));
+                    float petalR=0.34+v*0.34+0.055*cos(folded*24.0+phase);
+                    field=exp(-abs(r-petalR)*34.0)*(0.32+0.68*v);
+                    detail=exp(-abs(r-(0.17+mid*0.12))*48.0)*0.28+exp(-folded*75.0)*smoothstep(0.12,0.24,r)*0.16;
+                }
+                vec3 color=mix(c1,c2,clamp(0.25+0.55*field+0.12*treble,0.0,1.0));
+                color=mix(color,c3,clamp(0.16+0.28*air+0.10*sin(phase+field*6.0),0.0,0.48));
+                float glow=clamp(field*(0.58+0.24*total)+detail*(0.42+0.20*upper),0.0,1.35);
+                return color*glow+vec3(0.003,0.005,0.016)+color*(0.008+0.012*exp(-r*2.0)+0.012*total);
+            }
+
             vec3 mathematicalAtlas(vec2 p,float t,float seed,float bass,float mids,float highs,int mode,float variant){
                 // A 12-slot seed library gives every design a stable structural preset
                 // for the whole visit. Session seed + design ID generate independent
@@ -3267,6 +3369,7 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
                 float seedB=fract(seed*7.13+float(mode)*0.317+seedSlot*0.113);
                 float seedC=fract(seed*19.70+float(mode)*0.217+seedSlot*0.173);
                 float seededVariant=fract(seedA*0.47+seedB*0.32+seedC*0.21);
+                if(mode>=98 && mode<=105) return spectrumWorld(p,t+seedA*9.0,seed,mode,variant);
                 if(mode>=60 && mode<=86) return expandedAtlas27(p,t+seedA*23.0,seed,bass,mids,highs,mode,seededVariant);
                 float phase=t+seed*97.0+seedA*31.0+seedB*17.0+seededVariant*13.7;
                 // Music reshapes the mathematical coordinates, not just their brightness.
