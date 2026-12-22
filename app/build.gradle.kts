@@ -12,7 +12,7 @@ android {
         applicationId = "com.cart3r.bubbleasmr"
         minSdk = 26
         targetSdk = 35
-        versionCode = 132
+        versionCode = 133
         versionName = "1.24.99"
     }
 
