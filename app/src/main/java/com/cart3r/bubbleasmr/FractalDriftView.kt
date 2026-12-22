@@ -92,9 +92,6 @@ private class LuminousSceneDirector(seed: Float) {
     private val previousDesignByFamily = arrayOfNulls<LuminousDesignRef>(7)
     private val previousSeedByDesign = mutableMapOf<LuminousDesignRef, Int>()
     private var previousFamily = -1
-    private val neonDesignBag = mutableListOf<Int>()
-    private var previousNeonDesign = -1
-    private var lastForcedType: Int? = null
     private var cycle = -1
     private var currentType = 0
     private var currentFamily = 0
@@ -145,10 +142,7 @@ private class LuminousSceneDirector(seed: Float) {
     }
 
     private fun refillFamilyDeck() {
-        // Neon Dimensions is a separately selected experience, never a
-        // random background family under Solar Ember or another standard palette.
         val next = (0 until visualFamilies.size)
-            .filter { it != 5 }
             .shuffled(random)
             .toMutableList()
         if (next.firstOrNull() == previousFamily && next.size > 1) {
@@ -176,21 +170,9 @@ private class LuminousSceneDirector(seed: Float) {
         return bag.removeAt(0).also { previousDesignByFamily[family] = it }
     }
 
-    private fun chooseNeonDesign(): LuminousDesignRef {
-        if (neonDesignBag.isEmpty()) {
-            val next = (0 until 4).shuffled(random).toMutableList()
-            if (next.firstOrNull() == previousNeonDesign && next.size > 1) {
-                val swap = next.indexOfFirst { it != previousNeonDesign }
-                if (swap > 0) { val first = next[0]; next[0] = next[swap]; next[swap] = first }
-            }
-            neonDesignBag.addAll(next)
-        }
-        return LuminousDesignRef(4, neonDesignBag.removeAt(0).also { previousNeonDesign = it })
-    }
 
-    private fun advance(forcedType: Int?) {
-        val selected = if (forcedType == 4) chooseNeonDesign().also { currentVisualFamily = 5 }
-            else chooseBalancedDesign()
+    private fun advance() {
+        val selected = chooseBalancedDesign()
         currentType = selected.type
         currentFamily = selected.id
         // Each design has twelve structural seed profiles. Avoid repeating the
@@ -208,18 +190,14 @@ private class LuminousSceneDirector(seed: Float) {
         return x * x * (3f - 2f * x)
     }
 
-    fun sample(timeSeconds: Float, forcedType: Int? = null): LuminousSceneFrame {
+    fun sample(timeSeconds: Float): LuminousSceneFrame {
         val safeTime = timeSeconds.coerceAtLeast(0f)
         lastSampleTime = safeTime
         val interval = intervalSeconds.coerceIn(8f, 30f)
         val elapsedInSchedule = (safeTime - intervalAnchorTime).coerceAtLeast(0f)
         val targetCycle = (elapsedInSchedule / interval).toInt()
-        if (forcedType != lastForcedType) {
-            cycle = targetCycle - 1
-            lastForcedType = forcedType
-            if (forcedType == 4) neonDesignBag.clear() else familyDeck.clear()
-        }
-        while (cycle < targetCycle) advance(forcedType)
+
+        while (cycle < targetCycle) advance()
         val phase = (elapsedInSchedule / interval) - targetCycle
         val fadeOut = smoothstep(0.94f, 1.0f, phase)
         val fadeIn = smoothstep(0.0f, 0.06f, phase)
@@ -311,7 +289,7 @@ class FractalDriftView(
             it.mood = palette
         }
     }
-    /** Pin the scene director to the four-design Neon Dimensions collection; null restores the full equal-weight catalog. */
+    /** Select the Neon Dimensions palette mode; false restores the selected standard palette. */
     fun setNeonDimensionsEnabled(enabled: Boolean) {
         renderer?.neonDimensionsEnabled = enabled
     }
@@ -744,7 +722,7 @@ private class FractalRenderer(
             if (program == 0) return
         val nowNs = System.nanoTime()
         val t = (nowNs - startNs) / 1_000_000_000f
-        val sceneFrame = sceneDirector.sample(t, if (neonDimensionsEnabled) 4 else null)
+        val sceneFrame = sceneDirector.sample(t)
         if (sceneFrame.cycle != lastSceneDirectorCycle) {
             val sceneName = when (sceneFrame.sceneType) {
                 0 -> "FRACTAL"
@@ -978,7 +956,7 @@ private class FractalRenderer(
         uniform1f("uBeat", beatEnvelope)
         // Explicitly share the user's global audio-sensitivity setting with touch effects.
         uniform1f("uTouchSensitivity", 0.70f + spectrumSensitivity * 1.05f)
-        uniform1f("uPalette", colorScheme.toFloat())
+        uniform1f("uPalette", if (neonDimensionsEnabled) 7f else colorScheme.toFloat())
         uniform1f("uWorldSeed", worldSeed)
         uniform4f(
             "uAtlasScene",
@@ -1601,6 +1579,8 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
                 if(uPalette<3.5) return hsv2rgb(vec3(0.118+0.012*sin(x*3.0),0.82,v)); // Emerald Gold: gold is dominant
                 if(uPalette<4.5) return hsv2rgb(vec3(0.775+0.025*sin(x*3.2),0.82,v)); // Violet Nebula
                 if(uPalette<5.5) return hsv2rgb(vec3(fract(x*0.31+0.07),0.86,v));       // Prismatic Infinity
+                if(uPalette>6.5)
+                    return hsv2rgb(vec3(fract(x*0.31+0.07),0.99,1.0));
                 // Tropical Flava is the final selectable palette; the red/green/yellow triad
                 // is used only as an occasional artwork treatment in selected designs.
                 return hsv2rgb(vec3(tropicalHue(x*0.37+0.13*sin(x*2.0)),0.99,1.0));
@@ -1613,6 +1593,8 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
                 if(uPalette<3.5) return hsv2rgb(vec3(0.345+0.014*sin(x*3.0),0.76,0.92)); // emerald secondary to gold
                 if(uPalette<4.5) return hsv2rgb(vec3(0.625+0.025*sin(x*3.0),0.72,0.98)); // electric blue/lavender
                 if(uPalette<5.5) return hsv2rgb(vec3(fract(x*0.31+0.40),0.78,0.98));
+                if(uPalette>6.5)
+                    return hsv2rgb(vec3(fract(x*0.31+0.40),0.98,1.0));
                 // Fixed tropical accent family: mango, hot pink, lime and lagoon blue.
                 return hsv2rgb(vec3(tropicalHue(x*0.41+0.37),0.98,1.0));
             }
@@ -1898,24 +1880,9 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
             // selected moods drive their established palette; Neon Dimensions has a
             // dedicated cyan / ultraviolet / magenta family independent of the mood.
             vec3 touchScenePrimary(float x,int sceneType){
-                if(sceneType==4){
-                    float h=fract(x*0.37+0.04);
-                    vec3 cyan=vec3(0.035,0.88,1.0);
-                    vec3 violet=vec3(0.43,0.16,1.0);
-                    vec3 magenta=vec3(1.0,0.12,0.68);
-                    return h<0.5?mix(cyan,violet,smoothstep(0.05,0.48,h)*0.88):
-                        mix(violet,magenta,smoothstep(0.52,0.96,h)*0.92);
-                }
                 return moodPrimary(x);
             }
             vec3 touchSceneAccent(float x,int sceneType){
-                if(sceneType==4){
-                    float h=fract(x*0.29+0.31);
-                    vec3 mint=vec3(0.18,1.0,0.78);
-                    vec3 pink=vec3(1.0,0.20,0.76);
-                    vec3 blue=vec3(0.20,0.52,1.0);
-                    return h<0.5?mix(mint,blue,h*1.7):mix(blue,pink,(h-0.5)*1.7);
-                }
                 return moodAccent(x);
             }
 
@@ -3601,6 +3568,18 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
 
                 vec3 neonSparkColor = hsv2rgb(vec3(fract(hueBase + 0.88), 0.96, 1.0));
                 color += neonSparkColor * spark * (0.025 + fine * 0.08);
+                if(uPalette<6.5){
+                    float tonalEnergy=clamp(
+                        max(color.r,max(color.g,color.b))*1.75,
+                        0.0,1.35
+                    );
+                    vec3 paletteColor=mix(
+                        moodPrimary(hueBase*1.7+variant),
+                        moodAccent(hueBase*2.1+variant+0.37),
+                        clamp(secondary+facet*0.45,0.0,1.0)
+                    );
+                    color=paletteColor*tonalEnergy;
+                }
                 float vignette=1.0-smoothstep(0.78,1.62,r);
                 return color*(0.72+0.28*vignette);
             }
