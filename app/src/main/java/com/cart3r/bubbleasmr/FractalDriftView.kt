@@ -57,9 +57,9 @@ private fun nextLuminousSessionSeed(context: Context): LuminousSessionSeed {
 }
 
 /**
- * Eight balanced visual families. The five renderer types are implementation
+ * Six balanced visual families. The five renderer types are implementation
  * backends, not probability buckets. Every family gets one place in each
- * shuffled eight-entry family deck; each design gets one ticket in its own
+ * shuffled six-entry family deck; each design gets one ticket in its own
  * family's shuffled design bag.
  */
 private data class LuminousSceneFrame(
@@ -88,8 +88,9 @@ private class LuminousSceneDirector(seed: Float) {
 
     private val random = Random((seed * 2_147_483_647f).toInt() xor 0x6D31A27)
     private val familyDeck = mutableListOf<Int>()
-    private val designBags = Array(8) { mutableListOf<LuminousDesignRef>() }
-    private val previousDesignByFamily = arrayOfNulls<LuminousDesignRef>(8)
+    private val designBags = Array(6) { mutableListOf<LuminousDesignRef>() }
+    private val previousDesignByFamily = arrayOfNulls<LuminousDesignRef>(6)
+    private val previousSeedByDesign = mutableMapOf<LuminousDesignRef, Int>()
     private var previousFamily = -1
     private val neonDesignBag = mutableListOf<Int>()
     private var previousNeonDesign = -1
@@ -100,9 +101,9 @@ private class LuminousSceneDirector(seed: Float) {
     private var currentVisualFamily = 0
     private var currentVariant = 0f
 
-    // Each (type,id) is assigned exactly once. The eight visual families are
-    // intentionally distinct from the five renderer backends. Realm Journeys
-    // and Optical Illusions receive dedicated equal-probability family turns.
+    // Each (type,id) is assigned exactly once. Six visual families are
+    // intentionally distinct from the five renderer backends. Journey and
+    // optical-illusion content is excluded from the active catalog.
     private val visualFamilies: List<List<LuminousDesignRef>> = listOf(
         // Mathematical & fractal forms
         buildList {
@@ -113,7 +114,7 @@ private class LuminousSceneDirector(seed: Float) {
         // Symmetry, geometry & topology
         buildList {
             addAll((0 until 16).map { LuminousDesignRef(1, it) })
-            addAll(listOf(0, 1, 2, 4, 7, 8, 19, 32, 39, 40, 41, 42, 43, 44, 54, 57, 58,
+            addAll(listOf(0, 1, 2, 4, 7, 8, 19, 32, 39, 40, 54, 57, 58,
                 62, 63, 64, 65).map { LuminousDesignRef(3, it) })
         },
         // Organic, cellular & biological worlds
@@ -122,30 +123,23 @@ private class LuminousSceneDirector(seed: Float) {
             addAll(listOf(5, 6, 9, 13, 14, 15, 20, 21, 24, 27, 51, 55, 56, 60, 61)
                 .map { LuminousDesignRef(3, it) })
         },
-        // Fluid, atmospheric & motion fields (journeys have their own family)
-        listOf(11, 16, 17, 18, 22, 23, 30, 31, 34, 38, 46, 48, 49, 52,
+        // Fluid, atmospheric & motion fields
+        listOf(11, 16, 17, 18, 22, 23, 30, 31, 34, 46, 48, 49, 52,
             69, 70, 71, 72, 73, 74).map { LuminousDesignRef(3, it) },
         // Crystal, optical & luminous material studies
-        listOf(3, 10, 12, 25, 26, 28, 29, 33, 35, 36, 37, 45, 47, 50, 53,
+        listOf(3, 10, 12, 25, 26, 28, 29, 33, 35, 36, 45, 47, 50, 53,
             66, 67, 68).map { LuminousDesignRef(3, it) },
         // Neon Dimensions remains a distinct, user-selectable experience
-        (0 until 4).map { LuminousDesignRef(4, it) },
-        // Realm Journeys: Starship Passage plus seven new ways to travel
-        listOf(59, 87, 88, 89, 90, 91, 92, 93).map { LuminousDesignRef(3, it) },
-        // Optical Illusions: impossible perspective, depth conflict and apparent motion
-        listOf(94, 95, 96, 97).map { LuminousDesignRef(3, it) }
+        (0 until 4).map { LuminousDesignRef(4, it) }
     )
 
     init {
         val all = visualFamilies.flatten()
-        require(all.size == 209) { "Balanced catalog must contain 209 designs; found ${all.size}" }
+        require(all.size == 191) { "Curated catalog must contain 191 designs; found ${all.size}" }
         require(all.toSet().size == all.size) { "A Luminous design was assigned to more than one visual family" }
         require((0..4).all { type -> all.count { it.type == type } == when (type) {
-            0 -> 75; 1, 2 -> 16; 3 -> 98; else -> 4
-        } }) { "Balanced catalog is missing an existing renderer design" }
-        require(visualFamilies[6].size == 8 && visualFamilies[7].size == 4) {
-            "Realm Journey and Optical Illusion family sizes changed unexpectedly"
-        }
+            0 -> 75; 1, 2 -> 16; 3 -> 80; else -> 4
+        } }) { "Curated catalog is missing an existing renderer design" }
     }
 
     private fun refillFamilyDeck() {
@@ -192,7 +186,13 @@ private class LuminousSceneDirector(seed: Float) {
             else chooseBalancedDesign()
         currentType = selected.type
         currentFamily = selected.id
-        currentVariant = random.nextFloat()
+        // Each design has twelve structural seed profiles. Avoid repeating the
+        // same profile when that design returns later in the session.
+        val previousSeed = previousSeedByDesign[selected]
+        var seedSlot = random.nextInt(12)
+        if (seedSlot == previousSeed) seedSlot = (seedSlot + random.nextInt(1, 12)) % 12
+        previousSeedByDesign[selected] = seedSlot
+        currentVariant = (seedSlot.toFloat() + 0.5f) / 12f
         cycle++
     }
 
@@ -849,13 +849,11 @@ private class FractalRenderer(
                 else -> "ATLAS_${sceneFrame.familyId}"
             } else "${sceneName}_${sceneFrame.familyId}"
             val cameraProfile = when {
-                sceneFrame.sceneType == 3 && (sceneFrame.familyId == 59 || sceneFrame.familyId in 87..93) -> "JOURNEY_LOCKED"
-                sceneFrame.sceneType == 3 && sceneFrame.familyId in 94..97 -> "ILLUSION_FIXED"
                 sceneFrame.sceneType == 3 -> "ATLAS_WIDE"
                 sceneFrame.sceneType == 4 -> "NEON"
                 else -> "EXPLORATORY"
             }
-            Log.i("FractalDrift", "SCENE_DIRECTOR cycle=${sceneFrame.cycle} type=$sceneName family=$familyName id=${sceneFrame.familyId} profile=$cameraProfile variant=${sceneFrame.structuralVariant} selection=EQUAL_EIGHT_FAMILY_DECK")
+            Log.i("FractalDrift", "SCENE_DIRECTOR cycle=${sceneFrame.cycle} type=$sceneName family=$familyName id=${sceneFrame.familyId} profile=$cameraProfile variant=${sceneFrame.structuralVariant} selection=EQUAL_SIX_FAMILY_DECK")
             lastSceneDirectorCycle = sceneFrame.cycle
         }
         val audio = if (audioReactive) FractalAudioBus.snapshot()
@@ -1926,21 +1924,25 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
                     trap=min(trap,r);
                     orbit+=exp(-abs(r-0.22)*32.0)*0.055;
                 }
-                float filaments=exp(-trap*13.0)*0.76;
-                float constellation=exp(-abs(sin(atan(z.y,z.x)*9.0+length(z)*13.0+phase*0.025))*27.0)*0.24;
+                float filaments=exp(-trap*(12.0+variant*3.0))*0.76;
+                float constellationPetals=7.0+floor(variant*7.0);
+                float constellation=exp(-abs(sin(atan(z.y,z.x)*constellationPetals+length(z)*(11.0+variant*5.0)+phase*0.025))*27.0)*0.24;
                 return clamp(filaments+orbit+constellation,0.0,1.25);
             }
-            // 46 — Aurora Tides: three broad curtains with nested luminous folds.
+            // 46 — Aurora Tides: two-to-four broad curtains with nested luminous folds.
             float auroraTides(vec2 p,float phase,float variant){
                 float field=0.0;
-                for(int i=0;i<3;i++){
+                float curtainCount=2.0+floor(variant*3.0);
+                for(int i=0;i<4;i++){
                     float fi=float(i);
-                    float x=p.x+0.16*sin(p.y*(2.1+fi*0.35)+phase*0.035+fi*1.8);
-                    float crest=0.27*sin(x*(2.0+fi*0.28)-phase*0.045+fi*1.3)
-                        +0.12*sin(x*5.1+phase*0.021-fi*0.9);
-                    float d=abs(p.y-(fi-1.0)*0.29-crest);
-                    float curtain=exp(-d*(12.0+fi*2.0));
-                    float folds=0.5+0.5*cos(x*8.0+sin(p.y*3.0+phase*0.03)*2.0);
+                    if(fi>=curtainCount) continue;
+                    float centered=fi-(curtainCount-1.0)*0.5;
+                    float x=p.x+(0.12+variant*0.10)*sin(p.y*(1.9+fi*0.31)+phase*(0.029+variant*0.012)+fi*1.8);
+                    float crest=(0.22+variant*0.10)*sin(x*(1.8+fi*0.25)-phase*0.038+fi*1.3)
+                        +(0.09+variant*0.06)*sin(x*(4.6+variant*1.2)+phase*0.021-fi*0.9);
+                    float d=abs(p.y-centered*(0.25+variant*0.06)-crest);
+                    float curtain=exp(-d*(11.0+fi*2.0));
+                    float folds=0.5+0.5*cos(x*(7.0+variant*3.0)+sin(p.y*3.0+phase*0.03)*2.0);
                     field+=curtain*(0.52+0.48*folds);
                     field+=exp(-abs(d-0.035)*75.0)*0.16;
                 }
@@ -2001,11 +2003,14 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
                 float halo=exp(-abs(length(z)-0.58)*18.0)*0.18;
                 return clamp(exp(-trap*14.0)*0.66+lace+halo,0.0,1.2);
             }
-            // 50 — Crystal Colonies: branching sixfold dendrites with faceted growth rings.
+            // 50 — Crystal Colonies: five-to-tenfold branching dendrites with faceted growth rings.
             float crystalColonies(vec2 p,float phase,float variant){
                 float a=atan(p.y,p.x),r=length(p);
-                float sector=abs(mod(a+0.5235988,1.04719755)-0.5235988);
-                float branchPhase=sector*(8.0+floor(variant*5.0))+r*12.0-0.8*sin(r*7.0-phase*0.018);
+                float symmetry=5.0+floor(variant*6.0);
+                float sectorWidth=6.2831853/symmetry;
+                float sector=abs(mod(a+sectorWidth*0.5,sectorWidth)-sectorWidth*0.5);
+                float branchPhase=sector*(7.0+floor(variant*6.0))+r*(10.0+variant*4.0)
+                    -(0.58+variant*0.42)*sin(r*(6.0+variant*2.0)-phase*0.018);
                 float trunk=exp(-abs(sin(branchPhase))*31.0)*exp(-abs(r-0.48)*1.8);
                 float side=exp(-abs(sin(branchPhase*0.52+sin(a*6.0)*1.7))*24.0)*0.38;
                 float facets=exp(-abs(sin(r*24.0+sector*17.0+phase*0.016))*29.0)*0.17;
@@ -3254,82 +3259,83 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
             }
 
             vec3 mathematicalAtlas(vec2 p,float t,float seed,float bass,float mids,float highs,int mode,float variant){
-                if(mode==59) return starshipPassage(p,t,seed,bass,mids,highs);
-                if(mode>=60 && mode<=86) return expandedAtlas27(p,t,seed,bass,mids,highs,mode,variant);
-                if(mode>=87 && mode<=93) return realmJourneyAtlas(p,t,seed,bass,mids,highs,mode,variant);
-                if(mode>=94 && mode<=97) return opticalIllusionAtlas(p,t,seed,bass,mids,highs,mode,variant);
-                float phase=t+seed*97.0+variant*13.7;
+                // A 12-slot seed library gives every design a stable structural preset
+                // for the whole visit. Session seed + design ID generate independent
+                // scale, orientation, phase and parameter offsets without extra uniforms.
+                float seedSlot=floor(variant*12.0);
+                float seedA=fract(seed*13.37+float(mode)*0.137+seedSlot*0.071);
+                float seedB=fract(seed*7.13+float(mode)*0.317+seedSlot*0.113);
+                float seedC=fract(seed*19.70+float(mode)*0.217+seedSlot*0.173);
+                float seededVariant=fract(seedA*0.47+seedB*0.32+seedC*0.21);
+                if(mode>=60 && mode<=86) return expandedAtlas27(p,t+seedA*23.0,seed,bass,mids,highs,mode,seededVariant);
+                float phase=t+seed*97.0+seedA*31.0+seedB*17.0+seededVariant*13.7;
                 // Music reshapes the mathematical coordinates, not just their brightness.
                 float macroDrive=clamp(bass*0.16,0.0,0.16);
                 float foldDrive=clamp(mids*0.075,0.0,0.075);
                 float fineDrive=clamp(highs*0.035,0.0,0.035);
-                vec2 q=rot2(p,0.10*sin(t*0.035+seed*6.28)+mids*0.075+macroDrive*0.22);
-                q*=1.0+0.035*sin(t*0.21+length(q)*2.0)+macroDrive;
-                q+=vec2(sin(q.y*(2.4+variant*3.0)+phase),cos(q.x*(2.1+variant*2.7)-phase))*foldDrive;
-                q+=vec2(sin(q.y*31.0+phase),cos(q.x*29.0-phase))*fineDrive;
+                vec2 q=rot2(p,0.10*sin(t*0.035+seed*6.28)+(seedA-0.5)*0.62+mids*0.075+macroDrive*0.22);
+                q*= (0.90+0.20*seedB)*(1.0+0.035*sin(t*0.21+length(q)*2.0+seedC*6.28318)+macroDrive);
+                q+=vec2(sin(q.y*(2.4+seededVariant*3.0)+phase+seedB*6.28318),
+                        cos(q.x*(2.1+seededVariant*2.7)-phase+seedC*6.28318))*foldDrive;
+                q+=vec2(sin(q.y*31.0+phase+seedC*6.28318),cos(q.x*29.0-phase-seedA*6.28318))*fineDrive;
+                q+=(vec2(seedB,seedC)-0.5)*0.075;
                 float v=0.0;
-                if(mode==0) v=hyperbolicAtlas(q,phase,variant);
-                else if(mode==1) v=aperiodicAtlas(q,phase,variant);
-                else if(mode==2) v=moduloAtlas(q,phase,variant);
-                else if(mode==3) v=attractorAtlas(q,phase,variant);
-                else if(mode==4) v=apollonianAtlas(q,phase,variant);
-                else if(mode==5) v=growthAtlas(q,phase,variant);
-                else if(mode==6) v=phyllotaxisAtlas(q,phase,variant);
-                else if(mode==7) v=guillocheAtlas(q,phase,variant);
-                else if(mode==8) v=mobiusAtlas(q,phase,variant);
-                else if(mode==9) v=cellularAtlas(q,phase,variant);
-                else if(mode==10) v=interferenceAtlas(q,phase,variant);
-                else if(mode==11) v=flowingFbmAtlas(q,phase,variant);
-                else if(mode==12) v=voronoiCrystalAtlas(q,phase,variant);
-                else if(mode==13) v=reactionDiffusionAtlas(q,phase,variant);
-                else if(mode==14) v=cellularAutomataAtlas(q,phase,variant);
-                else if(mode==15) v=stochasticLSystemAtlas(q,phase,variant);
-                else if(mode==16) v=domainWarpAtlas(q,phase,variant);
-                else if(mode==17) v=hybridProceduralAtlas(q,phase,variant);
-                else if(mode==18) v=perlinRibbonAtlas(q,phase,variant);
-                else if(mode==19) v=delaunayAtlas(q,phase,variant);
-                else if(mode==20) v=boidSwarmAtlas(q,phase,variant);
-                else if(mode==21) v=livingCoralAtlas(q,phase,variant);
-                else if(mode==22) v=cosmicCurrentsAtlas(q,phase,variant);
-                else if(mode==23) v=chaoticSilkAtlas(q,phase,variant);
-                else if(mode==24) v=neuralGardenAtlas(q,phase,variant);
-                else if(mode==25) v=cliffordAttractorAtlas(q,phase,variant);
-                else if(mode==26) v=samilaTransformAtlas(q,phase,variant);
-                else if(mode==27) v=teslaElectricGardenAtlas(q,phase,variant);
-                else if(mode==28) v=crystalBloomAtlas(q,phase,variant);
-                else if(mode==29) v=harmonicSculptureAtlas(q,phase,variant);
-                else if(mode==30) v=prismaticFlowAtlas(q,phase,variant);
-                else if(mode==31) v=liquidTopographyAtlas(q,phase,variant);
-                else if(mode==32) v=maurerRoseAtlas(q,phase,variant);
-                else if(mode==33) v=glassBeadConstellationAtlas(q,phase,variant);
-                else if(mode==34) v=liquidLineSculptureAtlas(q,phase,variant);
-                else if(mode==35) v=prismaticWaveGardenAtlas(q,phase,variant);
-                else if(mode==36) v=orbitalBeadMandalaAtlas(q,phase,variant);
-                else if(mode==37) v=neuralLightWebAtlas(q,phase,variant);
-                else if(mode==38) v=luminousFilamentTrailAtlas(q,phase,variant);
-                else if(mode==39) v=chladniCymaticAtlas(q,phase,variant);
-                else if(mode==40) v=fourierEpicycleAtlas(q,phase,variant);
-                else if(mode==41) v=truchetLabyrinthAtlas(q,phase,variant);
-                else if(mode==42) v=kolamLoopGardenAtlas(q,phase,variant);
-                else if(mode==43) v=celticLightKnotAtlas(q,phase,variant);
-                else if(mode==44) v=kochSnowlaceAtlas(q,phase,variant);
-                else if(mode==45) v=cliffordConstellations(q,phase,variant);
-                else if(mode==46) v=auroraTides(q,phase,variant);
-                else if(mode==47) v=voronoiNebula(q,phase,variant);
-                else if(mode==48) v=deJongSilk(q,phase,variant);
-                else if(mode==49) v=aizawaNebula(q,phase,variant);
-                else if(mode==50) v=crystalColonies(q,phase,variant);
-                else if(mode==51) v=organicMorphogenesis(q,phase,variant);
-                else if(mode==52) v=livingChemistry(q,phase,variant);
-                else if(mode==53) v=newtonsDream(q,phase,variant);
-                else if(mode==54) v=quasicrystalGardens(q,phase,variant);
-                else if(mode==55) v=physarumNetworks(q,phase,variant);
-                else if(mode==56) v=belousovZhabotinskyWaves(q,phase,variant);
-                else if(mode==57) v=hyperbolicRealms(q,phase,variant);
-                else v=moireOceans(q,phase,variant);
+                if(mode==0) v=hyperbolicAtlas(q,phase,seededVariant);
+                else if(mode==1) v=aperiodicAtlas(q,phase,seededVariant);
+                else if(mode==2) v=moduloAtlas(q,phase,seededVariant);
+                else if(mode==3) v=attractorAtlas(q,phase,seededVariant);
+                else if(mode==4) v=apollonianAtlas(q,phase,seededVariant);
+                else if(mode==5) v=growthAtlas(q,phase,seededVariant);
+                else if(mode==6) v=phyllotaxisAtlas(q,phase,seededVariant);
+                else if(mode==7) v=guillocheAtlas(q,phase,seededVariant);
+                else if(mode==8) v=mobiusAtlas(q,phase,seededVariant);
+                else if(mode==9) v=cellularAtlas(q,phase,seededVariant);
+                else if(mode==10) v=interferenceAtlas(q,phase,seededVariant);
+                else if(mode==11) v=flowingFbmAtlas(q,phase,seededVariant);
+                else if(mode==12) v=voronoiCrystalAtlas(q,phase,seededVariant);
+                else if(mode==13) v=reactionDiffusionAtlas(q,phase,seededVariant);
+                else if(mode==14) v=cellularAutomataAtlas(q,phase,seededVariant);
+                else if(mode==15) v=stochasticLSystemAtlas(q,phase,seededVariant);
+                else if(mode==16) v=domainWarpAtlas(q,phase,seededVariant);
+                else if(mode==17) v=hybridProceduralAtlas(q,phase,seededVariant);
+                else if(mode==18) v=perlinRibbonAtlas(q,phase,seededVariant);
+                else if(mode==19) v=delaunayAtlas(q,phase,seededVariant);
+                else if(mode==20) v=boidSwarmAtlas(q,phase,seededVariant);
+                else if(mode==21) v=livingCoralAtlas(q,phase,seededVariant);
+                else if(mode==22) v=cosmicCurrentsAtlas(q,phase,seededVariant);
+                else if(mode==23) v=chaoticSilkAtlas(q,phase,seededVariant);
+                else if(mode==24) v=neuralGardenAtlas(q,phase,seededVariant);
+                else if(mode==25) v=cliffordAttractorAtlas(q,phase,seededVariant);
+                else if(mode==26) v=samilaTransformAtlas(q,phase,seededVariant);
+                else if(mode==27) v=teslaElectricGardenAtlas(q,phase,seededVariant);
+                else if(mode==28) v=crystalBloomAtlas(q,phase,seededVariant);
+                else if(mode==29) v=harmonicSculptureAtlas(q,phase,seededVariant);
+                else if(mode==30) v=prismaticFlowAtlas(q,phase,seededVariant);
+                else if(mode==31) v=liquidTopographyAtlas(q,phase,seededVariant);
+                else if(mode==32) v=maurerRoseAtlas(q,phase,seededVariant);
+                else if(mode==33) v=glassBeadConstellationAtlas(q,phase,seededVariant);
+                else if(mode==34) v=liquidLineSculptureAtlas(q,phase,seededVariant);
+                else if(mode==35) v=prismaticWaveGardenAtlas(q,phase,seededVariant);
+                else if(mode==36) v=orbitalBeadMandalaAtlas(q,phase,seededVariant);
+                else if(mode==39) v=chladniCymaticAtlas(q,phase,seededVariant);
+                else if(mode==40) v=fourierEpicycleAtlas(q,phase,seededVariant);
+                else if(mode==45) v=cliffordConstellations(q,phase,seededVariant);
+                else if(mode==46) v=auroraTides(q,phase,seededVariant);
+                else if(mode==47) v=voronoiNebula(q,phase,seededVariant);
+                else if(mode==48) v=deJongSilk(q,phase,seededVariant);
+                else if(mode==49) v=aizawaNebula(q,phase,seededVariant);
+                else if(mode==50) v=crystalColonies(q,phase,seededVariant);
+                else if(mode==51) v=organicMorphogenesis(q,phase,seededVariant);
+                else if(mode==52) v=livingChemistry(q,phase,seededVariant);
+                else if(mode==53) v=newtonsDream(q,phase,seededVariant);
+                else if(mode==54) v=quasicrystalGardens(q,phase,seededVariant);
+                else if(mode==55) v=physarumNetworks(q,phase,seededVariant);
+                else if(mode==56) v=belousovZhabotinskyWaves(q,phase,seededVariant);
+                else if(mode==57) v=hyperbolicRealms(q,phase,seededVariant);
+                else v=moireOceans(q,phase,seededVariant);
                 float shimmer=0.82+0.18*sin(t*0.7+phase*0.03+v*8.0)+highs*0.22;
-                vec3 c1=palette(v*2.8+phase*0.018,float(mode)+1.0,variant*7.0);
-                vec3 c2=moodAccent(v*3.2+phase*0.027+variant);
+                vec3 c1=palette(v*2.8+phase*0.018,float(mode)+1.0,seededVariant*7.0+seedA);
+                vec3 c2=moodAccent(v*3.2+phase*0.027+seededVariant+seedB);
                 return (c1*0.72+c2*0.28)*clamp(v*shimmer,0.0,1.25);
             }
             // NEON DIMENSIONS: four deliberately art-directed 2D procedural compositions.
@@ -3432,7 +3438,7 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
                 int family=sceneFamily;
                 int species=speciesForCycle(cycle);
                 float realmSeed=worldHash(float(cycle)*7.13+3.7);
-                float realmVariant=worldHash(float(cycle)*19.73+realmSeed*41.17+2.9);
+                float realmVariant=fract(worldHash(float(cycle)*19.73+realmSeed*41.17+2.9)*0.62+uAtlasScene.w*0.38);
                 float phase=realmSeed*6.2831853+realmVariant*1.35+sin(t*0.021)*0.11;
                 float lrBass=clamp(uAudio.x,0.0,1.0);
                 float mids=clamp(uAudio.y,0.0,1.0);
