@@ -5,11 +5,12 @@ import android.media.MediaCodec
 import android.media.MediaExtractor
 import android.media.MediaFormat
 import java.util.concurrent.atomic.AtomicReference
+import android.media.AudioFormat
+import java.nio.ByteOrder
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.exp
 import kotlin.math.max
-import kotlin.math.min
 import kotlin.math.sin
 
 internal object EightDDistanceModel {
@@ -61,10 +62,17 @@ class EightDExperienceDsp(
     context: android.content.Context
 ) {
     private val hrtfRenderer = HrtfBinauralRenderer(hrtfDataset, sampleRate)
-    private val musicPcm = FloatArray(0)
+    private val musicPcm: FloatArray
     private var musicReadIndex = 0L
 
-    private val pending = AtomicReference<Command?>(Command(false, DEFAULT_VOLUME))
+    private data class Command(
+        val enabled: Boolean,
+        val volume: Double
+    )
+
+    private val pending = AtomicReference<Command?>(
+        Command(false, DEFAULT_VOLUME)
+    )
     private var active = false
     private var gain = 0.0
     private var targetGain = 0.0
@@ -86,75 +94,296 @@ class EightDExperienceDsp(
 
     init {
         require(sampleRate >= 8_000)
-        decodeOggLoop(context)
+        musicPcm = decodeOggLoop(context)
+        check(musicPcm.isNotEmpty()) {
+            "8D Experience music loop decoded to an empty PCM buffer"
+        }
     }
 
-    private fun decodeOggLoop(context: android.content.Context) {
+    private fun decodeOggLoop(context: Context): FloatArray {
         val extractor = MediaExtractor()
-        extractor.setDataSource(context.resources.openRawResource(com.cart3r.bubbleasmr.R.raw.seed_loop))
+        var codec: MediaCodec? = null
 
-        val trackIndex = extractor.trackCount.indices.first { i ->
-            extractor.getTrackFormat(i).getString(MediaFormat.KEY_MIME) == "audio/vorbis"
-        } ?: throw IllegalStateException("No Vorbis track found in seed_loop.ogg")
-
-        extractor.selectTrack(trackIndex)
-        val format = extractor.getTrackFormat(trackIndex)
-
-        val codec = MediaCodec.createDecoderByType("audio/vorbis")
-        codec.configure(format, null, null, 0)
-        codec.start()
-
-        val inputBuffers = codec.getInputBuffers()
-        val outputBuffers = codec.getOutputBuffers()
-
-        val pcmBuffer = FloatArray(44100 * 12)
-        var pcmIndex = 0
-        var sawEos = false
-
-        while (!sawEos) {
-            val inputIndex = codec.dequeueInputBuffer(10000)
-            if (inputIndex >= 0) {
-                val inputBuffer = inputBuffers[inputIndex]
-                val sampleSize = extractor.readSampleData(inputBuffer, 0)
-                if (sampleSize < 0) {
-                    codec.queueInputBuffer(inputIndex, 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
-                    sawEos = true
-                } else {
-                    inputBuffer.queueSample(sampleSize, extractor.sampleTime)
-                    codec.releaseInputBuffer(inputIndex, false)
-                    extractor.advance()
-                }
-            }
-
-            val bufferInfo = android.media.MediaCodec.BufferInfo()
-            val outputIndex = codec.dequeueOutputBuffer(bufferInfo, 10000)
-            if (outputIndex >= 0) {
-                val outputBuffer = outputBuffers[outputIndex]
-                val byteCount = bufferInfo.size
-                val byteArray = ByteArray(byteCount)
-                outputBuffer.get(byteArray)
-
-                for (i in 0 until byteCount / 2) {
-                    val sample = byteArray[i * 2].toInt() or (byteArray[i * 2 + 1].toInt() shl 8)
-                    val signed = if (sample > 32767) sample - 65536 else sample
-                    pcmBuffer[pcmIndex] = signed / 32768.0f
-                    pcmIndex++
-                }
-
-                codec.releaseOutputBuffer(outputIndex, false)
-                if ((bufferInfo.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) {
-                    sawEos = true
-                }
-            }
-
-            if (sawEos && outputIndex < 0) break
+        try {
+        context.resources.openRawResourceFd(
+            com.cart3r.bubbleasmr.R.raw.seed_loop
+        ).use { asset ->
+            extractor.setDataSource(
+                asset.fileDescriptor,
+                asset.startOffset,
+                asset.length
+            )
         }
 
-        codec.stop()
-        codec.release()
-        extractor.release()
+        val trackIndex = (0 until extractor.trackCount).firstOrNull { index ->
+            extractor.getTrackFormat(index)
+                .getString(MediaFormat.KEY_MIME)
+                ?.startsWith("audio/") == true
+        } ?: throw IllegalStateException(
+            "No audio track found in seed_loop.ogg"
+        )
 
-        musicPcm = pcmBuffer.copyOf(pcmIndex)
+        extractor.selectTrack(trackIndex)
+        val inputFormat = extractor.getTrackFormat(trackIndex)
+        val mime = inputFormat.getString(MediaFormat.KEY_MIME)
+            ?: throw IllegalStateException("Missing audio MIME type")
+
+        codec = MediaCodec.createDecoderByType(mime)
+        codec.configure(inputFormat, null, null, 0)
+        codec.start()
+
+        val decoded = ArrayList<Float>()
+        val info = MediaCodec.BufferInfo()
+
+        var inputEos = false
+        var outputEos = false
+        var outputSampleRate = sampleRate
+        var outputChannels = 1
+        var outputEncoding = AudioFormat.ENCODING_PCM_16BIT
+        var idleIterations = 0
+
+        while (!outputEos) {
+            var madeProgress = false
+
+            if (!inputEos) {
+                val inputIndex = codec.dequeueInputBuffer(10_000)
+
+                if (inputIndex >= 0) {
+                    val inputBuffer = codec.getInputBuffer(inputIndex)
+                        ?: throw IllegalStateException(
+                            "Decoder returned a null input buffer"
+                        )
+
+                    inputBuffer.clear()
+                    val sampleSize = extractor.readSampleData(inputBuffer, 0)
+
+                    if (sampleSize < 0) {
+                        codec.queueInputBuffer(
+                            inputIndex,
+                            0,
+                            0,
+                            0L,
+                            MediaCodec.BUFFER_FLAG_END_OF_STREAM
+                        )
+                        inputEos = true
+                    } else {
+                        val presentationTime = extractor.sampleTime
+
+                        codec.queueInputBuffer(
+                            inputIndex,
+                            0,
+                            sampleSize,
+                            presentationTime,
+                            0
+                        )
+
+                        extractor.advance()
+                    }
+
+                    madeProgress = true
+                }
+            }
+
+            when (val outputIndex = codec.dequeueOutputBuffer(info, 10_000)) {
+                MediaCodec.INFO_TRY_AGAIN_LATER -> Unit
+
+                MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
+                    val format = codec.outputFormat
+
+                    outputSampleRate = format.getInteger(
+                        MediaFormat.KEY_SAMPLE_RATE
+                    )
+
+                    outputChannels = format.getInteger(
+                        MediaFormat.KEY_CHANNEL_COUNT
+                    )
+
+                    outputEncoding =
+                        if (format.containsKey(MediaFormat.KEY_PCM_ENCODING)) {
+                            format.getInteger(MediaFormat.KEY_PCM_ENCODING)
+                        } else {
+                            AudioFormat.ENCODING_PCM_16BIT
+                        }
+
+                    check(outputSampleRate in 8_000..192_000)
+                    check(outputChannels in 1..8)
+                    check(
+                        outputEncoding == AudioFormat.ENCODING_PCM_16BIT ||
+                        outputEncoding == AudioFormat.ENCODING_PCM_FLOAT
+                    ) {
+                        "Unsupported decoded PCM encoding: $outputEncoding"
+                    }
+
+                    madeProgress = true
+                }
+
+                MediaCodec.INFO_OUTPUT_BUFFERS_CHANGED -> {
+                    madeProgress = true
+                }
+
+                else -> {
+                    if (outputIndex >= 0) {
+                        try {
+                            if (info.size > 0) {
+                                val outputBuffer = codec.getOutputBuffer(outputIndex)
+                                    ?: throw IllegalStateException(
+                                        "Decoder returned a null output buffer"
+                                    )
+
+                                val bytesPerSample =
+                                    if (outputEncoding == AudioFormat.ENCODING_PCM_FLOAT) {
+                                        4
+                                    } else {
+                                        2
+                                    }
+
+                                val frameBytes = bytesPerSample * outputChannels
+
+                                check(info.size % frameBytes == 0) {
+                                    "Decoded PCM contains an incomplete audio frame"
+                                }
+
+                                val buffer = outputBuffer.duplicate()
+                                    .order(ByteOrder.LITTLE_ENDIAN)
+
+                                buffer.position(info.offset)
+                                buffer.limit(info.offset + info.size)
+
+                                val frameCount = info.size / frameBytes
+
+                                check(decoded.size.toLong() + frameCount <=
+                                    outputSampleRate.toLong() * 30L) {
+                                    "Decoded 8D loop exceeds 30 seconds"
+                                }
+
+                                repeat(frameCount) {
+                                    var mixed = 0.0
+                                    repeat(outputChannels) {
+                                        val value =
+                                            if (outputEncoding ==
+                                                AudioFormat.ENCODING_PCM_FLOAT
+                                            ) {
+                                                buffer.float.toDouble()
+                                            } else {
+                                                buffer.short.toDouble() / 32768.0
+                                            }
+
+                                        mixed += value
+                                    }
+
+                                    decoded.add(
+                                        (mixed / outputChannels)
+                                            .coerceIn(-1.0, 1.0)
+                                            .toFloat()
+                                    )
+                                }
+                            }
+
+                            if ((info.flags and
+                                MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0
+                            ) {
+                                outputEos = true
+                            }
+
+                            madeProgress = true
+                        } finally {
+                            codec.releaseOutputBuffer(outputIndex, false)
+                        }
+                    }
+                }
+            }
+
+            if (madeProgress) {
+                idleIterations = 0
+            } else {
+                idleIterations++
+                check(idleIterations < 1_000) {
+                    "Timed out while decoding seed_loop.ogg"
+                }
+            }
+        }
+
+        check(decoded.isNotEmpty()) {
+            "seed_loop.ogg produced no decoded audio"
+        }
+
+        // Convert decoder output to the engine's sample rate.
+        if (outputSampleRate == sampleRate) {
+            return FloatArray(decoded.size) { decoded[it] }
+        }
+
+        val outputCount = (
+            decoded.size.toLong() * sampleRate / outputSampleRate
+        ).toInt()
+
+        check(outputCount > 0)
+
+        return FloatArray(outputCount) { index ->
+            val sourcePosition =
+                index.toDouble() * outputSampleRate / sampleRate
+
+            val first = sourcePosition.toInt()
+                .coerceIn(0, decoded.lastIndex)
+
+            val second = (first + 1).coerceAtMost(decoded.lastIndex)
+            val fraction = sourcePosition - first
+
+            (
+                decoded[first] * (1.0 - fraction) +
+                decoded[second] * fraction
+            ).toFloat()
+        }
+    } finally {
+        try {
+            codec?.stop()
+        } catch (_: Exception) {
+            // Decoder may not have reached the started state.
+        }
+
+        try {
+            codec?.release()
+        } catch (_: Exception) {
+            // Continue releasing the extractor.
+        }
+
+        extractor.release()
+    }
+}
+
+    private fun nextMusicSample(): Double {
+        val size = musicPcm.size
+        if (size == 0) return 0.0
+
+        val crossfadeFrames = minOf(
+            (sampleRate * 0.020).toInt(),
+            size / 4
+        )
+
+        val index = musicReadIndex.toInt().coerceIn(0, size - 1)
+        val tailStart = size - crossfadeFrames
+
+        val sample = if (
+            crossfadeFrames > 1 &&
+            index >= tailStart
+        ) {
+            val fadePosition = index - tailStart
+            val progress = fadePosition.toDouble() /
+                (crossfadeFrames - 1).toDouble()
+
+            val tail = musicPcm[index].toDouble()
+            val head = musicPcm[fadePosition].toDouble()
+            tail * (1.0 - progress) + head * progress
+        } else {
+            musicPcm[index].toDouble()
+        }
+
+        musicReadIndex++
+
+        if (musicReadIndex >= size) {
+            musicReadIndex = crossfadeFrames.toLong()
+        }
+
+        return sample
     }
 
     fun setEnabled(enabled: Boolean, volume: Float = DEFAULT_VOLUME.toFloat()) {
@@ -212,8 +441,7 @@ class EightDExperienceDsp(
                 if (gainRampRemaining == 0) gain = targetGain
             } else gain = targetGain
 
-            val pcmSample = musicPcm[musicReadIndex.toInt()]
-            musicReadIndex = (musicReadIndex + 1) % musicPcm.size
+            val pcmSample = nextMusicSample()
 
             val journeyTime = (orbitSample.toDouble() / sampleRate) % JOURNEY_SECONDS
             val far = EightDDistanceModel.envelope(journeyTime)
