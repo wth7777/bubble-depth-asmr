@@ -218,7 +218,11 @@ private class LuminousSceneDirector(seed: Float) {
         val phase = (elapsedInSchedule / interval) - targetCycle
         val fadeOut = smoothstep(0.94f, 1.0f, phase)
         val fadeIn = smoothstep(0.0f, 0.06f, phase)
-        val visibility = if (phase < 0.06f) fadeIn else 1f - fadeOut
+        // Keep the composition present during scene changes. The old 0..1 fade
+        // exposed only the palette-tinted sky for up to three seconds per cycle.
+        // A restrained 12% dip preserves continuity without a blank/color-only frame.
+        val rawVisibility = if (phase < 0.06f) fadeIn else 1f - fadeOut
+        val visibility = (0.88f + rawVisibility * 0.12f).coerceIn(0.88f, 1f)
         return LuminousSceneFrame(
             cycle, currentType, currentFamily, currentVisualFamily,
             visibility.coerceIn(0f, 1f), currentVariant
@@ -3692,25 +3696,27 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
                         vec2(cameraRollDirection * 0.045, cameraVerticalDirection * 0.035), turn);
                 } else {
                     // Original expressive camera itinerary for fractal, kaleidoscope and neural scenes.
-                    float realmCloseZoom=mix(0.34,0.78,cameraFraming);
+                    // Keep the full composition comfortably in view. Earlier values
+                    // allowed a 0.78 zoom and 0.92-radian roll, causing severe crops.
+                    float realmCloseZoom=mix(0.34,0.50,cameraFraming);
                     zoom=mix(0.235,realmCloseZoom,approach)*variantScale;
-                    float slowZoom=sin(t*0.075+realmSeed*6.28318)*0.014;
-                    zoom += slowZoom + sin(t*0.031+cameraFraming*6.28318)*0.009;
+                    float slowZoom=sin(t*0.075+realmSeed*6.28318)*0.010;
+                    zoom += slowZoom + sin(t*0.031+cameraFraming*6.28318)*0.006;
                     zoom=mix(zoom,(0.225+cameraFraming*0.035)*variantScale,retreat);
-                    zoom=clamp(zoom,0.22,0.82);
-                    cameraYaw=mix(0.0,cameraRollDirection*0.92,turn)+uCamera.x*0.16;
+                    zoom=clamp(zoom,0.22,0.56);
+                    cameraYaw=mix(0.0,cameraRollDirection*0.26,turn)+uCamera.x*0.055;
                     cameraDrift=vec2(
-                        sin(lrPhaseLeg*6.28318+realmSeed*6.0)*0.105 + sin(lrPhaseLeg*3.1+cameraFraming*6.0)*0.035,
-                        sin(lrPhaseLeg*6.28318*(1.0+worldHash(float(cycle)*9.7))+realmSeed*4.0)*0.15 +
-                            cos(lrPhaseLeg*3.7+realmVariant*6.0)*0.045
+                        sin(lrPhaseLeg*6.28318+realmSeed*6.0)*0.055 + sin(lrPhaseLeg*3.1+cameraFraming*6.0)*0.018,
+                        sin(lrPhaseLeg*6.28318*(1.0+worldHash(float(cycle)*9.7))+realmSeed*4.0)*0.075 +
+                            cos(lrPhaseLeg*3.7+realmVariant*6.0)*0.025
                     );
-                    cameraDrift+=vec2(uCamera.z,uCamera.w)*0.055;
-                    turnPan=mix(vec2(-0.10,0.025),vec2(cameraRollDirection*0.25,cameraVerticalDirection*0.17),turn);
+                    cameraDrift+=vec2(uCamera.z,uCamera.w)*0.025;
+                    turnPan=mix(vec2(-0.045,0.012),vec2(cameraRollDirection*0.10,cameraVerticalDirection*0.08),turn);
                 }
 
                 vec2 plane=rot2(warpedScreenUv, cameraYaw);
                 plane=(plane+cameraDrift+turnPan)/zoom;
-                plane.y += uCamera.y * (atlasJourney ? 0.012 : (atlasIllusion ? 0.0 : (atlasWideComposition ? 0.045 : 0.27)));
+                plane.y += uCamera.y * (atlasJourney ? 0.012 : (atlasIllusion ? 0.0 : (atlasWideComposition ? 0.045 : 0.12)));
                 // Atlas compositions already contain their own bounded audio response.
                 // Applying the generic fractal coordinate warp here was a second camera-like
                 // transform: it cropped wide works and destabilized optical illusions.
