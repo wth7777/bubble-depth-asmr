@@ -3678,11 +3678,14 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
                 float routeZoomB = routeModeB >= 4.0 ? 0.92 : 1.10;
 
                 vec2 cameraDrift = vec2(
-                    sin(lrPhaseLeg * 6.28318 + realmSeed * 6.0) * 0.065 +
-                    sin(lrPhaseLeg * 3.1 + cameraFraming * 6.0) * 0.020,
-                    sin(lrPhaseLeg * 6.28318 * (1.0 + worldHash(float(cycle) * 9.7)) + realmSeed * 4.0) * 0.085 +
-                    cos(lrPhaseLeg * 3.7 + realmVariant * 6.0) * 0.030
-                ) * approach;
+                    sin(lrPhaseLeg * 6.28318 + realmSeed * 6.0) * 0.105
+                        + sin(lrPhaseLeg * 3.1 + cameraFraming * 6.0) * 0.035,
+                    sin(lrPhaseLeg * 6.28318 *
+                        (1.0 + worldHash(float(cycle) * 9.7))
+                        + realmSeed * 4.0) * 0.15
+                        + cos(lrPhaseLeg * 3.7 + realmVariant * 6.0) * 0.045
+                );
+                cameraDrift += vec2(uCamera.z, uCamera.w) * 0.055;
 
                 float closeZoom = atlasScene ? mix(0.355, 0.390, cameraFraming) : mix(0.260, 0.280, cameraFraming);
                 float zoom = mix(cameraBaseZoom, closeZoom, approach);
@@ -3690,13 +3693,18 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
                 zoom = mix(zoom, cameraBaseZoom * 1.035, retreat);
                 zoom = clamp(zoom, cameraBaseZoom * 0.985, cameraBaseZoom * 1.22);
 
-                float yawAmplitude = atlasScene ? 0.42 : 0.72;
-                float cameraYaw = cameraRollDirection * yawAmplitude * turn + sin(t * 0.075 + realmSeed * 6.28318) * 0.040 * approach + uCamera.x * (atlasScene ? 0.050 : 0.14);
-                vec2 turnPan = mix(vec2(-0.065, 0.025), vec2(cameraRollDirection * (atlasScene ? 0.14 : 0.22), cameraVerticalDirection * (atlasScene ? 0.105 : 0.15)), turn) * approach;
+                float cameraYaw = mix(0.0, cameraRollDirection * 0.92, turn)
+                    + uCamera.x * 0.16;
+                vec2 turnPan = mix(
+                    vec2(-0.10, 0.025),
+                    vec2(cameraRollDirection * 0.25,
+                         cameraVerticalDirection * 0.17),
+                    turn
+                );
 
                 vec2 plane=rot2(warpedScreenUv, cameraYaw);
                 plane=(plane+cameraDrift+turnPan)/zoom;
-                plane.y += uCamera.y * 0.012;
+                plane.y += uCamera.y * 0.27;
                 // Atlas compositions already contain their own bounded audio response.
                 // Applying the generic fractal coordinate warp here was a second camera-like
                 // transform: it cropped wide works and destabilized optical illusions.
