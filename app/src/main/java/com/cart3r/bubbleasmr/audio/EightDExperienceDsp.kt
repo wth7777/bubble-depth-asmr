@@ -422,15 +422,8 @@ class EightDExperienceDsp(
         val earlyB = (sampleRate * 0.059).toInt()
         val earlyC = (sampleRate * 0.083).toInt()
 
-        val blockJourneyTime = (orbitSample.toDouble() / sampleRate) % JOURNEY_SECONDS
-        val blockFarTravelEnd = ORBIT_SECONDS + DISTANCE_TRAVEL_SECONDS
-        val blockFarOrbitEnd = blockFarTravelEnd + ORBIT_SECONDS
-        val blockAzimuth = when {
-            blockJourneyTime < ORBIT_SECONDS -> twoPi * blockJourneyTime / ORBIT_SECONDS
-            blockJourneyTime < blockFarTravelEnd -> 0.0
-            blockJourneyTime < blockFarOrbitEnd -> twoPi * (blockJourneyTime - blockFarTravelEnd) / ORBIT_SECONDS
-            else -> 0.0
-        }
+        val blockJourneyTime = (orbitSample.toDouble() / sampleRate) % EightDJourneyModel.JOURNEY_SECONDS
+        val blockAzimuth = EightDJourneyModel.azimuth(blockJourneyTime)
         val blockElevation = ELEVATION_SWING_RADIANS * sin(blockAzimuth * 2.0)
         hrtfRenderer.updateDirection(blockAzimuth, blockElevation, frameCount)
 
@@ -443,8 +436,8 @@ class EightDExperienceDsp(
 
             val pcmSample = nextMusicSample()
 
-            val journeyTime = (orbitSample.toDouble() / sampleRate) % JOURNEY_SECONDS
-            val far = EightDDistanceModel.envelope(journeyTime)
+            val journeyTime = (orbitSample.toDouble() / sampleRate) % EightDJourneyModel.JOURNEY_SECONDS
+            val far = EightDJourneyModel.distance(journeyTime)
             val dryGain = EightDDistanceModel.directGain(far)
             val wetGain = EightDDistanceModel.wetGain(far)
             val cutoffAlpha = filterNearAlpha + (filterFarAlpha - filterNearAlpha) * far
