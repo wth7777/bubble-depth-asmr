@@ -266,9 +266,14 @@ class HrtfBinauralRenderer(
     private val targetRight = FloatArray(taps)
     private val currentLeft = FloatArray(taps)
     private val currentRight = FloatArray(taps)
-    private val history = FloatArray(taps)
-    private var historyWrite = 0
+
+    // Contributions from earlier input samples whose HRIR tails have not finished.
+    // The current slot is read and cleared once per sample; future taps wrap around.
+    private val pendingLeft = FloatArray(taps)
+    private val pendingRight = FloatArray(taps)
+    private var pendingRead = 0
     private var filtersInitialized = false
+
     var leftOutput: Double = 0.0
         private set
     var rightOutput: Double = 0.0
@@ -279,7 +284,7 @@ class HrtfBinauralRenderer(
         require(taps == MitKemarHrtfDataset.EXPECTED_TAPS)
     }
 
-    /** Call once per render block; filter coefficients morph smoothly over ~35 ms. */
+    /** Call once per render block; the incoming HRIR target is smoothed over ~35 ms. */
     fun updateDirection(azimuthRadians: Double, elevationRadians: Double, frameCount: Int) {
         dataset.interpolate(azimuthRadians, elevationRadians, targetLeft, targetRight)
         if (!filtersInitialized) {
@@ -298,29 +303,41 @@ class HrtfBinauralRenderer(
         }
     }
 
-    /** Process one mono source sample into anatomically ordered left/right outputs. */
+    /**
+     * Process one mono input sample into anatomically ordered left/right outputs.
+     * Each input sample stamps its current HRIR into the future-output ring. Existing
+     * contributions are never reinterpreted using a later direction's filter.
+     */
     fun processSample(input: Double) {
-        history[historyWrite] = input.toFloat()
-        var index = historyWrite
-        var leftSum = 0.0f
-        var rightSum = 0.0f
+        val sample = input.toFloat()
+        var leftIndex = pendingRead
+        var rightIndex = pendingRead
         for (tap in 0 until taps) {
-            val sample = history[index]
-            leftSum += sample * currentLeft[tap]
-            rightSum += sample * currentRight[tap]
-            index--
-            if (index < 0) index = taps - 1
+            pendingLeft[leftIndex] += sample * currentLeft[tap]
+            pendingRight[rightIndex] += sample * currentRight[tap]
+            leftIndex++
+            if (leftIndex == taps) leftIndex = 0
+            rightIndex++
+            if (rightIndex == taps) rightIndex = 0
         }
-        historyWrite++
-        if (historyWrite == taps) historyWrite = 0
-        leftOutput = leftSum.toDouble()
-        rightOutput = rightSum.toDouble()
+
+        leftOutput = pendingLeft[pendingRead].toDouble()
+        rightOutput = pendingRight[pendingRead].toDouble()
+        pendingLeft[pendingRead] = 0f
+        pendingRight[pendingRead] = 0f
+        pendingRead++
+        if (pendingRead == taps) pendingRead = 0
     }
 
     fun reset() {
-        history.fill(0.0f)
-        historyWrite = 0
+        pendingLeft.fill(0f)
+        pendingRight.fill(0f)
+        pendingRead = 0
         filtersInitialized = false
+        currentLeft.fill(0f)
+        currentRight.fill(0f)
+        targetLeft.fill(0f)
+        targetRight.fill(0f)
         leftOutput = 0.0
         rightOutput = 0.0
     }
