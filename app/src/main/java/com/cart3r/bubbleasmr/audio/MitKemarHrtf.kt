@@ -307,7 +307,16 @@ private class SphericalHrirMesh(private val xyz: FloatArray, private val triangl
     }
 }
 
-/** Stateful, allocation-free two-ear FIR renderer for one moving mono source. */
+/**
+ * Stateful, allocation-free moving-source renderer using measured KEMAR timing
+ * and level cues without continuously changing the full 128-tap pinna spectrum.
+ *
+ * The previous full-HRIR renderer produced a direction-dependent spectral filter
+ * at every block. This cue-only final experiment retains the measured interaural
+ * delay and broadband interaural level difference, while a fixed, flat fractional
+ * delay line carries the source. It intentionally avoids moving spectral notches
+ * and resonances, which can sound like flutter as the source crosses the ears.
+ */
 class HrtfBinauralRenderer(
     private val dataset: MitKemarHrtfDataset,
     private val sampleRate: Int = MitKemarHrtfDataset.EXPECTED_SAMPLE_RATE
@@ -315,20 +324,15 @@ class HrtfBinauralRenderer(
     private val taps = dataset.tapCount
     private val targetLeft = FloatArray(taps)
     private val targetRight = FloatArray(taps)
-    private val currentLeft = FloatArray(taps)
-    private val currentRight = FloatArray(taps)
     private val targetItd = FloatArray(2)
-    private val currentItd = FloatArray(2)
-    private val combinedTapCount = taps + FRACTIONAL_DELAY_TAPS - 1 + dataset.maxInterauralDelaySamples
-    private val combinedLeft = FloatArray(combinedTapCount)
-    private val combinedRight = FloatArray(combinedTapCount)
-
-    // Contributions from earlier input samples whose complete, direction-stamped
-    // HRIR + ITD tails have not finished. The combined filter is stamped once per
-    // input sample, so later direction changes cannot reinterpret old contributions.
-    private val pendingLeft = FloatArray(combinedTapCount)
-    private val pendingRight = FloatArray(combinedTapCount)
-    private var pendingRead = 0
+    private var currentLeftDelay = 0.0f
+    private var currentRightDelay = 0.0f
+    private var targetLeftGain = 1.0f
+    private var targetRightGain = 1.0f
+    private var currentLeftGain = 1.0f
+    private var currentRightGain = 1.0f
+    private val delayBuffer = FloatArray(dataset.maxInterauralDelaySamples + FRACTIONAL_DELAY_TAPS + 2)
+    private var writeIndex = 0
     private var filtersInitialized = false
 
     var leftOutput: Double = 0.0
@@ -341,94 +345,87 @@ class HrtfBinauralRenderer(
         require(taps == MitKemarHrtfDataset.EXPECTED_TAPS)
     }
 
-    /** Call once per render block; aligned HRIR shape and scalar ITD morph over ~35 ms. */
+    /** Call once per render block; measured ITD and ILD cues morph over 15 ms. */
     fun updateDirection(azimuthRadians: Double, elevationRadians: Double, frameCount: Int) {
         dataset.interpolateForMovingRenderer(
             azimuthRadians, elevationRadians, targetLeft, targetRight, targetItd
         )
+        var leftEnergy = 0.0
+        var rightEnergy = 0.0
+        for (tap in 0 until taps) {
+            val l = targetLeft[tap].toDouble()
+            val r = targetRight[tap].toDouble()
+            leftEnergy += l * l
+            rightEnergy += r * r
+        }
+        val meanEnergy = ((leftEnergy + rightEnergy) * 0.5).coerceAtLeast(1.0e-18)
+        // Preserve the measured broadband interaural level ratio while keeping
+        // mean stereo power constant and preventing extreme generic-head boosts.
+        targetLeftGain = kotlin.math.sqrt(leftEnergy / meanEnergy).toFloat().coerceIn(0.7071068f, 1.4142136f)
+        targetRightGain = kotlin.math.sqrt(rightEnergy / meanEnergy).toFloat().coerceIn(0.7071068f, 1.4142136f)
+
         if (!filtersInitialized) {
-            for (tap in 0 until taps) {
-                currentLeft[tap] = targetLeft[tap]
-                currentRight[tap] = targetRight[tap]
-            }
-            currentItd[0] = targetItd[0]
-            currentItd[1] = targetItd[1]
+            currentLeftDelay = targetItd[0]
+            currentRightDelay = targetItd[1]
+            currentLeftGain = targetLeftGain
+            currentRightGain = targetRightGain
             filtersInitialized = true
         } else {
             val blockSeconds = frameCount.coerceAtLeast(1).toDouble() / sampleRate
-            val alpha = (1.0 - exp(-blockSeconds / FILTER_MORPH_SECONDS)).toFloat()
-            for (tap in 0 until taps) {
-                currentLeft[tap] += (targetLeft[tap] - currentLeft[tap]) * alpha
-                currentRight[tap] += (targetRight[tap] - currentRight[tap]) * alpha
-            }
-            currentItd[0] += (targetItd[0] - currentItd[0]) * alpha
-            currentItd[1] += (targetItd[1] - currentItd[1]) * alpha
+            val alpha = (1.0 - exp(-blockSeconds / CUE_MORPH_SECONDS)).toFloat()
+            currentLeftDelay += (targetItd[0] - currentLeftDelay) * alpha
+            currentRightDelay += (targetItd[1] - currentRightDelay) * alpha
+            currentLeftGain += (targetLeftGain - currentLeftGain) * alpha
+            currentRightGain += (targetRightGain - currentRightGain) * alpha
         }
-        buildDelayedFilter(currentLeft, currentItd[0], combinedLeft)
-        buildDelayedFilter(currentRight, currentItd[1], combinedRight)
     }
 
     /**
-     * Process one mono input sample into anatomically ordered left/right outputs.
-     * Each input sample stamps the complete current aligned-HRIR + fractional-ITD
-     * filter into the future-output ring. Existing tails remain immutable.
+     * Write the current mono sample and read both ears through flat-magnitude
+     * fractional-delay filters. The changing delay is read from a continuous
+     * source ring, preserving natural motion without retiming old HRIR tails.
      */
     fun processSample(input: Double) {
-        val sample = input.toFloat()
-        var leftIndex = pendingRead
-        var rightIndex = pendingRead
-        for (tap in 0 until combinedTapCount) {
-            pendingLeft[leftIndex] += sample * combinedLeft[tap]
-            pendingRight[rightIndex] += sample * combinedRight[tap]
-            leftIndex++
-            if (leftIndex == combinedTapCount) leftIndex = 0
-            rightIndex++
-            if (rightIndex == combinedTapCount) rightIndex = 0
-        }
-
-        leftOutput = pendingLeft[pendingRead].toDouble()
-        rightOutput = pendingRight[pendingRead].toDouble()
-        pendingLeft[pendingRead] = 0f
-        pendingRight[pendingRead] = 0f
-        pendingRead++
-        if (pendingRead == combinedTapCount) pendingRead = 0
+        delayBuffer[writeIndex] = input.toFloat()
+        leftOutput = readDelayed(currentLeftDelay) * currentLeftGain
+        rightOutput = readDelayed(currentRightDelay) * currentRightGain
+        writeIndex++
+        if (writeIndex == delayBuffer.size) writeIndex = 0
     }
 
-    private fun buildDelayedFilter(aligned: FloatArray, delaySamples: Float, output: FloatArray) {
-        output.fill(0f)
+    private fun readDelayed(delaySamples: Float): Double {
         val whole = delaySamples.toInt().coerceIn(0, dataset.maxInterauralDelaySamples)
-        val fraction = (delaySamples - whole).coerceIn(0f, 0.999999f)
+        val fraction = (delaySamples - whole).coerceIn(0.0f, 0.999999f)
         val phase = (fraction * FRACTIONAL_DELAY_PHASES).toInt().coerceIn(0, FRACTIONAL_DELAY_PHASES - 1)
-        val delayKernel = FRACTIONAL_DELAY_TABLE[phase]
-        for (sourceTap in 0 until taps) {
-            val source = aligned[sourceTap]
-            if (source == 0f) continue
-            val base = whole + sourceTap
-            for (delayTap in 0 until FRACTIONAL_DELAY_TAPS) {
-                output[base + delayTap] += source * delayKernel[delayTap]
-            }
+        val kernel = FRACTIONAL_DELAY_TABLE[phase]
+        var sum = 0.0
+        for (tap in 0 until FRACTIONAL_DELAY_TAPS) {
+            var index = writeIndex - whole - tap
+            if (index < 0) index += delayBuffer.size
+            sum += delayBuffer[index].toDouble() * kernel[tap]
         }
+        return sum
     }
 
     fun reset() {
-        pendingLeft.fill(0f)
-        pendingRight.fill(0f)
-        pendingRead = 0
+        delayBuffer.fill(0.0f)
+        writeIndex = 0
         filtersInitialized = false
-        targetLeft.fill(0f)
-        targetRight.fill(0f)
-        currentLeft.fill(0f)
-        currentRight.fill(0f)
-        targetItd.fill(0f)
-        currentItd.fill(0f)
-        combinedLeft.fill(0f)
-        combinedRight.fill(0f)
+        currentLeftDelay = 0.0f
+        currentRightDelay = 0.0f
+        targetItd.fill(0.0f)
+        currentLeftGain = 1.0f
+        currentRightGain = 1.0f
+        targetLeftGain = 1.0f
+        targetRightGain = 1.0f
+        targetLeft.fill(0.0f)
+        targetRight.fill(0.0f)
         leftOutput = 0.0
         rightOutput = 0.0
     }
 
     companion object {
-        private const val FILTER_MORPH_SECONDS = 0.015
+        private const val CUE_MORPH_SECONDS = 0.015
         private const val FRACTIONAL_DELAY_TAPS = 49
         private const val FRACTIONAL_DELAY_PHASES = 1024
         private val FRACTIONAL_DELAY_TABLE: Array<FloatArray> = buildFractionalDelayTable()
