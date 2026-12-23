@@ -251,7 +251,7 @@ class EightDExperienceDsp(
                                 val frameCount = info.size / frameBytes
 
                                 check(decoded.size.toLong() + frameCount <=
-                                    outputSampleRate.toLong() * 30L) {
+                                    outputSampleRate.toLong() * 36L) {
                                     "Decoded 8D loop exceeds 30 seconds"
                                 }
 
