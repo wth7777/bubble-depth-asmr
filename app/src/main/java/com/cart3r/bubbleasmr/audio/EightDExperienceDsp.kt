@@ -63,7 +63,6 @@ class EightDExperienceDsp(
 ) {
     private val hrtfRenderer = HrtfBinauralRenderer(hrtfDataset, sampleRate)
     private val musicPcm: FloatArray
-    private var musicReadIndex = 0L
 
     private data class Command(
         val enabled: Boolean,
@@ -353,37 +352,8 @@ class EightDExperienceDsp(
     private fun nextMusicSample(): Double {
         val size = musicPcm.size
         if (size == 0) return 0.0
-
-        val crossfadeFrames = minOf(
-            (sampleRate * 0.020).toInt(),
-            size / 4
-        )
-
-        val index = musicReadIndex.toInt().coerceIn(0, size - 1)
-        val tailStart = size - crossfadeFrames
-
-        val sample = if (
-            crossfadeFrames > 1 &&
-            index >= tailStart
-        ) {
-            val fadePosition = index - tailStart
-            val progress = fadePosition.toDouble() /
-                (crossfadeFrames - 1).toDouble()
-
-            val tail = musicPcm[index].toDouble()
-            val head = musicPcm[fadePosition].toDouble()
-            tail * (1.0 - progress) + head * progress
-        } else {
-            musicPcm[index].toDouble()
-        }
-
-        musicReadIndex++
-
-        if (musicReadIndex >= size) {
-            musicReadIndex = crossfadeFrames.toLong()
-        }
-
-        return sample
+        val index = (orbitSample % size).toInt().coerceIn(0, size - 1)
+        return musicPcm[index].toDouble()
     }
 
     fun setEnabled(enabled: Boolean, volume: Float = DEFAULT_VOLUME.toFloat()) {
@@ -396,7 +366,6 @@ class EightDExperienceDsp(
         if (command != null) {
             if (command.enabled && !active) {
                 orbitSample = 0L
-                musicReadIndex = 0
                 sourceDelay.fill(0.0); sourceWrite = 0
                 for (buffer in combBuffers) buffer.fill(0.0)
                 combIndices.fill(0); combDamping.fill(0.0)
