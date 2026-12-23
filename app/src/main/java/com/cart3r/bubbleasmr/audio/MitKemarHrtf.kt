@@ -428,7 +428,7 @@ class HrtfBinauralRenderer(
     }
 
     companion object {
-        private const val FILTER_MORPH_SECONDS = 0.035
+        private const val FILTER_MORPH_SECONDS = 0.015
         private const val FRACTIONAL_DELAY_TAPS = 49
         private const val FRACTIONAL_DELAY_PHASES = 1024
         private val FRACTIONAL_DELAY_TABLE: Array<FloatArray> = buildFractionalDelayTable()
