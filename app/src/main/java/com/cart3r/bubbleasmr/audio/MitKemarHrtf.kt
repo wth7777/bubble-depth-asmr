@@ -6,6 +6,7 @@ import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.exp
 import kotlin.math.max
+import kotlin.math.PI
 import kotlin.math.sin
 import kotlin.math.sqrt
 
@@ -28,6 +29,10 @@ class MitKemarHrtfDataset private constructor(
     // spherical Voronoi boundaries, most audibly in the rear hemisphere.
     private val leftPeaks = IntArray(measurementCount) { peakIndex(left, it * tapCount) }
     private val rightPeaks = IntArray(measurementCount) { peakIndex(right, it * tapCount) }
+    /** Maximum measured interaural onset difference; barycentric ITD stays within this bound. */
+    val maxInterauralDelaySamples: Int = (0 until measurementCount).maxOf {
+        abs(leftPeaks[it] - rightPeaks[it])
+    }
     // Reused on the audio thread: no per-block mesh lookup allocations.
     private val meshVertexScratch = IntArray(3)
     private val meshWeightScratch = FloatArray(3)
@@ -40,6 +45,34 @@ class MitKemarHrtfDataset private constructor(
      * delay is restored, retaining measured interaural timing.
      */
     fun interpolate(azimuthRadians: Double, elevationRadians: Double, outLeft: FloatArray, outRight: FloatArray) {
+        interpolateInternal(azimuthRadians, elevationRadians, outLeft, outRight, null)
+    }
+
+    /**
+     * Interpolate onset-aligned HRIRs and return the relative interaural delay
+     * separately. The renderer smooths that scalar ITD trajectory and rebuilds
+     * a windowed-sinc fractional-delay filter, rather than morphing HRIRs that
+     * contain different ear delays (which can create comb-filter coloration).
+     * delayOut[0] is the left-ear delay and delayOut[1] is the right-ear delay.
+     */
+    internal fun interpolateForMovingRenderer(
+        azimuthRadians: Double,
+        elevationRadians: Double,
+        outLeft: FloatArray,
+        outRight: FloatArray,
+        delayOut: FloatArray
+    ) {
+        require(delayOut.size >= 2)
+        interpolateInternal(azimuthRadians, elevationRadians, outLeft, outRight, delayOut)
+    }
+
+    private fun interpolateInternal(
+        azimuthRadians: Double,
+        elevationRadians: Double,
+        outLeft: FloatArray,
+        outRight: FloatArray,
+        delayOut: FloatArray?
+    ) {
         require(outLeft.size >= tapCount && outRight.size >= tapCount)
         val ce = cos(elevationRadians)
         val x = (ce * sin(azimuthRadians)).toFloat()
@@ -47,7 +80,7 @@ class MitKemarHrtfDataset private constructor(
         val z = (ce * cos(azimuthRadians)).toFloat()
         val mesh = sphericalMesh
         if (mesh == null) {
-            interpolateInverseDistance(x, y, z, outLeft, outRight)
+            interpolateInverseDistance(x, y, z, outLeft, outRight, delayOut)
             return
         }
         check(mesh.locate(x, y, z, meshVertexScratch, meshWeightScratch) >= 0) { "KEMAR spherical mesh did not cover requested direction" }
@@ -58,18 +91,27 @@ class MitKemarHrtfDataset private constructor(
         val base0 = i0 * tapCount; val base1 = i1 * tapCount; val base2 = i2 * tapCount
         val peakL0 = leftPeaks[i0]; val peakL1 = leftPeaks[i1]; val peakL2 = leftPeaks[i2]
         val peakR0 = rightPeaks[i0]; val peakR1 = rightPeaks[i1]; val peakR2 = rightPeaks[i2]
+        if (delayOut != null) {
+            val itd = delayL - delayR
+            delayOut[0] = max(0.0, itd).toFloat()
+            delayOut[1] = max(0.0, -itd).toFloat()
+        }
         for (tap in 0 until tapCount) {
-            outLeft[tap] = (w0 * sampleLinear(left, base0, tap - delayL + peakL0) +
-                w1 * sampleLinear(left, base1, tap - delayL + peakL1) +
-                w2 * sampleLinear(left, base2, tap - delayL + peakL2)).toFloat()
-            outRight[tap] = (w0 * sampleLinear(right, base0, tap - delayR + peakR0) +
-                w1 * sampleLinear(right, base1, tap - delayR + peakR1) +
-                w2 * sampleLinear(right, base2, tap - delayR + peakR2)).toFloat()
+            val leftOffset = if (delayOut == null) -delayL else 0.0
+            val rightOffset = if (delayOut == null) -delayR else 0.0
+            outLeft[tap] = (w0 * sampleLinear(left, base0, tap + leftOffset + peakL0) +
+                w1 * sampleLinear(left, base1, tap + leftOffset + peakL1) +
+                w2 * sampleLinear(left, base2, tap + leftOffset + peakL2)).toFloat()
+            outRight[tap] = (w0 * sampleLinear(right, base0, tap + rightOffset + peakR0) +
+                w1 * sampleLinear(right, base1, tap + rightOffset + peakR1) +
+                w2 * sampleLinear(right, base2, tap + rightOffset + peakR2)).toFloat()
         }
     }
 
     /** Compatibility path used only by explicitly mesh-free synthetic parser fixtures. */
-    private fun interpolateInverseDistance(x: Float, y: Float, z: Float, outLeft: FloatArray, outRight: FloatArray) {
+    private fun interpolateInverseDistance(
+        x: Float, y: Float, z: Float, outLeft: FloatArray, outRight: FloatArray, delayOut: FloatArray?
+    ) {
         var totalWeight = 0.0; var delayL = 0.0; var delayR = 0.0
         for (measurement in 0 until measurementCount) {
             val d = measurement * 3
@@ -79,6 +121,11 @@ class MitKemarHrtfDataset private constructor(
             totalWeight += weight; delayL += weight * leftPeaks[measurement]; delayR += weight * rightPeaks[measurement]
         }
         delayL /= totalWeight; delayR /= totalWeight
+        if (delayOut != null) {
+            val itd = delayL - delayR
+            delayOut[0] = max(0.0, itd).toFloat()
+            delayOut[1] = max(0.0, -itd).toFloat()
+        }
         for (tap in 0 until tapCount) {
             var sumL = 0.0; var sumR = 0.0
             for (measurement in 0 until measurementCount) {
@@ -87,8 +134,12 @@ class MitKemarHrtfDataset private constructor(
                 val chordSquared = max(1.0e-12, 2.0 - 2.0 * dot)
                 val weight = 1.0 / (chordSquared * chordSquared) / totalWeight
                 val base = measurement * tapCount
-                sumL += weight * sampleLinear(left, base, tap - delayL + leftPeaks[measurement])
-                sumR += weight * sampleLinear(right, base, tap - delayR + rightPeaks[measurement])
+                val leftOffset = if (delayOut == null) -delayL else 0.0
+                val rightOffset = if (delayOut == null) -delayR else 0.0
+                val leftPosition = tap + leftOffset + leftPeaks[measurement]
+                val rightPosition = tap + rightOffset + rightPeaks[measurement]
+                sumL += weight * sampleLinear(left, base, leftPosition)
+                sumR += weight * sampleLinear(right, base, rightPosition)
             }
             outLeft[tap] = sumL.toFloat(); outRight[tap] = sumR.toFloat()
         }
@@ -266,11 +317,17 @@ class HrtfBinauralRenderer(
     private val targetRight = FloatArray(taps)
     private val currentLeft = FloatArray(taps)
     private val currentRight = FloatArray(taps)
+    private val targetItd = FloatArray(2)
+    private val currentItd = FloatArray(2)
+    private val combinedTapCount = taps + FRACTIONAL_DELAY_TAPS - 1 + dataset.maxInterauralDelaySamples
+    private val combinedLeft = FloatArray(combinedTapCount)
+    private val combinedRight = FloatArray(combinedTapCount)
 
-    // Contributions from earlier input samples whose HRIR tails have not finished.
-    // The current slot is read and cleared once per sample; future taps wrap around.
-    private val pendingLeft = FloatArray(taps)
-    private val pendingRight = FloatArray(taps)
+    // Contributions from earlier input samples whose complete, direction-stamped
+    // HRIR + ITD tails have not finished. The combined filter is stamped once per
+    // input sample, so later direction changes cannot reinterpret old contributions.
+    private val pendingLeft = FloatArray(combinedTapCount)
+    private val pendingRight = FloatArray(combinedTapCount)
     private var pendingRead = 0
     private var filtersInitialized = false
 
@@ -284,41 +341,49 @@ class HrtfBinauralRenderer(
         require(taps == MitKemarHrtfDataset.EXPECTED_TAPS)
     }
 
-    /** Call once per render block; the incoming HRIR target is smoothed over ~35 ms. */
+    /** Call once per render block; aligned HRIR shape and scalar ITD morph over ~35 ms. */
     fun updateDirection(azimuthRadians: Double, elevationRadians: Double, frameCount: Int) {
-        dataset.interpolate(azimuthRadians, elevationRadians, targetLeft, targetRight)
+        dataset.interpolateForMovingRenderer(
+            azimuthRadians, elevationRadians, targetLeft, targetRight, targetItd
+        )
         if (!filtersInitialized) {
             for (tap in 0 until taps) {
                 currentLeft[tap] = targetLeft[tap]
                 currentRight[tap] = targetRight[tap]
             }
+            currentItd[0] = targetItd[0]
+            currentItd[1] = targetItd[1]
             filtersInitialized = true
-            return
+        } else {
+            val blockSeconds = frameCount.coerceAtLeast(1).toDouble() / sampleRate
+            val alpha = (1.0 - exp(-blockSeconds / FILTER_MORPH_SECONDS)).toFloat()
+            for (tap in 0 until taps) {
+                currentLeft[tap] += (targetLeft[tap] - currentLeft[tap]) * alpha
+                currentRight[tap] += (targetRight[tap] - currentRight[tap]) * alpha
+            }
+            currentItd[0] += (targetItd[0] - currentItd[0]) * alpha
+            currentItd[1] += (targetItd[1] - currentItd[1]) * alpha
         }
-        val blockSeconds = frameCount.coerceAtLeast(1).toDouble() / sampleRate
-        val alpha = (1.0 - exp(-blockSeconds / FILTER_MORPH_SECONDS)).toFloat()
-        for (tap in 0 until taps) {
-            currentLeft[tap] += (targetLeft[tap] - currentLeft[tap]) * alpha
-            currentRight[tap] += (targetRight[tap] - currentRight[tap]) * alpha
-        }
+        buildDelayedFilter(currentLeft, currentItd[0], combinedLeft)
+        buildDelayedFilter(currentRight, currentItd[1], combinedRight)
     }
 
     /**
      * Process one mono input sample into anatomically ordered left/right outputs.
-     * Each input sample stamps its current HRIR into the future-output ring. Existing
-     * contributions are never reinterpreted using a later direction's filter.
+     * Each input sample stamps the complete current aligned-HRIR + fractional-ITD
+     * filter into the future-output ring. Existing tails remain immutable.
      */
     fun processSample(input: Double) {
         val sample = input.toFloat()
         var leftIndex = pendingRead
         var rightIndex = pendingRead
-        for (tap in 0 until taps) {
-            pendingLeft[leftIndex] += sample * currentLeft[tap]
-            pendingRight[rightIndex] += sample * currentRight[tap]
+        for (tap in 0 until combinedTapCount) {
+            pendingLeft[leftIndex] += sample * combinedLeft[tap]
+            pendingRight[rightIndex] += sample * combinedRight[tap]
             leftIndex++
-            if (leftIndex == taps) leftIndex = 0
+            if (leftIndex == combinedTapCount) leftIndex = 0
             rightIndex++
-            if (rightIndex == taps) rightIndex = 0
+            if (rightIndex == combinedTapCount) rightIndex = 0
         }
 
         leftOutput = pendingLeft[pendingRead].toDouble()
@@ -326,7 +391,23 @@ class HrtfBinauralRenderer(
         pendingLeft[pendingRead] = 0f
         pendingRight[pendingRead] = 0f
         pendingRead++
-        if (pendingRead == taps) pendingRead = 0
+        if (pendingRead == combinedTapCount) pendingRead = 0
+    }
+
+    private fun buildDelayedFilter(aligned: FloatArray, delaySamples: Float, output: FloatArray) {
+        output.fill(0f)
+        val whole = delaySamples.toInt().coerceIn(0, dataset.maxInterauralDelaySamples)
+        val fraction = (delaySamples - whole).coerceIn(0f, 0.999999f)
+        val phase = (fraction * FRACTIONAL_DELAY_PHASES).toInt().coerceIn(0, FRACTIONAL_DELAY_PHASES - 1)
+        val delayKernel = FRACTIONAL_DELAY_TABLE[phase]
+        for (sourceTap in 0 until taps) {
+            val source = aligned[sourceTap]
+            if (source == 0f) continue
+            val base = whole + sourceTap
+            for (delayTap in 0 until FRACTIONAL_DELAY_TAPS) {
+                output[base + delayTap] += source * delayKernel[delayTap]
+            }
+        }
     }
 
     fun reset() {
@@ -334,13 +415,43 @@ class HrtfBinauralRenderer(
         pendingRight.fill(0f)
         pendingRead = 0
         filtersInitialized = false
-        currentLeft.fill(0f)
-        currentRight.fill(0f)
         targetLeft.fill(0f)
         targetRight.fill(0f)
+        currentLeft.fill(0f)
+        currentRight.fill(0f)
+        targetItd.fill(0f)
+        currentItd.fill(0f)
+        combinedLeft.fill(0f)
+        combinedRight.fill(0f)
         leftOutput = 0.0
         rightOutput = 0.0
     }
 
-    companion object { private const val FILTER_MORPH_SECONDS = 0.035 }
+    companion object {
+        private const val FILTER_MORPH_SECONDS = 0.035
+        private const val FRACTIONAL_DELAY_TAPS = 49
+        private const val FRACTIONAL_DELAY_PHASES = 1024
+        private val FRACTIONAL_DELAY_TABLE: Array<FloatArray> = buildFractionalDelayTable()
+
+        private fun buildFractionalDelayTable(): Array<FloatArray> {
+            val table = Array(FRACTIONAL_DELAY_PHASES) { FloatArray(FRACTIONAL_DELAY_TAPS) }
+            for (phase in 0 until FRACTIONAL_DELAY_PHASES) {
+                val fraction = phase.toDouble() / FRACTIONAL_DELAY_PHASES
+                val center = (FRACTIONAL_DELAY_TAPS - 1) * 0.5 + fraction
+                val coefficients = table[phase]
+                var total = 0.0
+                for (tap in 0 until FRACTIONAL_DELAY_TAPS) {
+                    val x = tap - center
+                    val sinc = if (abs(x) < 1.0e-12) 1.0 else sin(PI * x) / (PI * x)
+                    val windowPosition = 2.0 * PI * tap / (FRACTIONAL_DELAY_TAPS - 1)
+                    val window = 0.42 - 0.5 * cos(windowPosition) + 0.08 * cos(2.0 * windowPosition)
+                    val value = sinc * window
+                    coefficients[tap] = value.toFloat()
+                    total += value
+                }
+                for (tap in coefficients.indices) coefficients[tap] = (coefficients[tap] / total).toFloat()
+            }
+            return table
+        }
+    }
 }
