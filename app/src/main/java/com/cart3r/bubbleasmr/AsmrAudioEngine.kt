@@ -988,10 +988,10 @@ class AsmrAudioEngine(context: Context) : SleepAudioParticipant {
                 // Keep 8D on its own gain path: the Sound Settings timer and stereo
                 // headphone route apply, but the unrelated sound-playground master
                 // slider and binaural preset state do not.
-                val eightDLeft = eightDBuffer[i * 2].toDouble() * binauralGroupGain * binauralRouteGain
-                val eightDRight = eightDBuffer[i * 2 + 1].toDouble() * binauralGroupGain * binauralRouteGain
-                val customSongLeft = customSongBuffer[i * 2].toDouble() * binauralGroupGain * binauralRouteGain
-                val customSongRight = customSongBuffer[i * 2 + 1].toDouble() * binauralGroupGain * binauralRouteGain
+                val eightDLeft = kotlin.math.tanh(eightDBuffer[i * 2].toDouble() * 1.5) * binauralGroupGain * binauralRouteGain
+                val eightDRight = kotlin.math.tanh(eightDBuffer[i * 2 + 1].toDouble() * 1.5) * binauralGroupGain * binauralRouteGain
+                val customSongLeft = kotlin.math.tanh(customSongBuffer[i * 2].toDouble() * 1.5) * binauralGroupGain * binauralRouteGain
+                val customSongRight = kotlin.math.tanh(customSongBuffer[i * 2 + 1].toDouble() * 1.5) * binauralGroupGain * binauralRouteGain
                 buffer[i * 2] = (tanh(left) * masterGain + eightDLeft + customSongLeft + tanh(healingLeft) * healingGain).toFloat()
                 buffer[i * 2 + 1] = (tanh(right) * masterGain + eightDRight + customSongRight + tanh(healingRight) * healingGain).toFloat()
                 healingBuffer[i * 2] = tanh(healingLeft).toFloat()
