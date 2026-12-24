@@ -26,6 +26,8 @@ import com.cart3r.bubbleasmr.audio.SleepAudioParticipant
 import com.cart3r.bubbleasmr.audio.BinauralBeatSynthesizer
 import com.cart3r.bubbleasmr.audio.BinauralBeatPresets
 import com.cart3r.bubbleasmr.audio.EightDExperienceDsp
+import com.cart3r.bubbleasmr.audio.CustomSong8DSession
+import com.cart3r.bubbleasmr.audio.MediaCodecStereoPcmDecoder
 import com.cart3r.bubbleasmr.audio.MitKemarHrtfDataset
 import com.cart3r.bubbleasmr.audio.StillwaterPlaybackService
 
@@ -383,6 +385,8 @@ class AsmrAudioEngine(context: Context) : SleepAudioParticipant {
     )
     private val eightDExperience = EightDExperienceDsp(sampleRate, eightDHrtfDataset, appContext)
     private val eightDBuffer = FloatArray(512 * 2)
+    /** A selected custom-song session temporarily owns the 8D source slot; the built-in salsa clock is frozen, not reset. */
+    @Volatile private var customSong8DSession: CustomSong8DSession? = null
     /** User-controlled binaural amplitude (0.0-0.15), independent of Sleep Timer group gain. */
     @Volatile private var binauralAmplitude = 0.06f
     /** Sleep Timer group envelope gain applied to binaural output. */
@@ -479,6 +483,7 @@ class AsmrAudioEngine(context: Context) : SleepAudioParticipant {
         val frames = 512
         val buffer = FloatArray(frames * 2)
         val healingBuffer = FloatArray(frames * 2)
+        val customSongBuffer = FloatArray(frames * 2)
         val healingFrequencies = doubleArrayOf(
             174.0, 285.0, 396.0, 417.0, 528.0,
             639.0, 741.0, 852.0, 963.0, 1074.0,
@@ -582,8 +587,17 @@ class AsmrAudioEngine(context: Context) : SleepAudioParticipant {
             // block and repeatedly summed all 512 samples into each output frame.
             for (j in binauralBuffer.indices) binauralBuffer[j] = 0f
             binauralSynthesizer.renderInto(binauralBuffer, frames)
-            for (j in eightDBuffer.indices) eightDBuffer[j] = 0f
-            eightDExperience.renderInto(eightDBuffer, frames)
+            val selectedCustomSong = customSong8DSession
+            if (selectedCustomSong == null) {
+                for (j in customSongBuffer.indices) customSongBuffer[j] = 0f
+                for (j in eightDBuffer.indices) eightDBuffer[j] = 0f
+                eightDExperience.renderInto(eightDBuffer, frames)
+            } else {
+                // Do not advance the built-in 33-second salsa DSP while the custom
+                // song owns the 8D slot. It resumes at the exact frozen sample on Stop.
+                for (j in eightDBuffer.indices) eightDBuffer[j] = 0f
+                selectedCustomSong.renderInto(customSongBuffer, frames)
+            }
 
             for (i in 0 until frames) {
                 val master = ambientVolume.coerceIn(0f, 1f).toDouble()
@@ -976,8 +990,10 @@ class AsmrAudioEngine(context: Context) : SleepAudioParticipant {
                 // slider and binaural preset state do not.
                 val eightDLeft = eightDBuffer[i * 2].toDouble() * binauralGroupGain * binauralRouteGain
                 val eightDRight = eightDBuffer[i * 2 + 1].toDouble() * binauralGroupGain * binauralRouteGain
-                buffer[i * 2] = (tanh(left) * masterGain + eightDLeft + tanh(healingLeft) * healingGain).toFloat()
-                buffer[i * 2 + 1] = (tanh(right) * masterGain + eightDRight + tanh(healingRight) * healingGain).toFloat()
+                val customSongLeft = customSongBuffer[i * 2].toDouble() * binauralGroupGain * binauralRouteGain
+                val customSongRight = customSongBuffer[i * 2 + 1].toDouble() * binauralGroupGain * binauralRouteGain
+                buffer[i * 2] = (tanh(left) * masterGain + eightDLeft + customSongLeft + tanh(healingLeft) * healingGain).toFloat()
+                buffer[i * 2 + 1] = (tanh(right) * masterGain + eightDRight + customSongRight + tanh(healingRight) * healingGain).toFloat()
                 healingBuffer[i * 2] = tanh(healingLeft).toFloat()
                 healingBuffer[i * 2 + 1] = tanh(healingRight).toFloat()
                 clock += 1.0 / sampleRate
@@ -1062,6 +1078,7 @@ class AsmrAudioEngine(context: Context) : SleepAudioParticipant {
 
     /** SleepAudioParticipant: release all resources. */
     override fun release() {
+        stopCustomSong8D()
         running = false
         sliderPreviewActive = false
         thread?.join(500)
@@ -1117,7 +1134,42 @@ class AsmrAudioEngine(context: Context) : SleepAudioParticipant {
         )
     }
 
-    /** Enable the standalone 8D seed-shaker experience without changing binaural presets. */
+    /** Create a private streaming session using the same measured KEMAR data and shared AudioTrack. */
+    fun createCustomSong8DSession(uri: Uri, listener: MediaCodecStereoPcmDecoder.Listener): CustomSong8DSession {
+        stopCustomSong8D()
+        return CustomSong8DSession(appContext, uri, eightDHrtfDataset, listener).also {
+            it.setVolume(eightDVolume)
+            customSong8DSession = it
+        }
+    }
+
+    fun currentCustomSong8DSession(): CustomSong8DSession? = customSong8DSession
+
+    fun playCustomSong8D(): Boolean {
+        val session = customSong8DSession ?: return false
+        val accepted = if (session.isComplete) {
+            session.replayFromStart()
+            true
+        } else session.play()
+        if (accepted && !running) start()
+        return accepted
+    }
+
+    fun pauseCustomSong8D() { customSong8DSession?.pause() }
+
+    fun seekCustomSong8D(positionMs: Long): Long {
+        val session = customSong8DSession ?: return -1L
+        if (!running) start()
+        return session.seekTo(positionMs)
+    }
+
+    fun stopCustomSong8D() {
+        val previous = customSong8DSession
+        customSong8DSession = null
+        previous?.close()
+    }
+
+    /** Enable the built-in 8D salsa experience without changing binaural presets. */
     fun setEightDEnabled(enabled: Boolean) {
         eightDEnabled = enabled
         eightDExperience.setEnabled(enabled, eightDVolume)
@@ -1128,6 +1180,7 @@ class AsmrAudioEngine(context: Context) : SleepAudioParticipant {
     fun setEightDVolume(volume: Float) {
         eightDVolume = volume.coerceIn(0f, EightDExperienceDsp.MAX_VOLUME.toFloat())
         eightDExperience.setEnabled(eightDEnabled, eightDVolume)
+        customSong8DSession?.setVolume(eightDVolume)
     }
     @Volatile private var eightDEnabled = false
 
@@ -1214,6 +1267,7 @@ class AsmrAudioEngine(context: Context) : SleepAudioParticipant {
 
         monoOutput = monoSetting || !headphoneType || !supportsStereo
         binauralRouteGain = if (monoOutput) 0f else 1f
+        if (monoOutput) customSong8DSession?.takeIf { it.isPlaying }?.pause()
         val routeSignature = "${!monoOutput}:${routed?.type}:${channelCounts?.contentToString()}:$monoSetting"
         if (routeSignature != lastBinauralRouteSignature) {
             lastBinauralRouteSignature = routeSignature

@@ -26,7 +26,11 @@ import com.cart3r.bubbleasmr.audio.SleepTimerController
 import com.cart3r.bubbleasmr.audio.StillwaterAudioSession
 import com.cart3r.bubbleasmr.audio.StillwaterPlaybackService
 import com.cart3r.bubbleasmr.audio.BinauralBeatPresets
+import com.cart3r.bubbleasmr.audio.CustomSong8DSession
+import com.cart3r.bubbleasmr.audio.MediaCodecStereoPcmDecoder
 import com.cart3r.bubbleasmr.ui.BinauralBeatPanel
+import com.cart3r.bubbleasmr.ui.CustomSong8DPanel
+import com.cart3r.bubbleasmr.ui.CustomSong8DPanelState
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -430,6 +434,15 @@ private fun StillwaterApp(audio: AsmrAudioEngine, prefs: android.content.SharedP
     var eightDEnabled by remember { mutableStateOf(prefs.getBoolean("eight_d_enabled", false)) }
     var eightDVolume by remember { mutableStateOf(prefs.getFloat("eight_d_volume", 0.045f).coerceIn(0f, 0.10f)) }
     var stereoAvailable by remember { mutableStateOf(audio.isBinauralAvailable()) }
+    var customSongSession by remember { mutableStateOf<CustomSong8DSession?>(null) }
+    var customSongName by remember { mutableStateOf<String?>(null) }
+    var customSongDurationMs by remember { mutableStateOf(0L) }
+    var customSongPositionMs by remember { mutableStateOf(0L) }
+    var customSongPreparing by remember { mutableStateOf(false) }
+    var customSongPrepared by remember { mutableStateOf(false) }
+    var customSongPlaying by remember { mutableStateOf(false) }
+    var customSongComplete by remember { mutableStateOf(false) }
+    var customSongError by remember { mutableStateOf<String?>(null) }
     val coloredNoiseNames = listOf("Brown Noise", "Pink Noise", "White Noise")
     val coloredNoiseSubtitles = listOf("Deep, exhaust-fan-like rumble", "Soft, balanced broadband wash", "Even, airy broadband hiss")
     val coloredNoiseVolumes = remember { mutableStateListOf(*(0..2).map { prefs.getFloat("luminous_noise_volume_$it", 0.42f) }.toTypedArray()) }
@@ -447,12 +460,13 @@ private fun StillwaterApp(audio: AsmrAudioEngine, prefs: android.content.SharedP
     // Promote the audio owner to a media-playback foreground service while a drift
     // or any Sound Settings source is active, so screen-off playback is not throttled.
     LaunchedEffect(
-        sleepService, playing, binauralEnabled, eightDEnabled, stereoAvailable, healingEnabledMask, sleepTimerFinished,
+        sleepService, playing, binauralEnabled, eightDEnabled, customSongPlaying, customSongPreparing, stereoAvailable, healingEnabledMask, sleepTimerFinished,
         oggEnabled.toList(), coloredNoiseEnabled.toList(), underwaterEnabled
     ) {
         sleepService?.setPlaybackActive(
             playing || (!sleepTimerFinished &&
-                ((binauralEnabled && stereoAvailable) || (eightDEnabled && stereoAvailable) || healingEnabledMask != 0 ||
+                ((binauralEnabled && stereoAvailable) || (eightDEnabled && stereoAvailable) ||
+                    ((customSongPlaying || customSongPreparing) && stereoAvailable) || healingEnabledMask != 0 ||
                     oggEnabled.any { it } || coloredNoiseEnabled.any { it } || underwaterEnabled))
         )
     }
@@ -494,6 +508,21 @@ private fun StillwaterApp(audio: AsmrAudioEngine, prefs: android.content.SharedP
     LaunchedEffect(eightDEnabled, eightDVolume, stereoAvailable) {
         audio.setEightDVolume(eightDVolume)
         audio.setEightDEnabled(eightDEnabled && stereoAvailable)
+    }
+    LaunchedEffect(customSongSession) {
+        while (customSongSession != null) {
+            val session = customSongSession
+            if (session != null) {
+                customSongPositionMs = session.positionMs
+                customSongPlaying = session.isPlaying
+                customSongComplete = session.isComplete
+                customSongPrepared = session.isPrepared
+                if (session.isComplete && customSongDurationMs > 0L) {
+                    customSongPositionMs = customSongDurationMs
+                }
+            }
+            delay(100L)
+        }
     }
     LaunchedEffect(expandedSoundSection) {
         if (expandedSoundSection != null) {
@@ -1237,8 +1266,8 @@ private fun StillwaterApp(audio: AsmrAudioEngine, prefs: android.content.SharedP
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Column(Modifier.weight(1f)) {
-                                    Text("8D EXPERIENCE", color = binauralGold, fontSize = 11.sp, letterSpacing = 1.8.sp, fontWeight = FontWeight.SemiBold)
-                                    Text("A soft seed shaker circles around you · 35-second orbit", color = binauralMist, fontSize = 11.sp)
+                                    Text("8D SALSA EXPERIENCE", color = binauralGold, fontSize = 11.sp, letterSpacing = 1.8.sp, fontWeight = FontWeight.SemiBold)
+                                    Text("Warm, rhythmic salsa percussion · immersive 360° spatial journey", color = binauralMist, fontSize = 11.sp)
                                 }
                                 Switch(
                                     checked = eightDEnabled,
@@ -1269,9 +1298,92 @@ private fun StillwaterApp(audio: AsmrAudioEngine, prefs: android.content.SharedP
                                 enabled = stereoAvailable
                             )
                             Text(
-                                if (stereoAvailable) "Use stereo headphones. The motion is slow and continuous, with a gentle fade in and out. This control does not alter any binaural preset." else "Connect stereo headphones to use the 8D Experience.",
+                                if (stereoAvailable) "Use stereo headphones for the salsa's smooth 360° journey. This experience is independent of all binaural presets." else "Connect stereo headphones to use the 8D Salsa Experience.",
                                 color = binauralMist.copy(alpha = 0.78f),
                                 fontSize = 10.sp
+                            )
+                            Spacer(Modifier.height(10.dp))
+                            CustomSong8DPanel(
+                                state = CustomSong8DPanelState(
+                                    trackName = customSongName,
+                                    durationMs = customSongDurationMs,
+                                    positionMs = customSongPositionMs,
+                                    isPreparing = customSongPreparing,
+                                    isPrepared = customSongPrepared,
+                                    isPlaying = customSongPlaying,
+                                    isComplete = customSongComplete,
+                                    stereoAvailable = stereoAvailable,
+                                    errorMessage = customSongError
+                                ),
+                                onSongSelected = { uri, name ->
+                                    audio.stopCustomSong8D()
+                                    customSongName = name
+                                    customSongDurationMs = 0L
+                                    customSongPositionMs = 0L
+                                    customSongPreparing = true
+                                    customSongPrepared = false
+                                    customSongPlaying = false
+                                    customSongComplete = false
+                                    customSongError = null
+                                    customSongSession = audio.createCustomSong8DSession(
+                                        uri,
+                                        object : MediaCodecStereoPcmDecoder.Listener {
+                                            override fun onPreparing() {
+                                                customSongPreparing = true
+                                                customSongPrepared = false
+                                            }
+                                            override fun onPrepared(durationMs: Long, seekPositionMs: Long) {
+                                                customSongDurationMs = durationMs
+                                                customSongPositionMs = seekPositionMs
+                                                customSongPreparing = false
+                                                customSongPrepared = true
+                                                customSongPlaying = customSongSession?.isPlaying == true
+                                            }
+                                            override fun onProgress(decodedPositionMs: Long) = Unit
+                                            override fun onCompleted() {
+                                                customSongPlaying = false
+                                                customSongComplete = true
+                                                customSongPositionMs = customSongDurationMs
+                                            }
+                                            override fun onError(message: String, cause: Throwable?) {
+                                                audio.stopCustomSong8D()
+                                                customSongSession = null
+                                                customSongPreparing = false
+                                                customSongPrepared = false
+                                                customSongPlaying = false
+                                                customSongError = message
+                                            }
+                                        }
+                                    )
+                                },
+                                onPlay = {
+                                    if (audio.playCustomSong8D()) {
+                                        customSongPlaying = true
+                                        customSongComplete = false
+                                    }
+                                },
+                                onPause = {
+                                    audio.pauseCustomSong8D()
+                                    customSongPlaying = false
+                                },
+                                onStop = {
+                                    audio.stopCustomSong8D()
+                                    customSongSession = null
+                                    customSongName = null
+                                    customSongDurationMs = 0L
+                                    customSongPositionMs = 0L
+                                    customSongPreparing = false
+                                    customSongPrepared = false
+                                    customSongPlaying = false
+                                    customSongComplete = false
+                                    customSongError = null
+                                },
+                                onSeek = { positionMs ->
+                                    customSongPreparing = true
+                                    customSongPrepared = false
+                                    customSongError = null
+                                    audio.seekCustomSong8D(positionMs)
+                                }
                             )
                         }
                     }
