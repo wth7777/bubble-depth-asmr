@@ -2775,7 +2775,7 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
                 float strandA=exp(-dA*35.0)*(0.72+0.28*cos(x*2.0+phase*0.08));
 """
 
-        private const val FRAGMENT_PART_B1A = """                float strandB=exp(-dB*35.0)*(0.72+0.28*sin(y*2.0-phase*0.07));
+        private const val FRAGMENT_PART_B1A_1 = """                float strandB=exp(-dB*35.0)*(0.72+0.28*sin(y*2.0-phase*0.07));
                 float crossing=exp(-dA*24.0-dB*24.0);
                 float overUnder=0.5+0.5*cos((x+y)*3.1415926+phase*0.11);
                 return clamp(strandA*(1.0-crossing*0.42*overUnder)+strandB*(1.0-crossing*0.42*(1.0-overUnder)),0.0,1.25);
@@ -3228,7 +3228,8 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
                         float radius=0.18+fi*0.105;
                         float ring=exp(-abs(r-radius)*48.0);
                         float segmentMask=0.65+0.35*cos(cell*0.261799+fi*0.7);
-                        float level=luminance*segmentMask;
+"""
+        private const val FRAGMENT_PART_B1A_2 = """                        float level=luminance*segmentMask;
                         rings+=ring*level;
                         ringColor+=palette(cell/segments+fi*0.13,fi,16.0)*ring*level*0.15;
                     }
@@ -3667,7 +3668,8 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
                 // Touch overlays keep using the unwarped screen coordinates so their
                 // origin remains pinned to the actual point of contact.
                 vec2 sculptCenter=vec2((uTouch.x-0.5)*aspect.x,0.5-uTouch.y);
-                vec2 sculptDelta=lrScreenUv-sculptCenter;
+"""
+        private const val FRAGMENT_PART_B1A_3 = """                vec2 sculptDelta=lrScreenUv-sculptCenter;
                 float sculptRadius=length(sculptDelta);
                 float sculptFalloff=exp(-sculptRadius*sculptRadius*5.8);
                 vec2 sculptTangent=vec2(-sculptDelta.y,sculptDelta.x);
@@ -3807,7 +3809,7 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
                     plane=mix(plane,kaleidoPlane,0.94);
                 }
     """
-        private const val FRAGMENT_PART_B2 = """            vec3 fractalSample=vec3(0.5,0.0,0.0);
+        private const val FRAGMENT_PART_B2_1 = """            vec3 fractalSample=vec3(0.5,0.0,0.0);
                 if(fractalWeight>0.001){
                     fractalSample=fractalField(plane,family,phase+mids*0.16+highs*0.055);
                 }
@@ -4215,7 +4217,8 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
                         float contactCorona=exp(-dot(delta,delta)*470.0);
                         float contactSpark=exp(-dot(delta,delta)*1720.0);
                         float electricalGain=dischargeFade*flicker*(0.88+musicEnergy*0.78);
-                        vec3 sceneBolt=touchScenePrimary(touchVariant*2.3+touchPhase*0.08,sceneType);
+"""
+        private const val FRAGMENT_PART_B2_2 = """                        vec3 sceneBolt=touchScenePrimary(touchVariant*2.3+touchPhase*0.08,sceneType);
                         vec3 sceneCorona=touchSceneAccent(touchVariant*1.7+touchPhase*0.05,sceneType);
                         vec3 hotWhite=vec3(0.96,0.98,1.0);
                         touchTint+=sceneBolt*(boltHalo*0.88+boltCorona*0.18)*electricalGain;
@@ -4606,7 +4609,8 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
                             field+=exp(-abs(r-target*0.55)*68.0)*0.24;
                             accent=exp(-abs(sin(m*a*0.5))*42.0)*exp(-abs(r-target*1.12)*28.0)*0.24;
                             response=strongLight;
-                        }else if(touchRealm==32){ // Fermat Spiral Convergence — three golden-spiral traces.
+"""
+        private const val FRAGMENT_PART_B2_3 = """                        }else if(touchRealm==32){ // Fermat Spiral Convergence — three golden-spiral traces.
                             float spiral=0.0;
                             for(int si=0;si<3;si++){
                                 float offset=float(si)*2.0943951+touchVariant*6.28318;
@@ -4671,13 +4675,17 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
             }"""
         // Assemble at runtime: never let Kotlin constant-fold the complete GLSL source
         // into one JVM CONSTANT_Utf8 entry (the class-file limit is 65,535 bytes).
-        private val FRAGMENT: String = buildString(FRAGMENT_PART_A.length + FRAGMENT_PART_B0.length + FRAGMENT_PART_B1.length + FRAGMENT_PART_B1A.length + FRAGMENT_PART_B1B.length + FRAGMENT_PART_B2.length) {
+        private val FRAGMENT: String = buildString(FRAGMENT_PART_A.length + FRAGMENT_PART_B0.length + FRAGMENT_PART_B1.length + FRAGMENT_PART_B1A_1.length + FRAGMENT_PART_B1A_2.length + FRAGMENT_PART_B1A_3.length + FRAGMENT_PART_B1B.length + FRAGMENT_PART_B2_1.length + FRAGMENT_PART_B2_2.length + FRAGMENT_PART_B2_3.length) {
             append(FRAGMENT_PART_A)
             append(FRAGMENT_PART_B0)
             append(FRAGMENT_PART_B1)
-            append(FRAGMENT_PART_B1A)
+            append(FRAGMENT_PART_B1A_1)
+            append(FRAGMENT_PART_B1A_2)
+            append(FRAGMENT_PART_B1A_3)
             append(FRAGMENT_PART_B1B)
-            append(FRAGMENT_PART_B2)
+            append(FRAGMENT_PART_B2_1)
+            append(FRAGMENT_PART_B2_2)
+            append(FRAGMENT_PART_B2_3)
         }
     }
 }
