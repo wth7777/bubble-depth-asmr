@@ -4135,6 +4135,41 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
                         plane*0.72,t,lrBass,mids,highs,airDetail,uSparkPulse,sceneFamily,uAtlasScene.w
                     );
                 }
+                // MUSICAL ILLUMINATION v1: let the existing artwork catch the music.
+                // Derivatives trace actual luminance boundaries in the selected scene;
+                // this is a restrained post-process, not a new geometry or line renderer.
+                float contourLuma=dot(selectedSceneColor,vec3(0.2126,0.7152,0.0722));
+                vec2 contourGradient=vec2(dFdx(contourLuma),dFdy(contourLuma));
+                float contourEnergy=length(contourGradient);
+                float contourCore=smoothstep(0.014,0.082,contourEnergy);
+                float contourSoft=smoothstep(0.004,0.040,contourEnergy);
+                float contourHalo=max(contourSoft-contourCore*0.68,0.0);
+                float bassContour=clamp((band01+band02+band03+band04)*0.25,0.0,1.0);
+                float lowMidFlow=clamp((band05+band06+band07+band08)*0.25,0.0,1.0);
+                float midBreath=clamp((band09+band10+band11+band12)*0.25,0.0,1.0);
+                float upperShine=clamp((band13+band14+band15+band16)*0.25,0.0,1.0);
+                float highShimmer=clamp((band17+band18+band19+band20)*0.25,0.0,1.0);
+                float trebleGlint=clamp((band21+band22+band23+band24)*0.25,0.0,1.0);
+                float bassImpact=clamp(lrBass*0.58+bassContour*0.34+beat*0.78+spectralBeat*0.18,0.0,1.0);
+                // The travel coordinate follows the scene's own visual orientation:
+                // radial in kaleidoscopes, branch-like diagonal in neural scenes, and
+                // a gentle diagonal sweep through fractal / Atlas compositions.
+                float contourPath=sceneType==1?atan(plane.y,plane.x):
+                    (sceneType==2?plane.x*1.35+plane.y*0.72:plane.x+plane.y*0.82);
+                float travelWave=0.5+0.5*sin(contourPath*5.2-t*(0.72+lowMidFlow*0.92)+phase);
+                float travelingLight=pow(travelWave,7.0)*contourCore*(0.055+lowMidFlow*0.19);
+                float radialBreath=0.5+0.5*sin(length(plane)*13.0-t*(0.48+midBreath*0.38)+phase*0.12);
+                float innerBreathing=midBreath*radialBreath*0.035+upperShine*0.028;
+                float contourDrive=0.15+0.62*bassImpact+0.12*highShimmer;
+                vec3 pearlWhite=mix(vec3(0.72,0.84,1.0),vec3(1.0),0.52+bassImpact*0.38);
+                selectedSceneColor+=pearlWhite*(contourCore*contourDrive*0.29+
+                    contourHalo*(0.025+bassImpact*0.19)+travelingLight);
+                selectedSceneColor+=selectedSceneColor*innerBreathing;
+                // Upper harmonics add small pearlescent edge glints; the highest four
+                // bands remain pinpoint accents rather than a particle cloud.
+                float glintPhase=0.5+0.5*sin(contourPath*11.0+t*1.7+phase*0.31);
+                selectedSceneColor+=pearlWhite*contourCore*highShimmer*glintPhase*0.045;
+                selectedSceneColor+=pearlWhite*contourCore*trebleGlint*glintPhase*0.035;
                 // Do not add a generic filigree/etched overlay to authored scenes.
                 // Each design must retain only the geometry it explicitly draws.
                 // Removed the former full-frame fineGlint coordinate overlay. It created
