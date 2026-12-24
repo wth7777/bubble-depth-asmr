@@ -4139,8 +4139,8 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
                 // Derivatives trace actual luminance boundaries in the selected scene;
                 // this is a restrained post-process, not a new geometry or line renderer.
                 float contourLuma=dot(selectedSceneColor,vec3(0.2126,0.7152,0.0722));
-                vec2 contourGradient=vec2(dFdx(contourLuma),dFdy(contourLuma));
-                float contourEnergy=length(contourGradient);
+                vec2 musicalContourGradient=vec2(dFdx(contourLuma),dFdy(contourLuma));
+                float contourEnergy=length(musicalContourGradient);
                 float contourCore=smoothstep(0.014,0.082,contourEnergy);
                 float contourSoft=smoothstep(0.004,0.040,contourEnergy);
                 float contourHalo=max(contourSoft-contourCore*0.68,0.0);
