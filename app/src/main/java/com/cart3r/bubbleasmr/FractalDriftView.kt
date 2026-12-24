@@ -867,20 +867,26 @@ private class FractalRenderer(
         val spectrumSensitivity = ((sensitivity - 0.12f) / 5.88f).coerceIn(0f, 1f)
         val spectrumFrame = LuminousSpectrumBus.snapshot(spectrumSensitivity)
         val spectrumLive = audioReactive && spectrumFrame.rms > 0.000025f
-        // Keep the established lower-band response. Add progressively slower
-        // attack/release envelopes to upper mids, treble and air bands so fine
-        // geometry and highlights never chatter with individual FFT frames.
-        for (i in 12 until 24) {
+        // Smooth every one of the 24 logarithmic bands before it reaches the shader.
+        // Faster bass attack preserves musical impact; progressively softer high-band
+        // attack and 350–590 ms release keep lines and fine detail from chattering.
+        for (i in 0 until 24) {
             val target = if (spectrumLive) spectrumFrame.bands.getOrElse(i) { 0f }.coerceIn(0f, 1f) else 0f
             val attackRate = when (i) {
-                in 12..15 -> 1.65f
-                in 16..19 -> 1.25f
-                else -> 0.82f
+                in 0..3 -> 4.6f
+                in 4..7 -> 3.9f
+                in 8..11 -> 3.4f
+                in 12..15 -> 2.8f
+                in 16..19 -> 2.2f
+                else -> 1.8f
             }
             val releaseRate = when (i) {
-                in 12..15 -> 0.62f
-                in 16..19 -> 0.48f
-                else -> 0.34f
+                in 0..3 -> 2.6f
+                in 4..7 -> 2.5f
+                in 8..11 -> 2.3f
+                in 12..15 -> 2.1f
+                in 16..19 -> 1.9f
+                else -> 1.7f
             }
             val rate = if (target > smoothSpectrumBands[i]) attackRate else releaseRate
             val blend = 1f - kotlin.math.exp(-rate * audioDt)
@@ -904,7 +910,7 @@ private class FractalRenderer(
         val bassRise = (rawBass - previousRawBass).coerceAtLeast(0f)
         previousRawBass = rawBass
         val beatAttack = (bassRise * 1.35f).coerceIn(0f, 0.22f)
-        beatEnvelope = maxOf(beatAttack, beatEnvelope * kotlin.math.exp(-audioDt * 5.2f))
+        beatEnvelope = maxOf(beatAttack, beatEnvelope * kotlin.math.exp(-audioDt * 2.8f))
         if (nowNs - lastAudioLogNs >= 5_000_000_000L) {
             lastAudioLogNs = nowNs
             Log.i(
@@ -945,8 +951,7 @@ private class FractalRenderer(
         GLES30.glVertexAttribPointer(pos,2,GLES30.GL_FLOAT,false,0,quad)
         uniform1f("uTime",t); uniform2f("uResolution",width.toFloat(),height.toFloat())
         uniform3f("uAudio", smoothBass, smoothMids, smoothHighs)
-        for (i in 0 until 12) spectrumPacked[i] = if (spectrumLive) spectrumFrame.bands[i] else 0f
-        for (i in 12 until 24) spectrumPacked[i] = smoothSpectrumBands[i]
+        for (i in 0 until 24) spectrumPacked[i] = smoothSpectrumBands[i]
         uniform1f("uSparkPulse", sparkEnvelope.coerceIn(0f, 1f))
         GLES30.glUniform4fv(GLES30.glGetUniformLocation(program, "uSpectrum[0]"), 6, spectrumPacked, 0)
         uniform4f("uSpectrumMotion", if (spectrumLive) spectrumFrame.beat else 0f,
@@ -3263,6 +3268,24 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
                 float v=pow(clamp(spectrumValue(index),0.0,1.0),0.72);
                 return (1.0-smoothstep(width,width+0.012,d))*v;
             }
+            // Frequency colors stay inside the selected palette's recognizable hue family.
+            // Each of the 24 bins owns a stable position in that family: bass -> treble.
+            vec3 spectrumFrequencyColor(float position,float energy,int mode,float seed){
+                float p=clamp(position,0.0,1.0);
+                float hue;
+                if(uPalette<0.5) hue=mix(0.565,0.685,p);             // Cosmic blue / cyan
+                else if(uPalette<1.5) hue=mix(0.435,0.545,p);        // Aurora teal / sea-green
+                else if(uPalette<2.5) hue=mix(0.005,0.125,p);        // Solar Ember / red to gold
+                else if(uPalette<3.5) hue=mix(0.095,0.185,p);        // Emerald Gold / amber to leaf
+                else if(uPalette<4.5) hue=mix(0.705,0.825,p);        // Violet Nebula / violet to blue
+                else if(uPalette<5.5) hue=fract(p*0.88+0.02);        // Prismatic Infinity
+                else if(uPalette>6.5) hue=mix(0.49,0.91,p);          // Neon cyan / blue / magenta
+                else hue=tropicalHue(p*0.88);                        // Tropical Flava
+                float saturation=uPalette<5.5?0.84:0.97;
+                vec3 frequencyColor=hsv2rgb(vec3(fract(hue),saturation,0.68+0.32*clamp(energy,0.0,1.0)));
+                vec3 identityColor=palette(p*0.78+float(mode)*0.013,float(mode)+1.0,seed*7.0+2.1);
+                return mix(identityColor,frequencyColor,0.62);
+            }
             vec3 triadArtworkColor(float x){
                 // Deliberate green/red/yellow color blocking for a few Prismatic and
                 // Neon compositions; never changes the user's selected palette.
@@ -3274,12 +3297,13 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
 
             vec3 spectrumWorld(vec2 p,float t,float seed,int mode,float variant){
                 float bass=(spectrumValue(0)+spectrumValue(1)+spectrumValue(2)+spectrumValue(3))*0.25;
+                float lowMid=(spectrumValue(4)+spectrumValue(5)+spectrumValue(6)+spectrumValue(7))*0.25;
                 float mid=(spectrumValue(8)+spectrumValue(9)+spectrumValue(10)+spectrumValue(11))*0.25;
                 float upper=(spectrumValue(12)+spectrumValue(13)+spectrumValue(14)+spectrumValue(15))*0.25;
                 float treble=(spectrumValue(16)+spectrumValue(17)+spectrumValue(18)+spectrumValue(19))*0.25;
                 float air=(spectrumValue(20)+spectrumValue(21)+spectrumValue(22)+spectrumValue(23))*0.25;
                 float total=(bass+mid+upper+treble+air)*0.2;
-                float phase=t*0.22+seed*31.0+variant*6.28318;
+                float phase=t*0.22+seed*31.0+variant*6.28318+lowMid*0.12+mid*0.06;
                 float a=atan(p.y,p.x),r=length(p),field=0.0,detail=0.0;
                 vec3 c1=palette(phase*0.035+float(mode)*0.17,float(mode)+1.0,seed*7.0);
                 vec3 c2=moodAccent(phase*0.07+float(mode)*0.31);
@@ -3302,20 +3326,23 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
                     float x=clamp((p.x+1.0)*0.5,0.0,0.999);
                     for(int i=0;i<24;i++){
                         float v=spectrumValue(i);
-                        float ridge=-0.72+v*1.20+0.035*sin(x*9.0+phase+float(i)*0.19);
+                        float ridge=-0.72+v*1.20+0.035*sin(x*9.0+phase+float(i)*0.19)
+                        +0.012*sin(x*5.0-t*0.42+phase)*lowMid;
                         float band=exp(-abs(p.y-ridge)*32.0);
                         field+=spectrumBar(i,x,0.018)*(band+exp(-abs(p.y-ridge+0.075)*18.0)*0.28);
                     }
                 }else if(mode==101){ // Frequency Mountains: broad filled ridges rise with the spectrum.
                     float x=clamp((p.x+1.0)*0.5,0.0,0.999), f=x*23.0;
                     int i=int(floor(f)); float v=mix(spectrumValue(i),spectrumValue(min(i+1,23)),smoothstep(0.0,1.0,fract(f)));
-                    float ridge=-0.68+pow(v,0.78)*1.05+0.035*sin(x*17.0+phase);
+                    float ridge=-0.68+pow(v,0.78)*1.05+0.035*sin(x*17.0+phase)
+                        +0.010*sin(x*6.5-t*0.34+phase)*lowMid;
                     field=smoothstep(ridge-0.018,ridge+0.018,p.y)*0.90;
                     detail=exp(-abs(p.y-ridge)*28.0)*0.12;
                 }else if(mode==102){ // Resonance Rings: six independent frequency-group rings.
                     for(int i=0;i<6;i++){
                         float v=(spectrumValue(i*4)+spectrumValue(i*4+1)+spectrumValue(i*4+2)+spectrumValue(i*4+3))*0.25;
-                        float rr=0.16+float(i)*0.125+v*0.11;
+                        float rr=0.16+float(i)*0.125+v*0.11
+                            +0.012*lowMid*sin(a*(4.0+float(i)*2.0)-t*0.36);
                         field+=exp(-abs(r-rr)*42.0)*(0.35+0.65*v)*(0.68+0.32*cos(a*(4.0+float(i)*2.0)+phase));
                     }
                     detail=exp(-r*7.0)*(0.10+bass*0.45);
@@ -3339,7 +3366,8 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
                 }else if(mode==105){ // Spectrum Mandala: 12-fold mirrored petals driven by all 24 bins.
                     float folded=abs(mod(a+PI/12.0,PI/6.0)-PI/12.0);
                     float idx=clamp(floor(folded/(PI/6.0)*24.0),0.0,23.0),v=spectrumValue(int(idx));
-                    float petalR=0.34+v*0.34+0.055*cos(folded*24.0+phase);
+                    float petalR=0.34+v*0.34+0.055*cos(folded*24.0+phase)
+                        +0.010*lowMid*sin(folded*12.0-t*0.34);
                     field=exp(-abs(r-petalR)*34.0)*(0.32+0.68*v);
                     detail=exp(-abs(r-(0.17+mid*0.12))*48.0)*0.28+exp(-folded*75.0)*smoothstep(0.12,0.24,r)*0.16;
                 }else if(mode==106){ // Triad Bloom: three broad filled petals, each grouped from eight bands.
@@ -3355,7 +3383,8 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
                 }else if(mode==107){ // Spectral Topography: layered filled hills shaped by all 24 bins.
                     float x=clamp((p.x+1.0)*0.5,0.0,0.999),f=x*23.0;
                     int i=int(floor(f));float v=mix(spectrumValue(i),spectrumValue(min(i+1,23)),smoothstep(0.0,1.0,fract(f)));
-                    float ridge=-0.72+pow(v,0.72)*1.10+0.045*sin(x*8.0+phase*0.32);
+                    float ridge=-0.72+pow(v,0.72)*1.10+0.045*sin(x*8.0+phase*0.32)
+                        +0.010*lowMid*sin(x*5.0-t*0.38+phase);
                     float terrace=0.0;
                     for(int layer=0;layer<4;layer++){
                         float offset=float(layer)*0.19;
@@ -3380,11 +3409,19 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
                 }
                 vec3 color=mix(c1,c2,clamp(0.25+0.55*field+0.12*treble,0.0,1.0));
                 color=mix(color,c3,clamp(0.16+0.28*air+0.10*sin(phase+field*6.0),0.0,0.48));
+                float frequencyPosition=(mode==98||mode==100||mode==101||mode==107)
+                    ? clamp((p.x+1.0)*0.5,0.0,0.999)
+                    : fract((a+PI)/(2.0*PI));
+                int frequencyIndex=clamp(int(floor(frequencyPosition*24.0)),0,23);
+                float frequencyEnergy=spectrumValue(frequencyIndex);
+                vec3 frequencyTint=spectrumFrequencyColor(frequencyPosition,frequencyEnergy,mode,seed);
+                color=mix(color,frequencyTint,clamp(0.28+frequencyEnergy*0.26+upper*0.10,0.24,0.66));
                 if(uPalette>4.5 && uPalette<5.5 && (mode==106 || mode==108)){
                     float triadMask=clamp(0.24+0.22*field+0.10*detail,0.0,0.48);
                     color=mix(color,triadArtworkColor(phase+float(mode)*0.13+a*0.11),triadMask);
                 }
-                float glow=clamp(field*(0.58+0.24*total)+detail*(0.42+0.20*upper),0.0,1.35);
+                float glow=clamp(field*(0.58+0.22*total)+detail*(0.42+0.20*upper)
+                    +0.035*treble+0.055*air,0.0,1.35);
                 return color*glow+vec3(0.003,0.005,0.016)+color*(0.008+0.012*exp(-r*2.0)+0.012*total);
             }
 
@@ -3617,6 +3654,7 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
                 float band17=sp4.x, band18=sp4.y, band19=sp4.z, band20=sp4.w;
                 float band21=sp5.x, band22=sp5.y, band23=sp5.z, band24=sp5.w;
                 float airDetail=band21*0.34+band22*0.29+band23*0.22+band24*0.15;
+                float upperMidEnergy=(band13+band14+band15+band16)*0.25;
                 float spectralBeat=clamp(uSpectrumMotion.x,0.0,1.0);
                 float spectralFlux=clamp(uSpectrumMotion.y,0.0,1.0);
                 float spectralCentroid=clamp(uSpectrumMotion.z,0.0,1.0);
@@ -3708,37 +3746,24 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
                 // Applying the generic fractal coordinate warp here was a second camera-like
                 // transform: it cropped wide works and destabilized optical illusions.
                 if (!atlasScene) {
-                    // Six linked spectral systems: deep bass breathes the form; bass/low-mid flexes
-                    // branches; mids fold the surface; upper-mid shapes ridges; treble shimmers
-                    // edges; highest treble adds fine luminous detail.
+                    // Music animates the existing composition rather than scrambling its
+                    // coordinate field: bass breathes, low mids sway, mids send a soft ripple,
+                    // and upper mids add only a restrained rotational shimmer.
                     float spectralRadius=length(plane);
                     float bassBreath=band01*0.012+band02*0.009+band03*0.007+band04*0.005;
-                    float bassPulse=0.78+0.22*sin(t*0.72+phase+spectralRadius*0.24);
-                    plane*=1.0-clamp(bassBreath*bassPulse,0.0,0.045);
-                    // Bass/low-mid bands flex broad branches with different phase weights.
-                    float branchX=band05*0.010+band06*0.013+band07*0.010+band08*0.007;
-                    float branchY=band05*0.006+band06*0.009+band07*0.012+band08*0.010;
-                    plane.x+=sin(plane.y*(2.2+band06*1.1+band07*1.0)+phase+t*0.31)*branchX;
-                    plane.y+=cos(plane.x*(2.0+band07*1.4+band08*1.2)-phase-t*0.27)*branchY;
-                    // Midrange bands drive a connected traveling fold through the main surface.
-                    float foldDrive=band09*0.010+band10*0.013+band11*0.012+band12*0.009;
-                    float foldRate=2.0+band09*0.8+band10*1.1+band11*1.3+band12*1.6;
-                    plane.x+=sin(plane.y*foldRate+phase+t*0.22)*foldDrive;
-                    plane.y+=cos(plane.x*(foldRate*0.83)-phase-t*0.19)*
-                        (band09*0.007+band10*0.010+band11*0.012+band12*0.011);
-                    float ridgeFlow=band13*0.006+band14*0.008+band15*0.010+band16*0.012;
-                    plane=rot2(plane,(band13*0.035+band14*0.045+band15*0.055+band16*0.065)*
-                        sin(phase+spectralRadius*1.7+t*0.18));
-                    float attackWave=sin(spectralRadius*(8.0+spectralCentroid*12.0)-t*3.2+phase);
-                    plane+=normalize(plane+vec2(0.0001))*attackWave*spectralFlux*0.043;
-                    plane+=vec2(sin(plane.y*(24.0+band14*4.0)+phase+t*0.22),
-                        cos(plane.x*(27.0+band16*5.0)-phase-t*0.19))*ridgeFlow*1.42;
-                    // Treble is expressed mainly as fine edge motion and reflected
-                    // glints, not high-frequency coordinate jitter.
-                    float edgeShimmer=band17*0.006+band18*0.008+band19*0.010+band20*0.012;
-                    float sparkDetail=band21*0.0015+band22*0.0020+band23*0.0025+band24*0.0030;
-                    plane+=vec2(sin(plane.y*39.0+phase+t*0.22),cos(plane.x*41.0-phase-t*0.20))*
-                        (edgeShimmer*0.34+sparkDetail*0.08);
+                    float bassPulse=0.82+0.18*sin(t*0.62+phase+spectralRadius*0.20);
+                    plane*=1.0-clamp(bassBreath*bassPulse,0.0,0.028);
+                    float lowMidEnergy=(band05+band06+band07+band08)*0.25;
+                    float midEnergy=(band09+band10+band11+band12)*0.25;
+                    float travelPhase=phase+t*0.34+spectralRadius*1.45;
+                    plane.x+=sin(plane.y*1.8+travelPhase)*lowMidEnergy*0.0038;
+                    plane.y+=cos(plane.x*1.7-travelPhase*0.82)*lowMidEnergy*0.0028;
+                    float ripple=sin(spectralRadius*7.0-t*0.42+phase)*midEnergy*0.0032;
+                    plane+=normalize(plane+vec2(0.0001))*ripple;
+                    float upperPulse=upperMidEnergy*0.012*sin(phase+spectralRadius*1.4+t*0.12);
+                    plane=rot2(plane,upperPulse);
+                    // Bands 17–24 are deliberately reserved for reflected light and
+                    // brief sparkle accents; they never perturb the composition geometry.
 
 """
         private const val FRAGMENT_PART_B1B = """                    // Realm-specific framing and organic camera drift; no unbounded zoom.
@@ -3813,8 +3838,9 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
                 float highRidge=smoothstep(0.42,0.88,orbitRidge)*highs;
                 vec3 midTint=palette(fractalSample.x*2.4+phase*0.21+0.17,float(species)+0.7,float(family)+1.3);
                 vec3 highTint=moodAccent(fractalSample.y*1.8+phase+0.23);
-                col+=midTint*midContour*0.14;
-                col+=highTint*highRidge*0.22;
+                col+=midTint*midContour*(0.14+upperMidEnergy*0.08);
+                col+=highTint*highRidge*(0.22+((band17+band18+band19+band20)*0.25)*0.10);
+                col+=moodAccent(phase+2.1)*airDetail*surfaceMask*0.055;
                 float innerContour=exp(-abs(fractalSample.y-0.11)*22.0)*surfaceMask;
                 col*=1.0-innerContour*0.12;
 
