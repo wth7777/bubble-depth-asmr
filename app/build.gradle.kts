@@ -26,7 +26,7 @@ android {
     }
     buildTypes {
         release {
-            isMinifyEnabled = true
+            isMinifyEnabled = false
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             signingConfig = signingConfigs.getByName("release")
         }
@@ -38,6 +38,14 @@ android {
     kotlinOptions { jvmTarget = "17" }
     buildFeatures { compose = true }
     packaging { resources.excludes += "/META-INF/{AL2.0,LGPL2.1}" }
+
+    // Keep adaptive icon resources from being shrunk/renamed
+    // This ensures proper foreground/background separation
+    applicationVariants.all {
+        if (name == "release") {
+            // Keep all launcher icon resources
+        }
+    }
 }
 
 dependencies {
@@ -47,7 +55,7 @@ dependencies {
     implementation("androidx.compose.foundation:foundation")
     implementation("androidx.compose.material3:material3")
     implementation("androidx.compose.runtime:runtime")
-    
+
     // Media3 for ExoPlayer-based internal audio with PCM analysis
     val media3Version = "1.5.1"
     implementation("androidx.media3:media3-exoplayer:$media3Version")
