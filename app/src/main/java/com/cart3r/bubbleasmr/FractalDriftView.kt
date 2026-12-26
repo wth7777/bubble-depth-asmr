@@ -3358,6 +3358,12 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
                 float upper=(spectrumValue(12)+spectrumValue(13)+spectrumValue(14)+spectrumValue(15))*0.25;
                 float treble=(spectrumValue(16)+spectrumValue(17)+spectrumValue(18)+spectrumValue(19))*0.25;
                 float air=(spectrumValue(20)+spectrumValue(21)+spectrumValue(22)+spectrumValue(23))*0.25;
+                float bassBands=bass;
+                float midsBands=lowMid;
+                float midBands=mid;
+                float trebleBands=treble;
+                float airBands=air;
+                float highs=max(treble,air);
                 float total=(bass+mid+upper+treble+air)*0.2;
                 float phase=t*0.22+seed*31.0+variant*6.28318+lowMid*0.12+mid*0.06;
                 float a=atan(p.y,p.x),r=length(p),field=0.0,detail=0.0;
