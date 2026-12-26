@@ -869,7 +869,9 @@ private class FractalRenderer(
         // One global sensitivity control scales every band. Low is deliberately
         // restrained so music colors and gently shapes the world without bouncing it.
         val sensitivity = audioSensitivity.coerceIn(0.12f, 6.00f)
-        val spectrumSensitivity = ((sensitivity - 0.12f) / 5.88f).coerceIn(0f, 1f)
+        val sensitivityRatio = (sensitivity - 0.12f) / 5.88f
+        val spectrumSensitivity = kotlin.math.sqrt(((sensitivity - 0.08f) / 2.92f).coerceIn(0f, 1f))
+        val touchSensitivity = 0.70f + ((sensitivity - 0.12f) / 5.88f).coerceIn(0f, 1f) * 1.05f
         val spectrumFrame = LuminousSpectrumBus.snapshot(spectrumSensitivity)
         val spectrumLive = audioReactive && spectrumFrame.rms > 0.000025f
         // Smooth every one of the 24 logarithmic bands before it reaches the shader.
@@ -878,20 +880,20 @@ private class FractalRenderer(
         for (i in 0 until 24) {
             val target = if (spectrumLive) spectrumFrame.bands.getOrElse(i) { 0f }.coerceIn(0f, 1f) else 0f
             val attackRate = when (i) {
-                in 0..3 -> 4.6f
-                in 4..7 -> 3.9f
-                in 8..11 -> 3.4f
-                in 12..15 -> 2.8f
-                in 16..19 -> 2.2f
-                else -> 1.8f
+                in 0..3 -> 12.0f
+                in 4..7 -> 10.5f
+                in 8..11 -> 9.0f
+                in 12..15 -> 7.8f
+                in 16..19 -> 6.8f
+                else -> 5.8f
             }
             val releaseRate = when (i) {
-                in 0..3 -> 2.6f
-                in 4..7 -> 2.5f
-                in 8..11 -> 2.3f
-                in 12..15 -> 2.1f
-                in 16..19 -> 1.9f
-                else -> 1.7f
+                in 0..3 -> 5.0f
+                in 4..7 -> 4.6f
+                in 8..11 -> 4.2f
+                in 12..15 -> 3.8f
+                in 16..19 -> 3.4f
+                else -> 3.0f
             }
             val rate = if (target > smoothSpectrumBands[i]) attackRate else releaseRate
             val blend = 1f - kotlin.math.exp(-rate * audioDt)
@@ -981,7 +983,7 @@ private class FractalRenderer(
             if (spectrumLive) spectrumFrame.rms else 0f)
         uniform1f("uBeat", beatEnvelope)
         // Explicitly share the user's global audio-sensitivity setting with touch effects.
-        uniform1f("uTouchSensitivity", 0.70f + spectrumSensitivity * 1.05f)
+        uniform1f("uTouchSensitivity", touchSensitivity)
         uniform1f("uPalette", if (neonDimensionsEnabled) 7f else colorScheme.toFloat())
         uniform1f("uWorldSeed", worldSeed)
         uniform4f(
@@ -3368,8 +3370,8 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
                         float v=spectrumValue(i);
                         float ridge=-0.72+v*1.20+0.035*sin(x*9.0+phase+float(i)*0.19)
                         +0.012*sin(x*5.0-t*0.42+phase)*lowMid;
-                        float band=exp(-abs(p.y-ridge)*32.0);
-                        field+=spectrumBar(i,x,0.018)*(band+exp(-abs(p.y-ridge+0.075)*18.0)*0.28);
+                        float band=exp(-abs(p.y-ridge)*44.0);
+                        field+=spectrumBar(i,x,0.018)*(band+exp(-abs(p.y-ridge+0.075)*25.0)*0.20);
                     }
                 }else if(mode==101){ // Frequency Mountains: broad filled ridges rise with the spectrum.
                     float x=clamp((p.x+1.0)*0.5,0.0,0.999), f=x*23.0;
@@ -3377,39 +3379,39 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
                     float ridge=-0.68+pow(v,0.78)*1.05+0.035*sin(x*17.0+phase)
                         +0.010*sin(x*6.5-t*0.34+phase)*lowMid;
                     field=smoothstep(ridge-0.018,ridge+0.018,p.y)*0.90;
-                    detail=exp(-abs(p.y-ridge)*28.0)*0.12;
+                    detail=exp(-abs(p.y-ridge)*48.0)*0.09;
                 }else if(mode==102){ // Resonance Rings: six independent frequency-group rings.
                     for(int i=0;i<6;i++){
                         float v=(spectrumValue(i*4)+spectrumValue(i*4+1)+spectrumValue(i*4+2)+spectrumValue(i*4+3))*0.25;
                         float rr=0.16+float(i)*0.125+v*0.11
                             +0.012*lowMid*sin(a*(4.0+float(i)*2.0)-t*0.36);
-                        field+=exp(-abs(r-rr)*42.0)*(0.35+0.65*v)*(0.68+0.32*cos(a*(4.0+float(i)*2.0)+phase));
+                        field+=exp(-abs(r-rr)*56.0)*(0.35+0.65*v)*(0.68+0.32*cos(a*(4.0+float(i)*2.0)+phase));
                     }
-                    detail=exp(-r*7.0)*(0.10+bass*0.45);
+                    detail=exp(-r*9.0)*(0.045+bass*0.22);
                 }else if(mode==103){ // Harmonic Crystals: filled facets with audio-grown crystal petals.
                     float folded=abs(mod(a+PI/12.0,PI/6.0)-PI/12.0);
                     float idx=clamp(floor((a+PI)/(2.0*PI)*24.0),0.0,23.0),v=pow(spectrumValue(int(idx)),0.78);
                     float outer=0.24+v*0.58;
-                    field=smoothstep(outer+0.025,outer-0.025,r)*0.30;
+                    field=(1.0-smoothstep(outer-0.025,outer+0.025,r))*0.30;
                     field+=exp(-folded*(18.0+v*35.0))*smoothstep(0.12,0.28,r)*(1.0-smoothstep(outer-0.02,outer+0.02,r))*0.55;
-                    detail=exp(-abs(r-outer)*48.0)*0.35;
+                    detail=exp(-abs(r-outer)*64.0)*0.27;
                 }else if(mode==104){ // Liquid Frequencies: eight merging, smooth audio-driven cells.
                     for(int i=0;i<8;i++){
                         float fi=float(i),v=(spectrumValue(i*3)+spectrumValue(i*3+1)+spectrumValue(i*3+2))*0.3333;
                         float ang=fi*0.785398+phase*0.12;
                         vec2 center=vec2(cos(ang),sin(ang))*(0.27+v*0.18)+0.045*vec2(sin(phase+fi),cos(phase*0.83+fi*1.7));
                         float radius=0.12+v*0.12,d=length(p-center);
-                        field=max(field,1.0-smoothstep(radius-0.035,radius+0.035,d));
-                        detail+=exp(-abs(d-radius)*24.0)*v*0.18;
+                        field=max(field,1.0-smoothstep(radius-0.022,radius+0.022,d));
+                        detail+=exp(-abs(d-radius)*42.0)*v*0.12;
                     }
-                    field=smoothstep(0.22,0.78,field);
+                    field=smoothstep(0.30,0.70,field);
                 }else if(mode==105){ // Spectrum Mandala: 12-fold mirrored petals driven by all 24 bins.
                     float folded=abs(mod(a+PI/12.0,PI/6.0)-PI/12.0);
                     float idx=clamp(floor(folded/(PI/6.0)*24.0),0.0,23.0),v=spectrumValue(int(idx));
                     float petalR=0.34+v*0.34+0.055*cos(folded*24.0+phase)
                         +0.010*lowMid*sin(folded*12.0-t*0.34);
-                    field=exp(-abs(r-petalR)*34.0)*(0.32+0.68*v);
-                    detail=exp(-abs(r-(0.17+mid*0.12))*48.0)*0.28+exp(-folded*75.0)*smoothstep(0.12,0.24,r)*0.16;
+                    field=exp(-abs(r-petalR)*50.0)*(0.32+0.68*v);
+                    detail=exp(-abs(r-(0.17+mid*0.12))*68.0)*0.22+exp(-folded*90.0)*smoothstep(0.12,0.24,r)*0.16;
                 }else if(mode==106){ // Triad Bloom: three broad filled petals, each grouped from eight bands.
                     float sector=6.2831853/3.0,folded=abs(mod(a+sector*0.5,sector)-sector*0.5);
                     int group=clamp(int(floor((a+PI)/sector)),0,2);
@@ -3418,8 +3420,8 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
                     float petalRadius=0.24+pow(v,0.72)*0.55;
                     float petalWidth=0.18+v*0.10;
                     float petalShape=exp(-pow(folded/(petalWidth+0.0001),2.0)*2.0);
-                    field=petalShape*(1.0-smoothstep(petalRadius-0.04,petalRadius+0.04,r))*smoothstep(0.06,0.20,r);
-                    detail=exp(-abs(r-petalRadius)*20.0)*v*0.24+exp(-r*r*9.0)*(0.18+bass*0.28);
+                    field=petalShape*(1.0-smoothstep(petalRadius-0.026,petalRadius+0.026,r))*smoothstep(0.06,0.20,r);
+                    detail=exp(-abs(r-petalRadius)*34.0)*v*0.18+exp(-r*r*11.0)*(0.08+bass*0.14);
                 }else if(mode==107){ // Spectral Topography: layered filled hills shaped by all 24 bins.
                     float x=clamp((p.x+1.0)*0.5,0.0,0.999),f=x*23.0;
                     int i=int(floor(f));float v=mix(spectrumValue(i),spectrumValue(min(i+1,23)),smoothstep(0.0,1.0,fract(f)));
@@ -3429,10 +3431,10 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
                     for(int layer=0;layer<4;layer++){
                         float offset=float(layer)*0.19;
                         float level=ridge-offset;
-                        terrace+=smoothstep(level-0.035,level+0.035,p.y)*(0.30-float(layer)*0.045);
+                        terrace+=smoothstep(level-0.022,level+0.022,p.y)*(0.30-float(layer)*0.045);
                     }
                     field=clamp(terrace,0.0,0.92);
-                    detail=exp(-abs(p.y-ridge)*18.0)*(0.16+upper*0.24);
+                    detail=exp(-abs(p.y-ridge)*36.0)*(0.10+upper*0.16);
                 }else if(mode==108){ // Resonance Cells: twelve rounded, softly fused audio-responsive cells.
                     float cellField=0.0,cellEdge=0.0;
                     for(int i=0;i<12;i++){
@@ -3441,34 +3443,23 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
                         vec2 center=vec2(cos(ang),sin(ang))*(0.22+v*0.24);
                         float radius=0.105+v*0.105;
                         float d=length(p-center);
-                        cellField+=exp(-pow(d/(radius+0.0001),2.0)*2.0);
-                        cellEdge+=exp(-abs(d-radius)*24.0)*v;
+                        cellField=max(cellField,1.0-smoothstep(radius*0.78,radius,d));
+                        cellEdge+=exp(-abs(d-radius)*46.0)*v;
                     }
-                    field=smoothstep(0.34,0.86,cellField);
-                    detail=cellEdge*0.035+exp(-r*4.0)*(0.08+bass*0.18);
-                }
-                float crispFill = smoothstep(0.025, 0.76, field);
-                vec3 color=mix(c1,c2,clamp(0.25+0.55*crispFill+0.12*treble,0.0,1.0));
-                color=mix(color,c3,clamp(0.16+0.28*air+0.10*sin(phase+field*6.0),0.0,0.48));
-                float frequencyPosition=(mode==98||mode==100||mode==101||mode==107)
-                    ? clamp((p.x+1.0)*0.5,0.0,0.999)
-                    : fract((a+PI)/(2.0*PI));
-                int frequencyIndex=clamp(int(floor(frequencyPosition*24.0)),0,23);
-                float frequencyEnergy=spectrumValue(frequencyIndex);
-                vec3 frequencyTint=spectrumFrequencyColor(frequencyPosition,frequencyEnergy,mode,seed);
-                color=mix(color,frequencyTint,clamp(0.40+frequencyEnergy*0.26+upper*0.10,0.40,0.78));
-                if(uPalette>4.5 && uPalette<5.5 && (mode==106 || mode==108)){
-                    float triadMask=clamp(0.24+0.22*field+0.10*detail,0.0,0.48);
-                    color=mix(color,triadArtworkColor(phase+float(mode)*0.13+a*0.11),triadMask);
+                    field=smoothstep(0.38,0.66,cellField);
+                    detail=cellEdge*0.045+exp(-r*5.5)*(0.04+bass*0.10);
                 }
                 float crispCoverage = smoothstep(
-                    0.12,
-                    0.62,
+                    0.16,
+                    0.58,
                     clamp(field, 0.0, 1.0)
                 );
-                float glow=clamp(crispCoverage*(0.58+0.22*total)+detail*(0.17+0.11*upper)
-                    +0.035*treble+0.055*air,0.0,1.35);
-                return color*glow+vec3(0.003,0.005,0.016)+color*(0.008+0.012*exp(-r*2.0)+0.012*total);
+                float detailGate=smoothstep(0.015,0.095,field+detail*0.10);
+                float boundedDetail=clamp(detail,0.0,0.32)*detailGate;
+                float glow=clamp(crispCoverage*(0.68+0.22*total)
+                    +boundedDetail*(0.15+0.10*upper)
+                    +crispCoverage*(0.018*treble+0.028*air),0.0,1.35);
+                return color*glow+vec3(0.003,0.005,0.016);
             }
 
             vec3 mathematicalAtlas(vec2 p,float t,float seed,float bass,float mids,float highs,int mode,float variant){
