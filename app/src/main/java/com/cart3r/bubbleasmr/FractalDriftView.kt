@@ -131,16 +131,16 @@ private class LuminousSceneDirector(seed: Float) {
             66, 67, 68).map { LuminousDesignRef(3, it) },
         // Neon Dimensions remains a distinct, user-selectable experience
         (0 until 4).map { LuminousDesignRef(4, it) },
-        // Spectrum Worlds: eleven distinct music-driven interpretations of the 24-band feed.
-        (98..108).map { LuminousDesignRef(3, it) }
+        // Spectrum Worlds: eighteen distinct music-driven interpretations of the 24-band feed.
+        (98..115).map { LuminousDesignRef(3, it) }
     )
 
     init {
         val all = visualFamilies.flatten()
-        require(all.size == 202) { "Curated catalog must contain 202 designs; found ${all.size}" }
+        require(all.size == 209) { "Curated catalog must contain 209 designs; found ${all.size}" }
         require(all.toSet().size == all.size) { "A Luminous design was assigned to more than one visual family" }
         require((0..4).all { type -> all.count { it.type == type } == when (type) {
-            0 -> 75; 1, 2 -> 16; 3 -> 91; else -> 4
+            0 -> 75; 1, 2 -> 16; 3 -> 98; else -> 4
         } }) { "Curated catalog is missing an existing renderer design" }
     }
 
@@ -933,7 +933,7 @@ private class FractalRenderer(
         val rawBass = (audio.bass * sensitivity).coerceIn(0f, 1f)
         val bassRise = (rawBass - previousRawBass).coerceAtLeast(0f)
         previousRawBass = rawBass
-        val beatAttack = (bassRise * 1.35f).coerceIn(0f, 0.22f)
+        val beatAttack = (bassRise * 2.15f).coerceIn(0f, 0.42f)
         beatEnvelope = maxOf(beatAttack, beatEnvelope * kotlin.math.exp(-audioDt * 2.8f))
         if (nowNs - lastAudioLogNs >= 5_000_000_000L) {
             lastAudioLogNs = nowNs
@@ -3461,6 +3461,56 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
                     }
                     field=smoothstep(0.38,0.66,cellField);
                     detail=cellEdge*0.045+exp(-r*5.5)*(0.04+bass*0.10);
+                } else if(mode==109){ // Butterfly Resonance: symmetrical filled wings.
+                    float sym=cos(a*2.0);
+                    float wingR=0.20+bassBands*0.32;
+                    float wing=exp(-abs(r-wingR)*30.0)*(0.5+0.5*abs(sym));
+                    float fold=exp(-abs(r-wingR*0.5-midsBands*0.12)*22.0);
+                    float body=exp(-abs(r-0.06)*55.0);
+                    field=clamp(wing+fold*0.5+body*0.4,0.0,1.0);
+                    detail=exp(-abs(r-wingR)*12.0)*trebleBands*0.45+exp(-abs(sym)*6.0)*midsBands*0.3;
+                } else if(mode==110){ // Lissajous Harmonic Loom: overlapping filled lobes.
+                    float liss=sin(a*3.0+phase)*cos(a*2.0-t*0.5);
+                    float lobeR=0.25+bassBands*0.25;
+                    float lobe=exp(-abs(r-lobeR+liss*0.08)*28.0);
+                    float overlap=exp(-abs(sin(a*5.0+t*0.8)*0.15)*30.0);
+                    field=clamp(lobe+overlap*0.5,0.0,1.0);
+                    detail=exp(-abs(r-lobeR)*10.0)*trebleBands*0.4+midBands*0.3*sin(a*4.0+phase);
+                } else if(mode==111){ // Pendulum Symphony: harmonograph petals and sweeps.
+                    float swing=sin(t*1.5+phase*0.5)*0.4;
+                    float petalR=0.28+bassBands*0.20;
+                    float petal=exp(-abs(r-petalR+swing)*32.0);
+                    float ribbon=exp(-abs(sin(a*6.0-t*0.7+phase)*0.2)*25.0)*midsBands;
+                    field=clamp(petal+ribbon*0.6,0.0,1.0);
+                    detail=exp(-abs(r-petalR)*14.0)*trebleBands*0.5+highs*0.3*sin(a*8.0+t);
+                } else if(mode==112){ // Fibonacci Pulsefield: spiral petals.
+                    float spiral=atan(p.y,p.x)*0.16-r*3.0;
+                    float petalR=0.24+bassBands*0.22;
+                    float petal=exp(-abs(r-petalR+sin(spiral+t)*0.05)*26.0);
+                    float centerPulse=exp(-r*45.0)*(0.5+bassBands*0.5);
+                    field=clamp(petal+centerPulse*0.5,0.0,1.0);
+                    detail=exp(-abs(r-petalR)*11.0)*trebleBands*0.4+exp(-r*20.0)*airBands*0.3;
+                } else if(mode==113){ // Spirograph Orbit: interlocking rounded petals.
+                    float orbit=cos(a*5.0+t*0.9+phase)*0.15;
+                    float petalR=0.26+bassBands*0.24;
+                    float petal=exp(-abs(r-petalR+orbit)*29.0);
+                    float counter=exp(-abs(sin(a*3.0-t*0.6+phase)*0.12)*24.0)*midsBands;
+                    field=clamp(petal+counter*0.5,0.0,1.0);
+                    detail=exp(-abs(r-petalR)*13.0)*trebleBands*0.45+highs*0.35*cos(a*7.0+t);
+                } else if(mode==114){ // Cardioid Tidal Bloom: nested heart-like lobes.
+                    float cardioid=1.0-sin(a);
+                    float bloomR=0.22+bassBands*0.26;
+                    float bloom=exp(-abs(r-bloomR*cardioid*0.9)*27.0);
+                    float layer=exp(-abs(r-bloomR*0.6-midsBands*0.1)*23.0);
+                    field=clamp(bloom+layer*0.5,0.0,1.0);
+                    detail=exp(-abs(r-bloomR)*12.0)*trebleBands*0.4+exp(-abs(cardioid-0.5)*8.0)*midsBands*0.3;
+                } else if(mode==115){ // Rosewave Cathedral: layered radial petals.
+                    float rose=cos(a*7.0+phase*0.3)*0.12;
+                    float petalR=0.30+bassBands*0.20;
+                    float petal=exp(-abs(r-petalR+rose)*25.0);
+                    float inner=exp(-abs(r-petalR*0.55+sin(t*1.2+phase)*0.04)*21.0)*midsBands;
+                    field=clamp(petal+inner*0.6,0.0,1.0);
+                    detail=exp(-abs(r-petalR)*10.0)*trebleBands*0.5+exp(-r*15.0)*airBands*0.35;
                 }
                 float crispFill = smoothstep(0.025, 0.76, field);
                 vec3 color=mix(c1,c2,clamp(0.25+0.55*crispFill+0.12*treble,0.0,1.0));
@@ -3519,7 +3569,7 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
                 float trebleBands=0.25*(spectrumValue(16)+spectrumValue(17)+spectrumValue(18)+spectrumValue(19));
                 float airBands=0.25*(spectrumValue(20)+spectrumValue(21)+spectrumValue(22)+spectrumValue(23));
                 float beatDrive=clamp(uBeat,0.0,1.0);
-                if(mode>=98 && mode<=108) return spectrumWorld(p,t+seedA*9.0,seed,mode,variant);
+                if(mode>=98 && mode<=115) return spectrumWorld(p,t+seedA*9.0,seed,mode,variant);
                 float atlasBass=clamp(max(bass,bassBands)*1.22+beatDrive*0.08,0.0,1.0);
                 float atlasMids=clamp(max(mids,midBands)*1.20+lowMidBands*0.06+upperBands*0.04,0.0,1.0);
                 float atlasHighs=clamp(max(highs,trebleBands)*1.16+airBands*0.06,0.0,1.0);
