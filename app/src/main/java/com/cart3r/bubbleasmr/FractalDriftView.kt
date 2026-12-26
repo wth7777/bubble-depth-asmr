@@ -3449,6 +3449,20 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
                     field=smoothstep(0.38,0.66,cellField);
                     detail=cellEdge*0.045+exp(-r*5.5)*(0.04+bass*0.10);
                 }
+                float crispFill = smoothstep(0.025, 0.76, field);
+                vec3 color=mix(c1,c2,clamp(0.25+0.55*crispFill+0.12*treble,0.0,1.0));
+                color=mix(color,c3,clamp(0.16+0.28*air+0.10*sin(phase+field*6.0),0.0,0.48));
+                float frequencyPosition=(mode==98||mode==100||mode==101||mode==107)
+                    ? clamp((p.x+1.0)*0.5,0.0,0.999)
+                    : fract((a+PI)/(2.0*PI));
+                int frequencyIndex=clamp(int(floor(frequencyPosition*24.0)),0,23);
+                float frequencyEnergy=spectrumValue(frequencyIndex);
+                vec3 frequencyTint=spectrumFrequencyColor(frequencyPosition,frequencyEnergy,mode,seed);
+                color=mix(color,frequencyTint,clamp(0.40+frequencyEnergy*0.26+upper*0.10,0.40,0.78));
+                if(uPalette>4.5 && uPalette<5.5 && (mode==106 || mode==108)){
+                    float triadMask=clamp(0.24+0.22*field+0.10*detail,0.0,0.48);
+                    color=mix(color,triadArtworkColor(phase+float(mode)*0.13+a*0.11),triadMask);
+                }
                 float crispCoverage = smoothstep(
                     0.16,
                     0.58,
