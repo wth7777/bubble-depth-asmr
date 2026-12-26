@@ -64,6 +64,7 @@ private fun nextLuminousSessionSeed(context: Context): LuminousSessionSeed {
  */
 private data class LuminousSceneFrame(
     val cycle: Int,
+    val phase: Float,
     val sceneType: Int,
     val familyId: Int,
     val visualFamilyId: Int,
@@ -210,7 +211,7 @@ private class LuminousSceneDirector(seed: Float) {
         val rawVisibility = if (phase < 0.06f) fadeIn else 1f - fadeOut
         val visibility = (0.88f + rawVisibility * 0.12f).coerceIn(0.88f, 1f)
         return LuminousSceneFrame(
-            cycle, currentType, currentFamily, currentVisualFamily,
+            cycle, phase.coerceIn(0f, 1f), currentType, currentFamily, currentVisualFamily,
             visibility.coerceIn(0f, 1f), currentVariant, currentDesignSeed
         )
     }
@@ -994,6 +995,8 @@ private class FractalRenderer(
             sceneFrame.structuralVariant
         )
         uniform1f("uSceneInterval", sceneIntervalSeconds.coerceIn(8f, 30f))
+        uniform1f("uScenePhase", sceneFrame.phase)
+        uniform1f("uSceneCycle", sceneFrame.cycle.toFloat())
         uniform1f("uOpeningSpecies", sessionSeed.openingSpecies.toFloat())
         uniform1f("uDesignSeed", sceneFrame.designSeed)
         uniform1f("uThermalLevel", thermalStatus.toFloat())
@@ -1268,6 +1271,8 @@ private class FractalRenderer(
             uniform float uPalette;
             uniform vec4 uAtlasScene;  // scene type, family id, scene visibility, structural variant
             uniform float uSceneInterval;
+            uniform float uScenePhase;
+            uniform float uSceneCycle;
             uniform vec4 uSeeds[10];
             uniform vec4 uCamera;
             uniform vec4 uCreation;
@@ -3310,6 +3315,15 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
                 float v=pow(clamp(spectrumValue(index),0.0,1.0),0.72);
                 return (1.0-smoothstep(width,width+0.012,d))*v;
             }
+            // Circular angular fields must join band 23 back to band 0 smoothly.
+            // This keeps both geometry and color continuous at -PI/+PI and between bands.
+            float spectrumCircular(float position){
+                float slot=fract(position)*24.0;
+                int i0=int(floor(slot));
+                int i1=(i0+1)%24;
+                float blend=smoothstep(0.0,1.0,fract(slot));
+                return mix(spectrumValue(i0),spectrumValue(i1),blend);
+            }
             // Frequency colors stay inside the selected palette's recognizable hue family.
             // Each of the 24 bins owns a stable position in that family: bass -> treble.
             vec3 spectrumFrequencyColor(float position,float energy,int mode,float seed){
@@ -3358,8 +3372,7 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
                         detail+=bar*exp(-abs(y-v)*95.0)*0.38;
                     }
                 }else if(mode==99){ // Harmonic Bloom: 24 radial petals grow with their own bins.
-                    float idx=clamp(floor((a+PI)/(2.0*PI)*24.0),0.0,23.0);
-                    float v=pow(spectrumValue(int(idx)),0.72);
+                    float v=pow(spectrumCircular((a+PI)/(2.0*PI)),0.72);
                     float petal=exp(-abs(r-(0.20+v*0.58+0.022*sin(a*24.0+phase)))*40.0);
                     float spoke=exp(-abs(mod(a+PI/24.0,PI/12.0)-PI/24.0)*105.0);
                     field=petal*(0.35+0.65*v)+spoke*v*0.20;
@@ -3390,7 +3403,7 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
                     detail=exp(-r*9.0)*(0.045+bass*0.22);
                 }else if(mode==103){ // Harmonic Crystals: filled facets with audio-grown crystal petals.
                     float folded=abs(mod(a+PI/12.0,PI/6.0)-PI/12.0);
-                    float idx=clamp(floor((a+PI)/(2.0*PI)*24.0),0.0,23.0),v=pow(spectrumValue(int(idx)),0.78);
+                    float v=pow(spectrumCircular((a+PI)/(2.0*PI)),0.78);
                     float outer=0.24+v*0.58;
                     field=(1.0-smoothstep(outer-0.025,outer+0.025,r))*0.30;
                     field+=exp(-folded*(18.0+v*35.0))*smoothstep(0.12,0.28,r)*(1.0-smoothstep(outer-0.02,outer+0.02,r))*0.55;
@@ -3407,7 +3420,7 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
                     field=smoothstep(0.30,0.70,field);
                 }else if(mode==105){ // Spectrum Mandala: 12-fold mirrored petals driven by all 24 bins.
                     float folded=abs(mod(a+PI/12.0,PI/6.0)-PI/12.0);
-                    float idx=clamp(floor(folded/(PI/6.0)*24.0),0.0,23.0),v=spectrumValue(int(idx));
+                    float v=spectrumCircular(folded/(PI/6.0));
                     float petalR=0.34+v*0.34+0.055*cos(folded*24.0+phase)
                         +0.010*lowMid*sin(folded*12.0-t*0.34);
                     field=exp(-abs(r-petalR)*50.0)*(0.32+0.68*v);
@@ -3455,13 +3468,27 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
                 float frequencyPosition=(mode==98||mode==100||mode==101||mode==107)
                     ? clamp((p.x+1.0)*0.5,0.0,0.999)
                     : fract((a+PI)/(2.0*PI));
-                int frequencyIndex=clamp(int(floor(frequencyPosition*24.0)),0,23);
-                float frequencyEnergy=spectrumValue(frequencyIndex);
+                float frequencyEnergy=(mode==98||mode==100||mode==101||mode==107)
+                    ? spectrumValue(clamp(int(floor(frequencyPosition*24.0)),0,23))
+                    : spectrumCircular(frequencyPosition);
                 vec3 frequencyTint=spectrumFrequencyColor(frequencyPosition,frequencyEnergy,mode,seed);
+                if(!(mode==98||mode==100||mode==101||mode==107)){
+                    // The low/high endpoint colors differ by design. Feather them
+                    // together in a narrow angular seam so the two sides meet exactly.
+                    float seamDistance=PI-abs(a);
+                    float seamBlend=1.0-smoothstep(0.0,0.22,seamDistance);
+                    float seamEnergy=0.5*(spectrumValue(0)+spectrumValue(23));
+                    vec3 seamTint=0.5*(
+                        spectrumFrequencyColor(0.0,spectrumValue(0),mode,seed)+
+                        spectrumFrequencyColor(1.0,spectrumValue(23),mode,seed)
+                    );
+                    frequencyEnergy=mix(frequencyEnergy,seamEnergy,seamBlend);
+                    frequencyTint=mix(frequencyTint,seamTint,seamBlend);
+                }
                 color=mix(color,frequencyTint,clamp(0.40+frequencyEnergy*0.26+upper*0.10,0.40,0.78));
                 if(uPalette>4.5 && uPalette<5.5 && (mode==106 || mode==108)){
                     float triadMask=clamp(0.24+0.22*field+0.10*detail,0.0,0.48);
-                    color=mix(color,triadArtworkColor(phase+float(mode)*0.13+a*0.11),triadMask);
+                    color=mix(color,triadArtworkColor(phase+float(mode)*0.13+sin(a)*0.11),triadMask);
                 }
                 float crispCoverage = smoothstep(
                     0.16,
@@ -3485,15 +3512,27 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
                 float seedB=fract(seed*7.13+float(mode)*0.317+seedSlot*0.113);
                 float seedC=fract(seed*19.70+float(mode)*0.217+seedSlot*0.173);
                 float seededVariant=fract(seedA*0.47+seedB*0.32+seedC*0.21);
+                float bassBands=0.25*(spectrumValue(0)+spectrumValue(1)+spectrumValue(2)+spectrumValue(3));
+                float lowMidBands=0.25*(spectrumValue(4)+spectrumValue(5)+spectrumValue(6)+spectrumValue(7));
+                float midBands=0.25*(spectrumValue(8)+spectrumValue(9)+spectrumValue(10)+spectrumValue(11));
+                float upperBands=0.25*(spectrumValue(12)+spectrumValue(13)+spectrumValue(14)+spectrumValue(15));
+                float trebleBands=0.25*(spectrumValue(16)+spectrumValue(17)+spectrumValue(18)+spectrumValue(19));
+                float airBands=0.25*(spectrumValue(20)+spectrumValue(21)+spectrumValue(22)+spectrumValue(23));
+                float beatDrive=clamp(uBeat,0.0,1.0);
                 if(mode>=98 && mode<=108) return spectrumWorld(p,t+seedA*9.0,seed,mode,variant);
-                if(mode>=60 && mode<=86) return expandedAtlas27(p,t+seedA*23.0,seed,bass,mids,highs,mode,seededVariant);
+                float atlasBass=clamp(max(bass,bassBands)*1.22+beatDrive*0.08,0.0,1.0);
+                float atlasMids=clamp(max(mids,midBands)*1.20+lowMidBands*0.06+upperBands*0.04,0.0,1.0);
+                float atlasHighs=clamp(max(highs,trebleBands)*1.16+airBands*0.06,0.0,1.0);
+                if(mode>=60 && mode<=86) return expandedAtlas27(p,t+seedA*23.0,seed,atlasBass,atlasMids,atlasHighs,mode,seededVariant);
                 float phase=t+seed*97.0+seedA*31.0+seedB*17.0+seededVariant*13.7;
-                // Music reshapes the mathematical coordinates, not just their brightness.
-                float macroDrive=clamp(bass*0.16,0.0,0.16);
-                float foldDrive=clamp(mids*0.075,0.0,0.075);
-                float fineDrive=clamp(highs*0.035,0.0,0.035);
-                vec2 q=rot2(p,0.10*sin(t*0.035+seed*6.28)+(seedA-0.5)*0.62+mids*0.075+macroDrive*0.22);
-                q*= (0.90+0.20*seedB)*(1.0+0.035*sin(t*0.21+length(q)*2.0+seedC*6.28318)+macroDrive);
+                // Bass now gives a clearly visible bounded breath; mids flex/fold the
+                // existing structure; upper bands add fine ridges without replacing it.
+                float macroDrive=clamp(max(bass,bassBands)*0.19+beatDrive*0.075,0.0,0.23);
+                float foldDrive=clamp(max(mids,midBands)*0.12+lowMidBands*0.04+upperBands*0.04,0.0,0.17);
+                float fineDrive=clamp(max(highs,trebleBands)*0.06+airBands*0.04,0.0,0.09);
+                float beatBreath=1.0+bassBands*0.075+beatDrive*0.12;
+                vec2 q=rot2(p,0.10*sin(t*0.035+seed*6.28)+(seedA-0.5)*0.62+atlasMids*0.075+macroDrive*0.22);
+                q*= (0.90+0.20*seedB)*(1.0+0.035*sin(t*0.21+length(q)*2.0+seedC*6.28318)+macroDrive)*beatBreath;
                 q+=vec2(sin(q.y*(2.4+seededVariant*3.0)+phase+seedB*6.28318),
                         cos(q.x*(2.1+seededVariant*2.7)-phase+seedC*6.28318))*foldDrive;
                 q+=vec2(sin(q.y*31.0+phase+seedC*6.28318),cos(q.x*29.0-phase-seedA*6.28318))*fineDrive;
@@ -3552,7 +3591,8 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
                 else if(mode==56) v=belousovZhabotinskyWaves(q,phase,seededVariant);
                 else if(mode==57) v=hyperbolicRealms(q,phase,seededVariant);
                 else v=moireOceans(q,phase,seededVariant);
-                float shimmer=0.82+0.18*sin(t*0.7+phase*0.03+v*8.0)+highs*0.22;
+                float shimmer=0.80+0.20*sin(t*0.7+phase*0.03+v*8.0)
+                    +max(highs,trebleBands)*0.25+airBands*0.07;
                 vec3 c1=palette(v*2.8+phase*0.018,float(mode)+1.0,seededVariant*7.0+seedA);
                 vec3 c2=moodAccent(v*3.2+phase*0.027+seededVariant+seedB);
                 return (c1*0.72+c2*0.28)*clamp(v*shimmer,0.0,1.25);
@@ -3682,9 +3722,10 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
                 float fractalWeight=sceneType==0?1.0:0.0;
                 float kaleidoWeight=sceneType==1?1.0:0.0;
                 float neuralWeight=sceneType==2?1.0:0.0;
-                float leg=clamp(uSceneInterval,8.0,30.0);
-                int cycle=int(floor(t/leg));
-                float lrPhaseLeg=fract(t/leg);
+                // Use the director's anchored clock, not an independent t/interval
+                // calculation. Slider changes reset the director's interval anchor.
+                int cycle=int(uSceneCycle+0.5);
+                float lrPhaseLeg=clamp(uScenePhase,0.0,1.0);
                 int family=sceneFamily;
                 int species=speciesForCycle(cycle);
                 float realmSeed=worldHash(float(cycle)*7.13+3.7);
@@ -3736,15 +3777,18 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
                 // smooth rolling turns, curved exploratory paths, and occasional pull-back.
                 bool atlasScene = sceneType == 3;
                 bool atlasIllusion = atlasScene && sceneFamily >= 94 && sceneFamily <= 97;
-                float cameraBaseZoom = atlasScene ? 0.335 : 0.245;
+                // A common wide opening is held long enough to establish the complete
+                // composition before the camera begins its approach.
+                float cameraBaseZoom = atlasScene ? 0.315 : 0.235;
                 cameraBaseZoom *= mix(0.99, 1.01, worldHash(float(sceneType) * 31.7 + float(sceneFamily) * 7.91 + 4.3));
 
-                float approach = smoothstep(0.025, 0.38, lrPhaseLeg);
-                float turn = smoothstep(0.43, 0.76, lrPhaseLeg);
-                float retreat = smoothstep(0.76, 0.985, lrPhaseLeg);
+                float approach = smoothstep(0.10, 0.40, lrPhaseLeg);
+                float turn = smoothstep(0.40, 0.70, lrPhaseLeg);
+                float retreat = smoothstep(0.76, 0.96, lrPhaseLeg);
+                float cameraMotion = smoothstep(0.10, 0.30, lrPhaseLeg)
+                    * (1.0 - smoothstep(0.76, 0.96, lrPhaseLeg));
 
                 float cameraRollDirection = worldHash(float(cycle) * 53.17 + realmSeed * 17.3) < 0.5 ? -1.0 : 1.0;
-                float cameraVerticalDirection = worldHash(float(cycle) * 27.41 + realmSeed * 13.7) < 0.5 ? -1.0 : 1.0;
                 float cameraFraming = worldHash(float(cycle) * 31.71 + 44.2);
 
                 float routeCount = uSceneInterval < 14.0 ? 1.0 : (uSceneInterval < 22.0 ? 2.0 : 3.0);
@@ -3774,22 +3818,25 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
                         + realmSeed * 4.0) * 0.15
                         + cos(lrPhaseLeg * 3.7 + realmVariant * 6.0) * 0.045
                 );
-                cameraDrift += vec2(uCamera.z, uCamera.w) * 0.055;
+                cameraDrift = (cameraDrift + vec2(uCamera.z, uCamera.w) * 0.055) * cameraMotion;
 
-                float closeZoom = atlasScene ? mix(0.355, 0.390, cameraFraming) : mix(0.260, 0.280, cameraFraming);
+                float closeZoom = atlasScene ? mix(0.345, 0.375, cameraFraming) : mix(0.255, 0.270, cameraFraming);
                 float zoom = mix(cameraBaseZoom, closeZoom, approach);
-                zoom += (sin(t * 0.075 + realmSeed * 6.28318) * 0.010 + sin(t * 0.031 + cameraFraming * 6.28318) * 0.006) * approach;
-                zoom = mix(zoom, cameraBaseZoom * 1.035, retreat);
-                zoom = clamp(zoom, cameraBaseZoom * 0.985, cameraBaseZoom * 1.22);
+                zoom += (sin(t * 0.075 + realmSeed * 6.28318) * 0.008 + sin(t * 0.031 + cameraFraming * 6.28318) * 0.004) * approach;
 
-                float cameraYaw = mix(0.0, cameraRollDirection * 0.92, turn)
-                    + uCamera.x * 0.16;
-                vec2 turnPan = mix(
-                    vec2(-0.10, 0.025),
-                    vec2(cameraRollDirection * 0.25,
-                         cameraVerticalDirection * 0.17),
-                    turn
-                );
+                // The route modes were previously calculated but never applied.
+                // Blend their yaw, lateral/vertical travel and gentle zoom into the
+                // exploration leg, then return to the same wide baseline before handoff.
+                float routeYaw = mix(routeYawA, routeYawB, routeBlend);
+                vec2 routePan = mix(vec2(routePanXA, routePanYA), vec2(routePanXB, routePanYB), routeBlend);
+                float routeZoom = mix(routeZoomA, routeZoomB, routeBlend);
+                zoom = mix(zoom, zoom * routeZoom, turn);
+                zoom = mix(zoom, cameraBaseZoom, retreat);
+                zoom = clamp(zoom, cameraBaseZoom * 0.985, cameraBaseZoom * 1.20);
+
+                float cameraYaw = (mix(0.0, cameraRollDirection * 0.38 + routeYaw * 0.35, turn)
+                    + uCamera.x * 0.08) * cameraMotion;
+                vec2 turnPan = routePan * turn * cameraMotion;
 
                 vec2 plane=rot2(warpedScreenUv, cameraYaw);
                 plane=(plane+cameraDrift+turnPan)/zoom;
@@ -3827,22 +3874,22 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
                                   cos(plane.x*(1.8+realmSeed*1.9)-phase))*((realmVariant-0.5)*0.055);
                     // Bass remains connected to the music, but its physical push is restrained.
                     // The calmer envelope avoids the pronounced kick-drum bumping sensation.
-                    float broadBend=0.075+lrBass*0.105+beat*0.030;
+                    float broadBend=0.075+lrBass*0.15+beat*0.055;
                     float beatWave=sin(length(plane)*7.0-phase*1.4-uTime*2.2);
                     plane.x += sin(plane.y*2.2+phase)*broadBend*0.19;
                     plane.y += cos(plane.x*2.0-phase*0.8)*broadBend*0.16;
-                    plane += normalize(plane+vec2(0.0001))*beat*beatWave*0.055;
+                    plane += normalize(plane+vec2(0.0001))*beat*beatWave*0.072;
                     // Mids reshape the existing fractal coordinate field; highs animate finer filaments.
-                    float midFlow=mids*(0.42+0.08*sin(phase+length(plane)));
+                    float midFlow=mids*(0.50+0.10*sin(phase+length(plane)));
                     plane=rot2(plane,(midFlow*0.48+beat*0.045)*sin(phase+length(plane)*2.0));
                     plane += vec2(
                         sin(plane.y*8.0+phase+uTime*0.16),
                         cos(plane.x*7.5-phase-uTime*0.14)
-                    )*midFlow*0.028;
+                    )*midFlow*0.034;
                     plane += vec2(
                         sin(plane.y*22.0+phase+uTime*0.55),
                         cos(plane.x*21.0-phase-uTime*0.48)
-                    )*highs*0.038;
+                    )*highs*0.046;
 
                 }
 
