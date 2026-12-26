@@ -116,9 +116,8 @@ class MainActivity : ComponentActivity() {
             svc.sleepTimerGroup.register("sound-settings-atmosphere:all", audio)
         }
         override fun onServiceDisconnected(name: android.content.ComponentName) {
-            sleepService?.sleepTimerGroup?.unregister("healing-frequencies")
-            sleepService?.sleepTimerGroup?.unregister("binaural-beats")
-            sleepService?.sleepTimerGroup?.unregister("sound-settings-atmosphere:all")
+            // The playback service owns these registrations. Do not let a stale
+            // Activity connection remove a participant now used by a newer Activity.
             sleepService = null
             sleepServiceState = null
             serviceBound = false
@@ -132,7 +131,12 @@ class MainActivity : ComponentActivity() {
         migrateRetiredAtmospherePreferences()
         migrateLegacyHealingPreferences()
         migrateRestored432Preference()
-        audio = AsmrAudioEngine(this)
+        // Reuse the service-owned engine when the Activity is recreated during
+        // active playback. This preserves the live AudioTrack/render thread instead
+        // of creating a second engine and orphaning the first one.
+        audio = (StillwaterPlaybackService.instance?.sleepTimerGroup
+            ?.getParticipant("healing-frequencies") as? AsmrAudioEngine)
+            ?: AsmrAudioEngine(this)
         // Bind to sleep service (ASMR engine self-registers via StillwaterPlaybackService.instance)
         bindService(
             Intent(this, StillwaterPlaybackService::class.java),
@@ -341,10 +345,16 @@ class MainActivity : ComponentActivity() {
     override fun onWindowFocusChanged(hasFocus: Boolean) { super.onWindowFocusChanged(hasFocus); if (hasFocus) hideSystemUi() }
     override fun onDestroy() {
         stopExternalMusicCapture()
-        // Only release audio if no sleep session is active
-        val svc = sleepService
-        if (svc == null || !svc.isPlaying()) {
+        // Keep the engine registered with the service while playback is active;
+        // the next Activity instance will retrieve and reuse this same engine.
+        // When playback is inactive, remove this exact participant from all IDs.
+        val svc = sleepService ?: StillwaterPlaybackService.instance
+        if (svc == null) {
             audio.close()
+        } else if (!svc.isPlaying()) {
+            // Remove all IDs atomically; if this engine was never registered,
+            // Activity still owns it and must close it directly.
+            if (!svc.sleepTimerGroup.unregisterParticipant(audio)) audio.close()
         }
         // Unbind from sleep service
         if (serviceBound) {

@@ -290,18 +290,25 @@ internal class SandDriftAudioEngine {
     }
 
     fun release() {
+        val oldWriter: Thread?
+        val oldTrack: AudioTrack?
         synchronized(lock) {
             stopping = true
             targetIntensity = 0f
-            val oldWriter = writer
-            val oldTrack = track
+            waveEnabled = false
+            oldWriter = writer
+            oldTrack = track
             track = null
             writer = null
-            runCatching { oldTrack?.setVolume(0f); oldTrack?.pause(); oldTrack?.flush() }
-            if (oldWriter != null && oldWriter !== Thread.currentThread()) {
-                runCatching { oldWriter.join(180) }
+            // Release the track before joining so a writer blocked in AudioTrack.write
+            // is woken promptly. The view creates a fresh engine on its next attachment.
+            runCatching { oldTrack?.setVolume(0f); oldTrack?.pause(); oldTrack?.flush(); oldTrack?.release() }
+        }
+        if (oldWriter != null && oldWriter !== Thread.currentThread()) {
+            runCatching { oldWriter.join(500) }
+            if (oldWriter.isAlive) {
+                Log.w("StillwaterSand", "Sand writer did not stop within 500 ms after AudioTrack release")
             }
-            runCatching { oldTrack?.release() }
         }
     }
 

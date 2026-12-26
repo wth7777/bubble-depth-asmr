@@ -9,7 +9,7 @@
     <uses-permission android:name="android.permission.AUDIO_NOISY_SETTINGS" />
         <application
         android:allowBackup="false"
-        android:label="Stillwater Bubble ASMR"
+        android:label="@string/app_name"
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher_round"
         android:theme="@style/AppTheme"

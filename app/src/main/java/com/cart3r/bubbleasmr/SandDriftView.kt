@@ -252,7 +252,9 @@ class SandDriftView(context: Context) : View(context) {
     private var previousPinchDistance = Float.NaN
     private var needsRender = true
     private var sandSoundEnabled = true
-    private val sandAudio = SandDriftAudioEngine()
+    private var sandSoundVolume = 0.82f
+    private var sandAudio = SandDriftAudioEngine()
+    private var sandAudioReleased = false
 
     init {
         // No pressed/focus drawable: the surface must not display a touch rectangle or ripple.
@@ -543,7 +545,10 @@ class SandDriftView(context: Context) : View(context) {
     }
 
     /** Crabs can connect this to the app's master sound mix. */
-    fun setSandSoundVolume(volume: Float) = sandAudio.setVolume(volume)
+    fun setSandSoundVolume(volume: Float) {
+        sandSoundVolume = volume.coerceIn(0f, 1f)
+        sandAudio.setVolume(sandSoundVolume)
+    }
 
     fun setSandSoundEnabled(enabled: Boolean) {
         sandSoundEnabled = enabled
@@ -2379,8 +2384,22 @@ sedimentDelta[donor] -= carried
         sandAudio.fadeOut()
     }
 
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        if (sandAudioReleased) {
+            // release() is terminal for an engine instance. Recreate it only after
+            // the previous view attachment has shut its writer/AudioTrack down.
+            sandAudio = SandDriftAudioEngine().also { engine ->
+                engine.setVolume(sandSoundVolume)
+                engine.setWaveAmbience(shorelineEnabled, bioWaveVolume)
+            }
+            sandAudioReleased = false
+        }
+    }
+
     override fun onDetachedFromWindow() {
         sandAudio.release()
+        sandAudioReleased = true
         super.onDetachedFromWindow()
     }
 }

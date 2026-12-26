@@ -304,7 +304,7 @@ class StillwaterPlaybackService : Service() {
 
         val builder = NotificationCompat.Builder(this, channelId)
             .setSmallIcon(android.R.drawable.ic_media_play)
-            .setContentTitle("Stillwater Bubble ASMR")
+            .setContentTitle(getString(com.cart3r.bubbleasmr.R.string.app_name))
             .setContentText(
                 when (timerController.getState()) {
                     SleepTimerController.State.RUNNING -> "Sleep Timer active"
