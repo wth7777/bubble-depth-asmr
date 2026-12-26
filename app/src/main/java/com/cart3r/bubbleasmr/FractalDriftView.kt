@@ -68,7 +68,8 @@ private data class LuminousSceneFrame(
     val familyId: Int,
     val visualFamilyId: Int,
     val visibility: Float,
-    val structuralVariant: Float
+    val structuralVariant: Float,
+    val designSeed: Float
 )
 
 private data class LuminousDesignRef(val type: Int, val id: Int)
@@ -97,6 +98,7 @@ private class LuminousSceneDirector(seed: Float) {
     private var currentFamily = 0
     private var currentVisualFamily = 0
     private var currentVariant = 0f
+    private var currentDesignSeed = 0.5f
 
     // Each (type,id) is assigned exactly once. Seven visual families are
     // intentionally distinct from the five renderer backends. Journey and
@@ -182,6 +184,7 @@ private class LuminousSceneDirector(seed: Float) {
         if (seedSlot == previousSeed) seedSlot = (seedSlot + random.nextInt(1, 12)) % 12
         previousSeedByDesign[selected] = seedSlot
         currentVariant = (seedSlot.toFloat() + 0.5f) / 12f
+        currentDesignSeed = random.nextFloat()
         cycle++
     }
 
@@ -208,7 +211,7 @@ private class LuminousSceneDirector(seed: Float) {
         val visibility = (0.88f + rawVisibility * 0.12f).coerceIn(0.88f, 1f)
         return LuminousSceneFrame(
             cycle, currentType, currentFamily, currentVisualFamily,
-            visibility.coerceIn(0f, 1f), currentVariant
+            visibility.coerceIn(0f, 1f), currentVariant, currentDesignSeed
         )
     }
 }
@@ -656,6 +659,8 @@ private class FractalRenderer(
     private var sparkTarget = 0f
     private var sparkEnvelope = 0f
     private var nextSparkAllowedNs = 0L
+        private val previousTransientEnergy = FloatArray(4)
+        private val transientEnvelope = FloatArray(4)
         private data class SeedRequest(
         val x: Float,
         val y: Float,
@@ -892,6 +897,22 @@ private class FractalRenderer(
             val blend = 1f - kotlin.math.exp(-rate * audioDt)
             smoothSpectrumBands[i] += (target - smoothSpectrumBands[i]) * blend
         }
+        // Four independent transient envelopes from spectrum bins 0-23
+        for (group in 0 until 4) {
+            val first = group * 6
+            var energy = 0f
+            for (i in first until first + 6) {
+                energy += spectrumFrame.bands.getOrElse(i) { 0f }
+            }
+            energy /= 6f
+            val rise = (energy - previousTransientEnergy[group]).coerceAtLeast(0f)
+            previousTransientEnergy[group] = energy
+            val hit = ((rise - 0.008f) * 10f).coerceIn(0f, 1f)
+            transientEnvelope[group] = maxOf(
+                hit,
+                transientEnvelope[group] * kotlin.math.exp(-audioDt * 5.0f)
+            )
+        }
         val sparkEnergy = maxOf(smoothSpectrumBands[20], smoothSpectrumBands[21], smoothSpectrumBands[22], smoothSpectrumBands[23])
         if (spectrumLive && sparkEnergy > 0.065f && previousSparkEnergy < 0.045f && nowNs >= nextSparkAllowedNs) {
             sparkTarget = 1f
@@ -972,8 +993,10 @@ private class FractalRenderer(
         )
         uniform1f("uSceneInterval", sceneIntervalSeconds.coerceIn(8f, 30f))
         uniform1f("uOpeningSpecies", sessionSeed.openingSpecies.toFloat())
+        uniform1f("uDesignSeed", sceneFrame.designSeed)
         uniform1f("uThermalLevel", thermalStatus.toFloat())
         uniform1f("uMood",mood.toFloat())
+        uniform4f("uBandTransient", transientEnvelope[0], transientEnvelope[1], transientEnvelope[2], transientEnvelope[3])
         uniform4f(
             "uCamera",
             cameraYaw,
@@ -1246,6 +1269,8 @@ private class FractalRenderer(
             uniform vec4 uSeeds[10];
             uniform vec4 uCamera;
             uniform vec4 uCreation;
+            uniform float uDesignSeed;
+            uniform vec4 uBandTransient;
             uniform vec4 uTouch; // normalized center + accumulated drag vector
             uniform float uTouchStrength;
             const float PI=3.14159265359;
@@ -1427,6 +1452,20 @@ private class FractalRenderer(
             // Every branch operates on complex coordinates in the plane; there is no
             // geometry, depth buffer, perspective projection or 3D raymarching.
             vec3 fractalField(vec2 c,int family,float phase){
+                float seedCentered = uDesignSeed - 0.5;
+                float seedAngle = seedCentered * 0.018;
+                float seedScale = 1.0 + seedCentered * 0.012;
+
+                float seedCos = cos(seedAngle);
+                float seedSin = sin(seedAngle);
+
+                mat2 seedRotation = mat2(
+                    seedCos, -seedSin,
+                    seedSin, seedCos
+                );
+
+                c = seedRotation * (c * seedScale);
+
                 int engine=engineForPreset(family); float variant=variantForPreset(family);
                 if(engine>=37 && engine<=44) return addedFractalField(c,engine,phase,variant);
                 vec2 z=(engine==4||engine==6||engine==14||engine==15||engine==16||engine==20||engine==21||engine==22||engine==27||engine==28||engine==31||engine==32||engine==33||engine==34||engine==35||engine==36)?c:vec2(0.0);
@@ -3282,7 +3321,7 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
                 else if(uPalette<5.5) hue=fract(p*0.88+0.02);        // Prismatic Infinity
                 else if(uPalette>6.5) hue=mix(0.49,0.91,p);          // Neon cyan / blue / magenta
                 else hue=tropicalHue(p*0.88);                        // Tropical Flava
-                float saturation=uPalette<5.5?0.84:0.97;
+                float saturation=uPalette<5.5?0.94:0.99;
                 vec3 frequencyColor=hsv2rgb(vec3(fract(hue),saturation,0.68+0.32*clamp(energy,0.0,1.0)));
                 vec3 identityColor=palette(p*0.78+float(mode)*0.013,float(mode)+1.0,seed*7.0+2.1);
                 return mix(identityColor,frequencyColor,0.62);
@@ -3408,7 +3447,8 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
                     field=smoothstep(0.34,0.86,cellField);
                     detail=cellEdge*0.035+exp(-r*4.0)*(0.08+bass*0.18);
                 }
-                vec3 color=mix(c1,c2,clamp(0.25+0.55*field+0.12*treble,0.0,1.0));
+                float crispFill = smoothstep(0.025, 0.76, field);
+                vec3 color=mix(c1,c2,clamp(0.25+0.55*crispFill+0.12*treble,0.0,1.0));
                 color=mix(color,c3,clamp(0.16+0.28*air+0.10*sin(phase+field*6.0),0.0,0.48));
                 float frequencyPosition=(mode==98||mode==100||mode==101||mode==107)
                     ? clamp((p.x+1.0)*0.5,0.0,0.999)
@@ -3416,12 +3456,17 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
                 int frequencyIndex=clamp(int(floor(frequencyPosition*24.0)),0,23);
                 float frequencyEnergy=spectrumValue(frequencyIndex);
                 vec3 frequencyTint=spectrumFrequencyColor(frequencyPosition,frequencyEnergy,mode,seed);
-                color=mix(color,frequencyTint,clamp(0.28+frequencyEnergy*0.26+upper*0.10,0.24,0.66));
+                color=mix(color,frequencyTint,clamp(0.40+frequencyEnergy*0.26+upper*0.10,0.40,0.78));
                 if(uPalette>4.5 && uPalette<5.5 && (mode==106 || mode==108)){
                     float triadMask=clamp(0.24+0.22*field+0.10*detail,0.0,0.48);
                     color=mix(color,triadArtworkColor(phase+float(mode)*0.13+a*0.11),triadMask);
                 }
-                float glow=clamp(field*(0.58+0.22*total)+detail*(0.42+0.20*upper)
+                float crispCoverage = smoothstep(
+                    0.12,
+                    0.62,
+                    clamp(field, 0.0, 1.0)
+                );
+                float glow=clamp(crispCoverage*(0.58+0.22*total)+detail*(0.17+0.11*upper)
                     +0.035*treble+0.055*air,0.0,1.35);
                 return color*glow+vec3(0.003,0.005,0.016)+color*(0.008+0.012*exp(-r*2.0)+0.012*total);
             }
@@ -4161,6 +4206,10 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
                 float radialBreath=0.5+0.5*sin(length(plane)*13.0-t*(0.48+midBreath*0.38)+phase*0.12);
                 float innerBreathing=midBreath*radialBreath*0.035+upperShine*0.028;
                 float contourDrive=0.15+0.62*bassImpact+0.12*highShimmer;
+                float lowTransient = clamp(uBandTransient.x, 0.0, 1.0);
+                float lowMidTransient = clamp(uBandTransient.y, 0.0, 1.0);
+                float highMidTransient = clamp(uBandTransient.z, 0.0, 1.0);
+                float highTransient = clamp(uBandTransient.w, 0.0, 1.0);
                 vec3 pearlWhite=mix(vec3(0.72,0.84,1.0),vec3(1.0),0.52+bassImpact*0.38);
                 selectedSceneColor+=pearlWhite*(contourCore*contourDrive*0.29+
                     contourHalo*(0.025+bassImpact*0.19)+travelingLight);
@@ -4170,6 +4219,17 @@ if(r>12.0){iteration=float(i)+1.0-log2(max(log2(r),0.0001));break;}
                 float glintPhase=0.5+0.5*sin(contourPath*11.0+t*1.7+phase*0.31);
                 selectedSceneColor+=pearlWhite*contourCore*highShimmer*glintPhase*0.045;
                 selectedSceneColor+=pearlWhite*contourCore*trebleGlint*glintPhase*0.035;
+                float bassHitGlow = contourCore * lowTransient * 0.20;
+                float lowMidTravel =
+                    pow(travelWave, 6.0) *
+                    contourCore *
+                    lowMidTransient * 0.16;
+                float upperBandGlow =
+                    contourCore *
+                    (highMidTransient * 0.12 +
+                     highTransient * glintPhase * 0.18);
+                selectedSceneColor += pearlWhite *
+                    (bassHitGlow + lowMidTravel + upperBandGlow);
                 // Do not add a generic filigree/etched overlay to authored scenes.
                 // Each design must retain only the geometry it explicitly draws.
                 // Removed the former full-frame fineGlint coordinate overlay. It created
